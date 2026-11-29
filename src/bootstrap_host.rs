@@ -1001,6 +1001,9 @@ impl Machine {
         if !matches!(self.locals.get(&name).map(String::as_str), Some("owned:str" | "moved:str")) {
             return Err(Fault::Syntax(format!("{name} 不是可變的擁有字串")));
         }
+        if self.source_is_borrowed(&name) {
+            return Err(Fault::Syntax(format!("{name} 仍有有效借用，不能覆寫原持有者")));
+        }
         self.expect("=")?;
         match self.token() {
             TokenKind::StringLiteral(value) => {

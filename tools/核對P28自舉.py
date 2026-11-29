@@ -1290,6 +1290,60 @@ with TemporaryDirectory() as tmp:
                 if mode in ("build", "pack") else invoke(next_stage, mode, entry_module)
             assert result[0] == 1, (caller, mode, result)
 
+    # 原持有者只有在別名最後使用後才能覆寫；有效借用期間不得以
+    # 字面值、函式結果或另一擁有者的 move 提前取代被借用的資源。
+    borrowed_owner_reassignment_cases = (
+        ('fn main()->int{var owner:str = ""\nconst alias:str = owner.borrow()\n'
+         'var before:int = len(alias)\nowner = "42"\nreturn owner.to_int()+before}', 42),
+        ('fn main()->int{var owner:str = ""\nvar alias:str = owner.borrow()\n'
+         'var before:int = len(alias)\nowner = "42"\nreturn owner.to_int()+before}', 42),
+        ('fn main()->int{var owner:str = ""\nconst alias:str = owner.borrow()\n'
+         'var before:int = len(alias)\nvar incoming:str = "42"\n'
+         'owner = incoming.move()\nreturn owner.to_int()+before}', 42),
+    )
+    for case_number, (caller, expected) in enumerate(borrowed_owner_reassignment_cases):
+        entry_module.write_text("import math\n"+caller, encoding="utf-8")
+        generations = [invoke(cli, "bootstrap-project", entry_module)
+                       for cli in (seed, stage, next_stage)]
+        assert generations[0] == generations[1] == generations[2], (caller, generations)
+        code, generated, diagnostic = generations[2]
+        assert code == 0 and not diagnostic and ".clone()" not in generated, (caller, generations[2])
+        rust_source.write_text(
+            "type R=Result<i64,Fault>; enum Fault{Overflow,Limit,Conversion,Syntax(String)} struct Machine; "
+            "impl Machine{fn enter(&mut self,_:usize)->Result<(),Fault>{Ok(())}}\n"
+            + generated + "fn main(){std::process::exit(v_main(&mut Machine,0).unwrap_or(1) as i32)}",
+            encoding="utf-8")
+        subprocess.run(["rustc", "--edition=2021", rust_source, "-o", native], check=True)
+        assert invoke(native) == (expected, "", ""), caller
+        assert invoke(next_stage, "check", entry_module) == (0, "", ""), caller
+        assert invoke(next_stage, "run", entry_module) == (0, f"{expected}\n", ""), caller
+        for mode in ("build", "pack"):
+            output = root / f"borrowed-owner-reassignment-{case_number}-{mode}"
+            assert invoke(next_stage, mode, entry_module, "-o", output) == (0, "", ""), caller
+            assert invoke(output) == (expected, "", ""), caller
+
+    borrowed_owner_reassignment_rejections = (
+        ('fn main()->int{var owner:str = "0"\nconst alias:str = owner.borrow()\n'
+         'owner = "42"\nreturn alias.to_int()}'),
+        ('fn main()->int{var owner:str = "0"\nvar alias:str = owner.borrow()\n'
+         'owner = "42"\nreturn alias.to_int()}'),
+        ('fn main()->int{var owner:str = "0"\nconst alias:str = owner.borrow()\n'
+         'var incoming:str = "42"\nowner = incoming.move()\nreturn alias.to_int()}'),
+        ('fn make()->str{return "42"}\nfn main()->int{var owner:str = "0"\n'
+         'var alias:str = owner.borrow()\nowner = make()\nreturn alias.to_int()}'),
+    )
+    for case_number, caller in enumerate(borrowed_owner_reassignment_rejections):
+        entry_module.write_text("import math\n"+caller, encoding="utf-8")
+        failures = [invoke(cli, "bootstrap-project", entry_module)
+                    for cli in (seed, stage, next_stage)]
+        assert all(code == 1 and not generated and diagnostic
+                   for code, generated, diagnostic in failures), (caller, failures)
+        for mode in ("check", "run", "build", "pack"):
+            output = root / f"borrowed-owner-reassignment-rejected-{case_number}-{mode}"
+            result = invoke(next_stage, mode, entry_module, "-o", output) \
+                if mode in ("build", "pack") else invoke(next_stage, mode, entry_module)
+            assert result[0] == 1, (caller, mode, result)
+
     int_local_rejections = (
         'fn main()->int{var n:int = n+1\nreturn n}',
         'fn main()->int{const n:int = 42\nn = 1\nreturn n}',
