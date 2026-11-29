@@ -39,9 +39,9 @@ struct Builder<'a,'b> {
     scopes: Vec<HashMap<String, Binding>>,
     loops: Vec<Loop>,
     move_floor: usize,
-    /// while 與 except 處理臂只對進入邊界時仍持有的字串開放明確
-    /// 移交；離開邊界前必須恢復這些槽。容器仍受 move_floor 限制。
-    repeat_texts: Vec<BTreeSet<String>>,
+    /// while、except 處理臂與 with 借用區塊只對進入邊界時仍持有
+    /// 的字串開放明確移交；離開前必須恢復。容器仍受 move_floor 限制。
+    restored_texts: Vec<BTreeSet<String>>,
     uninitialized: BTreeSet<String>,
     next_slot: usize,
     candidate_sites: HashMap<usize, String>,
@@ -59,7 +59,7 @@ struct Builder<'a,'b> {
 pub(super) fn lower(lower: &Lower<'_>, function: &Function, module: usize) -> Result<Body, Diagnostic> {
     let mut builder = Builder { lower, module, result: &function.result_ty, body: Vec::new(),
         scopes: vec![HashMap::new()], loops: Vec::new(), move_floor: 0,
-        repeat_texts: Vec::new(), uninitialized: BTreeSet::new(), next_slot: 0,
+        restored_texts: Vec::new(), uninitialized: BTreeSet::new(), next_slot: 0,
         candidate_sites: HashMap::new(), containers: Default::default(),
         texts: Default::default(), views: BTreeSet::new(), storage: Vec::new(),
         borrowed: Vec::new(), flags: Default::default(), narrowed: Default::default() };
@@ -359,7 +359,7 @@ impl Builder<'_, '_> {
                     .find_map(|scope|scope.get(source));
                 let binding=if let Some(binding)=local {binding} else {
                     let binding=self.scopes.iter().rev().find_map(|scope|scope.get(source))?;
-                    if !self.repeat_texts.last().is_some_and(|slots|slots.contains(&binding.slot)) {
+                    if !self.restored_texts.last().is_some_and(|slots|slots.contains(&binding.slot)) {
                         return None;
                     }
                     binding
@@ -649,12 +649,19 @@ impl Builder<'_, '_> {
                     self.views.insert(slot.clone());
                     self.storage.push(Storage::Container(slot.clone()));
                     self.scopes.push(HashMap::from([(alias.clone(), Binding { slot:slot.clone(), ty, mutable: false })]));
+                    let entry_texts = self.texts.borrow().clone();
+                    self.restored_texts.push(entry_texts.clone());
                     closed = self.block(&block.body.statements, false)?;
+                    self.restored_texts.pop();
+                    if entry_texts.iter().any(|slot| !self.texts.borrow().contains(slot)) {
+                        return Err(err("with 區塊的字串移交後必須在離開前重新初始化"));
+                    }
                     self.storage.pop();
                     self.borrowed.pop();
                     self.flags.borrow_mut().clear();
                     if !closed { self.step(s,Action::DropStorage(vec![Storage::Container(slot)])); }
                     self.scopes.pop();
+                    self.texts.replace(entry_texts);
                 }
                 StmtKind::GraphemeWrite(t)=>{
                     let TermKind::StringReplace(n,i,rhs)=&t.kind else {return Err(err("需要字素寫入"))};
@@ -707,7 +714,11 @@ impl Builder<'_, '_> {
                     let start = self.body.len();
                     let entry = self.uninitialized.clone();
                     let entry_texts = self.texts.borrow().clone();
+                    // 外層 while／with 的字串恢復契約不可穿透可能提早故障的
+                    // try 保護臂；處理臂會在捕捉後另行建立自己的邊界。
+                    self.restored_texts.push(BTreeSet::new());
                     let normal_returns = self.block(body,true)?;
+                    self.restored_texts.pop();
                     let normal = std::mem::replace(&mut self.uninitialized, entry);
                     let end = self.body.len();
                     let jump = (!normal_returns).then(||self.step(s,Action::Jump(0)));
@@ -735,9 +746,9 @@ impl Builder<'_, '_> {
                         self.storage.push(Storage::Text(slot.clone()));
                         slot
                     });
-                    self.repeat_texts.push(entry_texts.clone());
+                    self.restored_texts.push(entry_texts.clone());
                     let handled_returns = self.block(handler,false)?;
-                    self.repeat_texts.pop();
+                    self.restored_texts.pop();
                     if entry_texts.iter().any(|slot| !self.texts.borrow().contains(slot)) {
                         return Err(err("except 處理臂的字串移交後必須在合流前重新初始化"));
                     }
@@ -912,9 +923,9 @@ impl Builder<'_, '_> {
                     self.loops.push(Loop{storage_depth:self.storage.len(),breaks:vec![head],continues:Vec::new()});
                     let entry = self.uninitialized.clone();
                     let entry_texts = self.texts.borrow().clone();
-                    self.repeat_texts.push(entry_texts.clone());
+                    self.restored_texts.push(entry_texts.clone());
                     self.block(&body.statements,true)?;
-                    self.repeat_texts.pop();
+                    self.restored_texts.pop();
                     if entry_texts.iter().any(|slot| !self.texts.borrow().contains(slot)) {
                         return Err(err("while 每輪的字串移交後必須在離開本體前重新初始化"));
                     }
