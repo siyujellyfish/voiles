@@ -277,7 +277,8 @@ with TemporaryDirectory() as tmp:
         assert code == 1 and not generated and "資源狀態無法安全合流" in diagnostic, (
             code, generated, diagnostic)
 
-    # while 條件與本體都可能重複執行，移交在靜態階段拒絕。
+    # while 條件移交無法在條件為 false 時重建，本體移交則必須在
+    # 每輪出口前重建；這些既有未重建案例仍於靜態階段拒絕。
     for body in (
         'while (math.decode(raw.move()) != 0){math.noop()}\nreturn 0',
         'while (1 != 0){math.decode(raw.move())}\nreturn 0',
@@ -293,7 +294,7 @@ with TemporaryDirectory() as tmp:
             'fn identity(text:str)->str{return text.move()}', encoding="utf-8")
         for cli in (seed, stage, next_stage):
             code, generated, diagnostic = invoke(cli, "bootstrap-project", entry_module)
-            assert code == 1 and not generated and "跨控制流程或有效借用" in diagnostic, (
+            assert code == 1 and not generated and "while 每輪" in diagnostic, (
                 body, code, generated, diagnostic)
 
     # 正常離開迴圈後，直線移交仍合法；不可把守門狀態洩漏到後續語句。
@@ -1004,7 +1005,7 @@ with TemporaryDirectory() as tmp:
                 if mode in ("build", "pack") else invoke(next_stage, mode, entry_module)
             assert result[0] == 1, (caller, mode, result)
 
-    # Closing an inner loop must not clear the outer ownership-transfer guard.
+    # Closing an inner loop must not clear the outer per-iteration ownership proof.
     module.write_text('fn decode(text:str)->int{return text.to_int()}\nfn noop()->int{return 0}', encoding="utf-8")
     for body in (
         'while (1 != 0){while (1 != 0){math.decode(raw.move())}}\nreturn 0',
@@ -1014,7 +1015,8 @@ with TemporaryDirectory() as tmp:
         entry_module.write_text('import math\nfn main()->int{var raw:str = "42"\n'+body+'}', encoding="utf-8")
         for cli in (seed, stage, next_stage):
             code, generated, diagnostic = invoke(cli, "bootstrap-project", entry_module)
-            assert code == 1 and not generated and "跨控制流程或有效借用" in diagnostic, (body, code, generated, diagnostic)
+            assert code == 1 and not generated and "while 每輪" in diagnostic, (
+                body, code, generated, diagnostic)
 
     entry_module.write_text(
         'import math\nfn main()->int{var raw:str = "42"\n'
@@ -3068,6 +3070,77 @@ fn main(){
          'case _{item = "42"}\n}\nreturn item.to_int()}'),
     )
     for program in invalid_match_string_move:
+        source.write_text("import host\n" + program, encoding="utf-8")
+        results = [invoke(cli, "bootstrap-compiler", source)
+                   for cli in (seed, stage, next_stage)]
+        assert all(code == 1 and not generated and error
+                   for code, generated, error in results), (program, results)
+        public.write_text(program, encoding="utf-8")
+        assert invoke(next_stage, "check", public)[0] == 1, program
+
+    # while 可能執行零次或多次，因此外層字串只可在同一輪內明確移交並
+    # 重新建立。break／continue 也必須在轉移控制前恢復入口持有集合。
+    while_string_move_cases = (
+        ('fn main()->int{\nvar item:str = "0"\nvar n:int = 0\n'
+         'while(n<1){var taken:str = item.move()\nitem = "42"\nn = n+1}\n'
+         'return item.to_int()\n}'),
+        ('fn consume(text:str)->int{return len(text)}\nfn main()->int{\n'
+         'var item:str = "A"\nvar n:int = 0\nvar size:int = 0\n'
+         'while(n<1){size = consume(item.move())\nitem = "40"\nn = n+1}\n'
+         'return item.to_int()+size+1\n}'),
+        ('fn main()->int{\nvar item:str = "0"\nvar n:int = 0\n'
+         'while(n<1){var taken:str = item.move()\nitem = "42"\nn = n+1\ncontinue}\n'
+         'return item.to_int()\n}'),
+        ('fn main()->int{\nvar item:str = "0"\nvar outer:int = 0\n'
+         'while(outer<1){var inner:int = 0\nwhile(inner<1){'
+         'var taken:str = item.move()\nitem = "42"\ninner = inner+1}\n'
+         'outer = outer+1}\nreturn item.to_int()\n}'),
+    )
+    for case_number, program in enumerate(while_string_move_cases):
+        source.write_text("import host\n" + program, encoding="utf-8")
+        generations = [invoke(cli, "bootstrap-compiler", source)
+                       for cli in (seed, stage, next_stage)]
+        assert generations[0] == generations[1] == generations[2], (
+            case_number, generations)
+        code, generated, error = generations[2]
+        assert code == 0 and not error and "while " in generated, (
+            case_number, code, error, generated)
+        assert ".clone()" not in generated and "v_item" in generated, (
+            case_number, generated)
+        rust_source.write_text(
+            "type R=Result<i64,Fault>; enum Fault{Overflow,Conversion,Syntax(String)} struct Machine; "
+            "impl Machine{fn enter(&mut self,_:usize)->Result<(),Fault>{Ok(())}}\n"
+            + generated + "fn main(){std::process::exit(v_main(&mut Machine,0).unwrap_or(1) as i32)}",
+            encoding="utf-8")
+        subprocess.run(["rustc", "--edition=2021", rust_source, "-o", native], check=True)
+        assert invoke(native) == (42, "", ""), (case_number, invoke(native))
+        public.write_text(program, encoding="utf-8")
+        assert invoke(next_stage, "check", public) == (0, "", ""), case_number
+        assert invoke(next_stage, "run", public) == (0, "42\n", ""), case_number
+        for mode in ("build", "pack"):
+            exe = root / f"while-string-move-{case_number}-{mode}"
+            built = invoke(next_stage, mode, public, "-o", exe)
+            assert built == (0, "", ""), (case_number, mode, built)
+            assert invoke(exe) == (42, "", ""), (case_number, mode)
+
+    invalid_while_string_move = (
+        # 迴圈可能零次執行，不能把本體留下的 moved 狀態帶往出口。
+        ('fn main()->int{var item:str = "42"\nvar n:int = 0\n'
+         'while(n<1){var taken:str = item.move()\nn = n+1}\nreturn 0}'),
+        # break 與 continue 都是本輪的可達出口，控制轉移前必須重建。
+        ('fn main()->int{var item:str = "42"\nwhile(1==1){'
+         'var taken:str = item.move()\nbreak}\nreturn 0}'),
+        ('fn main()->int{var item:str = "42"\nvar n:int = 0\nwhile(n<1){'
+         'var taken:str = item.move()\nn = n+1\ncontinue}\nreturn 0}'),
+        # 不可變擁有者無法在每輪移交後重新初始化。
+        ('fn main()->int{const item:str = "42"\nvar n:int = 0\nwhile(n<1){'
+         'var taken:str = item.move()\nn = n+1}\nreturn 0}'),
+        # 重建前仍不可讀取已移交的來源。
+        ('fn main()->int{var item:str = "42"\nvar n:int = 0\nwhile(n<1){'
+         'var taken:str = item.move()\nvar value:int = item.to_int()\n'
+         'item = "42"\nn = n+1}\nreturn item.to_int()}'),
+    )
+    for program in invalid_while_string_move:
         source.write_text("import host\n" + program, encoding="utf-8")
         results = [invoke(cli, "bootstrap-compiler", source)
                    for cli in (seed, stage, next_stage)]
