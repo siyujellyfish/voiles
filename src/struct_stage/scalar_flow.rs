@@ -39,12 +39,15 @@ struct Builder<'a,'b> {
     scopes: Vec<HashMap<String, Binding>>,
     loops: Vec<Loop>,
     move_floor: usize,
+    /// while 只對進入迴圈時仍持有的字串開放明確移交；每輪出口必須
+    /// 恢復這些槽。容器與其他持有者仍受 move_floor 邊界限制。
+    repeat_texts: Vec<BTreeSet<String>>,
     uninitialized: BTreeSet<String>,
     next_slot: usize,
     candidate_sites: HashMap<usize, String>,
     containers: std::cell::RefCell<BTreeSet<String>>,
     /// 仍持有字串資源的區域槽。if 兩臂各自快照後只允許所有可達路徑
-    /// 都保留的持有者通過合流；迴圈等邊界仍由 move_floor 保守隔離。
+    /// 都保留的持有者通過合流；while 另要求每輪出口恢復入口集合。
     texts: std::cell::RefCell<BTreeSet<String>>,
     views: BTreeSet<String>,
     storage: Vec<Storage>,
@@ -55,7 +58,11 @@ struct Builder<'a,'b> {
 
 pub(super) fn lower(lower: &Lower<'_>, function: &Function, module: usize) -> Result<Body, Diagnostic> {
     let mut builder = Builder { lower, module, result: &function.result_ty, body: Vec::new(),
-        scopes: vec![HashMap::new()], loops: Vec::new(), move_floor: 0, uninitialized: BTreeSet::new(), next_slot: 0, candidate_sites: HashMap::new(), containers: Default::default(), texts: Default::default(), views: BTreeSet::new(), storage: Vec::new(), borrowed: Vec::new(), flags: Default::default(), narrowed: Default::default() };
+        scopes: vec![HashMap::new()], loops: Vec::new(), move_floor: 0,
+        repeat_texts: Vec::new(), uninitialized: BTreeSet::new(), next_slot: 0,
+        candidate_sites: HashMap::new(), containers: Default::default(),
+        texts: Default::default(), views: BTreeSet::new(), storage: Vec::new(),
+        borrowed: Vec::new(), flags: Default::default(), narrowed: Default::default() };
     for p in &function.params {
         if stored_type(&p.ty) {
             builder.containers.borrow_mut().insert(p.name.clone());
@@ -348,8 +355,15 @@ impl Builder<'_, '_> {
         match &t.kind {
             TermKind::Group(inner)=>self.text(inner),
             TermKind::Move(source) => {
-                let binding=self.scopes[self.move_floor..].iter().rev()
-                    .find_map(|scope|scope.get(source))?;
+                let local=self.scopes[self.move_floor..].iter().rev()
+                    .find_map(|scope|scope.get(source));
+                let binding=if let Some(binding)=local {binding} else {
+                    let binding=self.scopes.iter().rev().find_map(|scope|scope.get(source))?;
+                    if !self.repeat_texts.last().is_some_and(|slots|slots.contains(&binding.slot)) {
+                        return None;
+                    }
+                    binding
+                };
                 if binding.ty!="str" || self.views.contains(&binding.slot)
                     || !self.texts.borrow_mut().remove(&binding.slot) {return None;}
                 Some(LocalText::Move(binding.slot.clone()))
@@ -890,7 +904,14 @@ impl Builder<'_, '_> {
                     let head=self.step(s,Action::Unless(cond,0));
                     self.loops.push(Loop{storage_depth:self.storage.len(),breaks:vec![head],continues:Vec::new()});
                     let entry = self.uninitialized.clone();
+                    let entry_texts = self.texts.borrow().clone();
+                    self.repeat_texts.push(entry_texts.clone());
                     self.block(&body.statements,true)?;
+                    self.repeat_texts.pop();
+                    if entry_texts.iter().any(|slot| !self.texts.borrow().contains(slot)) {
+                        return Err(err("while 每輪的字串移交後必須在離開本體前重新初始化"));
+                    }
+                    self.texts.replace(entry_texts);
                     self.uninitialized = entry;
                     self.step(s,Action::Jump(head));
                     self.end_loop(head);

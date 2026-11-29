@@ -500,7 +500,15 @@ Ok(s.expect("continue")?.checked_add(s.emit("continue;\n")?).ok_or(Fault::Overfl
 if s.at("while")? != 0i64 {
 Ok(v_while_block(s, depth + 1)?.checked_add(v_actions(s, depth + 1)?).ok_or(Fault::Overflow)?)
 } else {
+if s.at_str_local()? != 0i64 {
+Ok(s.str_local()?.checked_add(v_actions(s, depth + 1)?).ok_or(Fault::Overflow)?)
+} else {
+if s.at_str_assignment()? != 0i64 {
+Ok(s.str_assignment()?.checked_add(v_actions(s, depth + 1)?).ok_or(Fault::Overflow)?)
+} else {
 Ok(v_call(s, depth + 1)?.checked_add(s.emit(";\n")?).ok_or(Fault::Overflow)?.checked_add(v_actions(s, depth + 1)?).ok_or(Fault::Overflow)?)
+}
+}
 }
 }
 }

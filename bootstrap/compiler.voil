@@ -501,7 +501,15 @@ fn actions()->int{
                         if (host.at("while") != 0) {
                             return while_block() + actions()
                         } else {
-                            return call() + host.emit(";\n") + actions()
+                        if (host.at_str_local() != 0) {
+                            return host.str_local() + actions()
+                        } else {
+                            if (host.at_str_assignment() != 0) {
+                                return host.str_assignment() + actions()
+                            } else {
+                                return call() + host.emit(";\n") + actions()
+                            }
+                        }
                         }
                     }
                 }

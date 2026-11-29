@@ -703,7 +703,15 @@ impl Machine {
             .ok_or_else(|| Fault::Syntax("while 外層作用域缺失".into()))?;
         for (name, kind) in &outer {
             if self.locals.get(name) != Some(kind) {
-                return Err(Fault::Syntax(format!("while 外層名稱 {name} 資源狀態無法安全合流")));
+                let moved_owner = matches!(kind.as_str(), "owned:str" | "const-owned:str")
+                    && matches!(self.locals.get(name).map(String::as_str),
+                        Some("moved:str" | "moved:const:str"));
+                if moved_owner {
+                    return Err(Fault::Syntax(format!(
+                        "while 每輪的 {name} 移交後必須在離開本體前重新初始化")));
+                }
+                return Err(Fault::Syntax(format!(
+                    "while 外層名稱 {name} 資源狀態無法安全合流")));
             }
         }
         // Restore only the immediately enclosing loop's lexical map.
@@ -826,9 +834,9 @@ impl Machine {
             .collect::<Vec<_>>().join(",")) }
     }
     fn explicit_move_is_blocked(&self) -> bool {
-        // if／else 與 match 由分支狀態合流負責驗證；其餘重複執行、
-        // 例外或有效借用邊界尚未具備逐路徑資源證明。
-        !self.while_outer_locals.is_empty() || !self.pending_tries.is_empty()
+        // if／else、match 與 while 由各自的狀態合流負責驗證；例外及
+        // 有效借用邊界尚未具備逐路徑資源證明。
+        !self.pending_tries.is_empty()
             || !self.pending_list_borrows.is_empty()
             || self.pending_dict_borrow.is_some()
     }
