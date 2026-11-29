@@ -834,9 +834,10 @@ impl Machine {
             .collect::<Vec<_>>().join(",")) }
     }
     fn explicit_move_is_blocked(&self) -> bool {
-        // if／else、match 與 while 由各自的狀態合流負責驗證；例外及
-        // 有效借用邊界尚未具備逐路徑資源證明。
-        !self.pending_tries.is_empty()
+        // if／else、match、while 及 except 處理臂由各自的狀態合流
+        // 負責驗證。try 保護臂可能在重建前故障，仍禁止移交；巢狀
+        // try 只要任一有效保護臂尚未結束，也不能藉內層處理臂放寬。
+        self.pending_tries.iter().any(|pending| !pending.handler || pending.flow.is_none())
             || !self.pending_list_borrows.is_empty()
             || self.pending_dict_borrow.is_some()
     }
@@ -912,6 +913,13 @@ impl Machine {
         let handled = self.locals.clone();
         let mut merged = pending.outer_locals.clone();
         for name in pending.outer_locals.keys() {
+            let outer = pending.outer_locals.get(name).map(String::as_str);
+            let handled_kind = handled.get(name).map(String::as_str);
+            if matches!(outer, Some("owned:str" | "const-owned:str"))
+                && matches!(handled_kind, Some("moved:str" | "moved:const:str")) {
+                return Err(Fault::Syntax(format!(
+                    "except 處理臂的 {name} 移交後必須在合流前重新初始化")));
+            }
             if normal.get(name) != handled.get(name) {
                 return Err(Fault::Syntax(format!("try／except 的 {name} 資源狀態無法安全合流")));
             }

@@ -914,6 +914,77 @@ with TemporaryDirectory() as tmp:
                 if mode in ("build", "pack") else invoke(next_stage, mode, entry_module)
             assert result[0] == 1, (caller, mode, result)
 
+    # try 保護臂仍可能在任意受檢運算失敗，故不允許移交外層字串；
+    # except 處理臂已位於捕捉後，可在同臂移交並於合流前重建。
+    except_string_move_cases = (
+        ('fn main()->int{var item:str = "42"\ntry{var probe:int = 1}'
+         'except EvaluationError{var taken:str = item.move()\nitem = "0"}\n'
+         'return item.to_int()}', 42),
+        ('fn main()->int{var item:str = "0"\ntry{var probe:int = 1/0}'
+         'except EvaluationError{var taken:str = item.move()\nitem = "42"}\n'
+         'return item.to_int()}', 42),
+        ('fn consume(text:str)->int{return len(text)}\nfn main()->int{'
+         'var item:str = "A"\nvar size:int = 0\ntry{var probe:int = 1/0}'
+         'except EvaluationError{size = consume(item.move())\nitem = "40"}\n'
+         'return item.to_int()+size+1}', 42),
+        ('fn main()->int{var first:str = "0"\nvar second:str = "0"\n'
+         'try{var probe:int = 1/0}except EvaluationError as message{'
+         'var old_first:str = first.move()\nfirst = "40"\n'
+         'var old_second:str = second.move()\nsecond = "2"\n'
+         'var message_size:int = len(message)}\nreturn first.to_int()+second.to_int()}', 42),
+    )
+    for case_number, (caller, expected) in enumerate(except_string_move_cases):
+        entry_module.write_text("import math\n"+caller, encoding="utf-8")
+        generations = [invoke(cli, "bootstrap-project", entry_module)
+                       for cli in (seed, stage, next_stage)]
+        assert generations[0] == generations[1] == generations[2], (caller, generations)
+        code, generated, diagnostic = generations[2]
+        assert (code == 0 and not diagnostic and "Err(Fault::Overflow)" in generated
+                and ".clone()" not in generated), (caller, generations[2])
+        rust_source.write_text(
+            "type R=Result<i64,Fault>; enum Fault{Overflow,Limit,Conversion,Syntax(String)} struct Machine; "
+            "impl Machine{fn enter(&mut self,_:usize)->Result<(),Fault>{Ok(())}}\n"
+            + generated + "fn main(){std::process::exit(v_main(&mut Machine,0).unwrap_or(1) as i32)}",
+            encoding="utf-8")
+        subprocess.run(["rustc", "--edition=2021", rust_source, "-o", native], check=True)
+        assert invoke(native) == (expected, "", ""), caller
+        assert invoke(next_stage, "check", entry_module) == (0, "", ""), caller
+        assert invoke(next_stage, "run", entry_module) == (0, f"{expected}\n", ""), caller
+        for mode in ("build", "pack"):
+            output = root / f"except-string-move-{case_number}-{mode}"
+            assert invoke(next_stage, mode, entry_module, "-o", output) == (0, "", ""), caller
+            assert invoke(output) == (expected, "", ""), caller
+
+    except_string_move_rejections = (
+        # 保護臂可能於重建前故障，維持保守禁止。
+        ('fn main()->int{var item:str = "42"\ntry{var taken:str = item.move()\n'
+         'item = "42"\nvar probe:int = 1/0}except EvaluationError{item = "42"}\n'
+         'return item.to_int()}'),
+        # 處理臂移交後未重建，或離開 try 後才重建，都不能安全合流。
+        ('fn main()->int{var item:str = "42"\ntry{var probe:int = 1/0}'
+         'except EvaluationError{var taken:str = item.move()}\nreturn 0}'),
+        ('fn main()->int{var item:str = "42"\ntry{var probe:int = 1/0}'
+         'except EvaluationError{var taken:str = item.move()}\nitem = "42"\n'
+         'return item.to_int()}'),
+        # 重建前不可讀取；const 擁有者也無法在處理臂重新初始化。
+        ('fn main()->int{var item:str = "42"\ntry{var probe:int = 1/0}'
+         'except EvaluationError{var taken:str = item.move()\n'
+         'var value:int = item.to_int()\nitem = "42"}\nreturn item.to_int()}'),
+        ('fn main()->int{const item:str = "42"\ntry{var probe:int = 1/0}'
+         'except EvaluationError{var taken:str = item.move()}\nreturn 0}'),
+    )
+    for case_number, caller in enumerate(except_string_move_rejections):
+        entry_module.write_text("import math\n"+caller, encoding="utf-8")
+        failures = [invoke(cli, "bootstrap-project", entry_module)
+                    for cli in (seed, stage, next_stage)]
+        assert all(code == 1 and not generated and diagnostic
+                   for code, generated, diagnostic in failures), (caller, failures)
+        for mode in ("check", "run", "build", "pack"):
+            output = root / f"except-string-move-rejected-{case_number}-{mode}"
+            result = invoke(next_stage, mode, entry_module, "-o", output) \
+                if mode in ("build", "pack") else invoke(next_stage, mode, entry_module)
+            assert result[0] == 1, (caller, mode, result)
+
     int_local_rejections = (
         'fn main()->int{var n:int = n+1\nreturn n}',
         'fn main()->int{const n:int = 42\nn = 1\nreturn n}',
