@@ -1351,14 +1351,9 @@ impl Machine {
             self.emit_name(function)?;
         }
         self.emit("(s, depth + 1")?;
-        let named_insert = if labels.first().is_some_and(Option::is_some) {
-            Some((self.output.len(), self.str_factory_depth))
-        } else {
-            for index in 0..kinds.len() {
-                self.emit(&format!(", __voiles_str_arg_{}_{}", self.str_factory_depth, index))?;
-            }
-            None
-        };
+        // 位置與具名實參都延後至全文簽章完成後插入；唯讀 str
+        // 形參需要在同一位置補上借用，不能讓前向呼叫猜測 ABI。
+        let named_insert = Some((self.output.len(), self.str_factory_depth));
         self.str_factory_calls.push(FactoryCall {
             name: function.to_owned(), kinds, labels,
             return_kind: return_kind.map(str::to_owned), named_insert,
@@ -2134,6 +2129,16 @@ impl Machine {
                 Ok((param_names, expected_kinds, declared_return))
             }
     }
+    fn factory_modes(&self, name: &str) -> Result<&Vec<String>, Fault> {
+        if let Some((module, member)) = name.split_once('.') {
+            self.external_functions.get(&(module.to_owned(), member.to_owned()))
+                .map(|signature| &signature.param_modes)
+                .ok_or_else(|| Fault::Syntax(format!("未知模組函式 {name}")))
+        } else {
+            self.function_param_modes.get(name)
+                .ok_or_else(|| Fault::Syntax(format!("未知函式參數模式 {name}")))
+        }
+    }
     fn finish_names(&mut self) -> R {
         if self.current_function.is_some() || !self.call_stack.is_empty() {
             return Err(Fault::Syntax("名稱解析邊界無效".into()));
@@ -2242,9 +2247,12 @@ impl Machine {
             }
             if let Some((offset, depth)) = call.named_insert {
                 let mut args = String::new();
-                for source_index in ordered {
+                let modes = self.factory_modes(name)?;
+                for (slot, source_index) in ordered.into_iter().enumerate() {
                     let source_index = source_index.ok_or_else(|| Fault::Syntax(format!("函式 {name} 缺少具名實參")))?;
-                    args.push_str(&format!(", __voiles_str_arg_{depth}_{source_index}"));
+                    let borrow = modes.get(slot).map(String::as_str) == Some("borrow");
+                    args.push_str(&format!(", {}__voiles_str_arg_{depth}_{source_index}",
+                        if borrow { "&" } else { "" }));
                 }
                 output_patches.push((offset, args));
             }
