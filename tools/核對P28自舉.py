@@ -3012,6 +3012,70 @@ fn main(){
         assert invoke(next_stage, mode, public, "-o", exe) == (0, "", "")
         assert invoke(exe) == (42, "", "")
 
+    # match 各臂可移交外層字串，但每條可達出口都必須在臂內重建來源。
+    # 涵蓋萬用臂、窮盡 bool 與非窮盡未命中路徑；生成及原生後端皆不 clone。
+    match_string_move_cases = (
+        ('fn main()->int{\nvar item:str = "0"\nmatch(1){\n'
+         'case 0{var left:str = item.move()\nitem = "0"}\n'
+         'case _{var right:str = item.move()\nitem = "42"}\n}\n'
+         'return item.to_int()\n}'),
+        ('fn consume(text:str)->int{return len(text)}\nfn main()->int{\n'
+         'var item:str = "A"\nvar n:int = 0\nmatch(true){\n'
+         'case true{n = consume(item.move())\nitem = "40"}\n'
+         'case false{n = consume(item.move())\nitem = "0"}\n}\n'
+         'return item.to_int()+n+1\n}'),
+        ('fn main()->int{\nvar item:str = "0"\nmatch(1){\n'
+         'case 1{var taken:str = item.move()\nitem = "42"}\n}\n'
+         'return item.to_int()\n}'),
+    )
+    for case_number, program in enumerate(match_string_move_cases):
+        source.write_text("import host\n" + program, encoding="utf-8")
+        generations = [invoke(cli, "bootstrap-compiler", source)
+                       for cli in (seed, stage, next_stage)]
+        assert generations[0] == generations[1] == generations[2], (
+            case_number, generations)
+        code, generated, error = generations[2]
+        assert code == 0 and not error and "match " in generated, (
+            case_number, code, error, generated)
+        assert ".clone()" not in generated and "v_item" in generated, (
+            case_number, generated)
+        rust_source.write_text(
+            "type R=Result<i64,Fault>; enum Fault{Overflow,Conversion,Syntax(String)} struct Machine; "
+            "impl Machine{fn enter(&mut self,_:usize)->Result<(),Fault>{Ok(())}}\n"
+            + generated + "fn main(){std::process::exit(v_main(&mut Machine,0).unwrap_or(1) as i32)}",
+            encoding="utf-8")
+        subprocess.run(["rustc", "--edition=2021", rust_source, "-o", native], check=True)
+        assert invoke(native) == (42, "", ""), (case_number, invoke(native))
+        public.write_text(program, encoding="utf-8")
+        assert invoke(next_stage, "check", public) == (0, "", ""), case_number
+        assert invoke(next_stage, "run", public) == (0, "42\n", ""), case_number
+        for mode in ("build", "pack"):
+            exe = root / f"match-string-move-{case_number}-{mode}"
+            built = invoke(next_stage, mode, public, "-o", exe)
+            assert built == (0, "", ""), (case_number, mode, built)
+            assert invoke(exe) == (42, "", ""), (case_number, mode)
+
+    invalid_match_string_move = (
+        ('fn main()->int{var item:str = "42"\nmatch(1){\n'
+         'case 1{var left:str = item.move()}case _{var right:str = item.move()}\n}\nreturn 0}'),
+        ('fn main()->int{var item:str = "42"\nmatch(true){\n'
+         'case true{var left:str = item.move()\nitem = "42"}\n'
+         'case false{var right:str = item.move()}\n}\nreturn 0}'),
+        ('fn main()->int{var item:str = "42"\nmatch(1){\n'
+         'case 1{var taken:str = item.move()}\n}\nreturn 0}'),
+        ('fn main()->int{var item:str = "42"\nmatch(1){\n'
+         'case 1{var taken:str = item.move()\nvar n:int = item.to_int()\nitem = "42"}\n'
+         'case _{item = "42"}\n}\nreturn item.to_int()}'),
+    )
+    for program in invalid_match_string_move:
+        source.write_text("import host\n" + program, encoding="utf-8")
+        results = [invoke(cli, "bootstrap-compiler", source)
+                   for cli in (seed, stage, next_stage)]
+        assert all(code == 1 and not generated and error
+                   for code, generated, error in results), (program, results)
+        public.write_text(program, encoding="utf-8")
+        assert invoke(next_stage, "check", public)[0] == 1, program
+
     evaluation_exception = ('fn main()->int{\ntry{\nreturn 1/0\n}\n'
                             'except EvaluationError{\nreturn 42\n}\n}')
     source.write_text("import host\n" + evaluation_exception, encoding="utf-8")
