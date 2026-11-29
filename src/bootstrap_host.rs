@@ -826,10 +826,10 @@ impl Machine {
             .collect::<Vec<_>>().join(",")) }
     }
     fn explicit_move_is_blocked(&self) -> bool {
-        // if／else 由分支狀態合流負責驗證；其餘重複執行、
+        // if／else 與 match 由分支狀態合流負責驗證；其餘重複執行、
         // 例外或有效借用邊界尚未具備逐路徑資源證明。
-        !self.while_outer_locals.is_empty() || !self.pending_matches.is_empty()
-            || !self.pending_tries.is_empty() || !self.pending_list_borrows.is_empty()
+        !self.while_outer_locals.is_empty() || !self.pending_tries.is_empty()
+            || !self.pending_list_borrows.is_empty()
             || self.pending_dict_borrow.is_some()
     }
     fn try_flow_handler(&mut self) -> R {
@@ -1275,7 +1275,7 @@ impl Machine {
                 if !matches!(self.locals.get(&source).map(String::as_str), Some("owned:str" | "const-owned:str")) {
                     return Err(Fault::Syntax(format!("{source} 不是可移交的擁有字串")));
                 }
-                // if 內的明確移交由合流器要求各臂重建；其餘邊界保守拒絕。
+                // if／match 內的明確移交由合流器要求各臂重建；其餘邊界保守拒絕。
                 if self.explicit_move_is_blocked() {
                     return Err(Fault::Syntax("字串移交暫不允許跨控制流程或有效借用".into()));
                 }
@@ -1403,6 +1403,12 @@ impl Machine {
             let Some(first) = completed_arms.first().and_then(|locals| locals.get(name)) else {
                 return Err(Fault::Syntax(format!("match 分支遺失外層變數 {name}")));
             };
+            let outer = outer_locals.get(name).map(String::as_str);
+            if matches!(outer, Some("owned:str" | "const-owned:str"))
+                && matches!(first.as_str(), "moved:str" | "moved:const:str") {
+                return Err(Fault::Syntax(format!(
+                    "match 各分支的 {name} 移交後必須在合流前重新初始化")));
+            }
             if completed_arms.iter().any(|locals| locals.get(name) != Some(first)) {
                 return Err(Fault::Syntax(format!("match 分支的 {name} 資源狀態無法安全合流")));
             }
