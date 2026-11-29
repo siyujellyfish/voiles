@@ -249,7 +249,9 @@ impl Machine {
     }
     fn at_conversion(&self) -> R {
         Ok(i64::from(matches!(self.token(), TokenKind::Name(ref name)
-                if matches!(self.locals.get(name).map(String::as_str), Some("const-owned:str" | "owned:str")))
+                if self.locals.get(name).is_some_and(|kind| matches!(kind.as_str(),
+                    "const-owned:str" | "owned:str")
+                    || kind.starts_with("borrowed:const:str:")))
             && self.tokens.get(self.cursor + 1).is_some_and(|t| t.kind == TokenKind::Symbol('.'))
             && self.tokens.get(self.cursor + 2).is_some_and(|t| matches!(&t.kind, TokenKind::Name(n) if n == "to_int"))
             && self.tokens.get(self.cursor + 3).is_some_and(|t| t.kind == TokenKind::Symbol('('))
@@ -840,8 +842,13 @@ impl Machine {
         // 遇到故障，仍須禁止。巢狀 try 也不能藉內層處理臂穿透
         // 任一外層保護臂。終端 try 的兩臂都離開目前函式，故只允許
         // 臂內新建且不逃逸的來源；進入 try 前已有的來源仍維持守門。
-        self.pending_tries.iter().any(|pending| pending.outer_locals.contains_key(source)
-            && (!pending.handler || pending.flow.is_none()))
+        self.source_is_borrowed(source) || self.pending_tries.iter().any(|pending|
+            pending.outer_locals.contains_key(source)
+                && (!pending.handler || pending.flow.is_none()))
+    }
+    fn source_is_borrowed(&self, source: &str) -> bool {
+        let borrowed = format!("borrowed:const:str:{source}");
+        self.locals.values().any(|kind| kind == &borrowed)
     }
     fn try_flow_handler(&mut self) -> R {
         let Some(pending) = self.pending_tries.last_mut() else {
@@ -946,7 +953,8 @@ impl Machine {
     }
     fn conversion(&mut self) -> R {
         let name = self.take_name()?;
-        if !matches!(self.locals.get(&name).map(String::as_str), Some("const-owned:str" | "owned:str")) {
+        if !self.locals.get(&name).is_some_and(|kind| matches!(kind.as_str(),
+            "const-owned:str" | "owned:str") || kind.starts_with("borrowed:const:str:")) {
             return Err(Fault::Syntax("to_int 需要 str 區域名稱".into()));
         }
         self.expect(".")?;
@@ -1278,6 +1286,29 @@ impl Machine {
             }
             TokenKind::Name(source) => {
                 let source = source.clone();
+                let borrowed = self.tokens.get(self.cursor + 1)
+                    .is_some_and(|t| t.kind == TokenKind::Symbol('.'))
+                    && self.tokens.get(self.cursor + 2).is_some_and(|t|
+                        matches!(&t.kind, TokenKind::Name(n) | TokenKind::Keyword(n)
+                            if n == "borrow"))
+                    && self.tokens.get(self.cursor + 3)
+                        .is_some_and(|t| t.kind == TokenKind::Symbol('('))
+                    && self.tokens.get(self.cursor + 4)
+                        .is_some_and(|t| t.kind == TokenKind::Symbol(')'));
+                if borrowed {
+                    if mutable || !matches!(self.locals.get(&source).map(String::as_str),
+                        Some("owned:str" | "const-owned:str")) {
+                        return Err(Fault::Syntax(
+                            "共享 str 借用需要 str 擁有者與 const 別名".into()));
+                    }
+                    self.cursor += 1;
+                    self.expect(".")?;
+                    self.expect("borrow")?;
+                    self.expect("(")?;
+                    self.expect(")")?;
+                    self.locals.insert(name.clone(), format!("borrowed:const:str:{source}"));
+                    return self.emit(&format!("let v_{name}: &str = v_{source}.as_str();\n"));
+                }
                 if self.factory_head_at(self.cursor) {
                     let function = self.take_factory_name()?;
                     let modifier = if mutable { "mut " } else { "" };
@@ -1632,7 +1663,9 @@ impl Machine {
         self.expect("(")?;
         let name = self.take_name()?;
         self.expect(")")?;
-        if matches!(self.locals.get(&name).map(String::as_str), Some("const-owned:str" | "owned:str" | "error:str")) {
+        if self.locals.get(&name).is_some_and(|kind| matches!(kind.as_str(),
+            "const-owned:str" | "owned:str" | "error:str")
+            || kind.starts_with("borrowed:const:str:")) {
             return self.emit(&format!("(v_{name}.chars().count() as i64)"));
         }
         if !matches!(self.locals.get(&name).map(String::as_str),
