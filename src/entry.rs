@@ -5,7 +5,7 @@ use crate::Diagnostic;
 use crate::owned_str_runtime::StrRuntimeError;
 use std::path::Path;
 
-const BOOTSTRAP_MAX_STEPS: usize = 400_000;
+const BOOTSTRAP_MAX_STEPS: usize = 500_000;
 
 pub struct EntryProgram(LinkedProgram);
 

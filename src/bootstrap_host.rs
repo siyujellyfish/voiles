@@ -97,7 +97,7 @@ struct Machine {
 impl Machine {
     fn enter(&mut self, depth: usize) -> Result<(), Fault> {
         self.steps += 1;
-        if depth >= 192 || self.steps > 400_000 {
+        if depth >= 192 || self.steps > 500_000 {
             return Err(Fault::Limit);
         }
         Ok(())
