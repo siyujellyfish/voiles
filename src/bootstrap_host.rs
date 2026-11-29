@@ -71,8 +71,7 @@ struct Machine {
     pending_list_append: Option<String>,
     pending_dict_set: Option<(String, Option<String>)>,
     pending_matches: Vec<(Option<MatchKind>, BTreeSet<i64>, bool, usize, BTreeMap<String, String>)>,
-    pending_while: bool,
-    while_outer_locals: Option<BTreeMap<String, String>>,
+    while_outer_locals: Vec<BTreeMap<String, String>>,
     pending_if_scopes: Vec<(bool, BTreeMap<String, String>, Option<BTreeMap<String, String>>)>,
     pending_tries: Vec<(bool, Option<ExceptionKind>, Option<(String, Option<String>)>, BTreeMap<String, String>)>,
 }
@@ -534,7 +533,7 @@ impl Machine {
         if self.is_str_return()? == 0 {
             return Err(Fault::Syntax("此函式必須回傳 int".into()));
         }
-        if self.pending_while || !self.pending_if_scopes.is_empty() || !self.pending_matches.is_empty()
+        if !self.while_outer_locals.is_empty() || !self.pending_if_scopes.is_empty() || !self.pending_matches.is_empty()
             || !self.pending_tries.is_empty() || !self.pending_list_borrows.is_empty()
             || self.pending_dict_borrow.is_some() {
             return Err(Fault::Syntax("str 返回暫不支援未收斂控制流程或借用".into()));
@@ -571,7 +570,7 @@ impl Machine {
         }
     }
     fn finish_function(&mut self) -> R {
-        if self.pending_while || self.while_outer_locals.is_some() { return Err(Fault::Syntax("while 邊界無效".into())); }
+        if !self.while_outer_locals.is_empty() { return Err(Fault::Syntax("while 邊界無效".into())); }
         if self.pending_int_local.is_some() { return Err(Fault::Syntax("未完成 int 區域宣告".into())); }
         self.current_function.take().ok_or_else(|| Fault::Syntax("函式邊界無效".into()))?;
         self.locals.clear();
@@ -627,26 +626,23 @@ impl Machine {
             !matches!(next.kind, TokenKind::Symbol('}') | TokenKind::End))))
     }
     fn while_scope_start(&mut self) -> R {
-        if self.pending_while || self.while_outer_locals.is_some() {
-            return Err(Fault::Syntax("while 邊界無效".into()));
+        if self.while_outer_locals.len() >= 32 {
+            return Err(Fault::Syntax("while 巢狀超過安全上限".into()));
         }
-        self.while_outer_locals = Some(self.locals.clone());
-        self.pending_while = true;
+        self.while_outer_locals.push(self.locals.clone());
         Ok(0)
     }
     fn while_scope_finish(&mut self) -> R {
-        if !self.pending_while { return Err(Fault::Syntax("while 邊界無效".into())); }
-        let outer = self.while_outer_locals.take()
+        let outer = self.while_outer_locals.pop()
             .ok_or_else(|| Fault::Syntax("while 外層作用域缺失".into()))?;
         for (name, kind) in &outer {
             if self.locals.get(name) != Some(kind) {
                 return Err(Fault::Syntax(format!("while 外層名稱 {name} 資源狀態無法安全合流")));
             }
         }
-        // The body may execute zero or multiple times. Only outer initialized
-        // bindings remain visible; body-local values are rebuilt each iteration.
+        // Restore only the immediately enclosing loop's lexical map.
+        // An outer loop remains active even after its inner loop has closed.
         self.locals = outer;
-        self.pending_while = false;
         Ok(0)
     }
     fn if_scope_start(&mut self) -> R {
@@ -803,7 +799,7 @@ impl Machine {
                     return Err(Fault::Syntax(format!("{source} 不是可移交的擁有字串")));
                 }
                 // 沿用宣告移交已核准的直線、無有效借用安全子集。
-                if self.pending_while || !self.pending_if_scopes.is_empty() || !self.pending_matches.is_empty()
+                if !self.while_outer_locals.is_empty() || !self.pending_if_scopes.is_empty() || !self.pending_matches.is_empty()
                     || !self.pending_tries.is_empty() || !self.pending_list_borrows.is_empty()
                     || self.pending_dict_borrow.is_some() {
                     return Err(Fault::Syntax("字串移交暫不允許跨控制流程或有效借用".into()));
@@ -986,7 +982,7 @@ impl Machine {
                         && self.tokens.get(self.cursor + 4)
                             .is_some_and(|t| t.kind == TokenKind::Symbol(')'));
                     if explicit_move {
-                        if self.pending_while || !self.pending_if_scopes.is_empty() || !self.pending_matches.is_empty()
+                        if !self.while_outer_locals.is_empty() || !self.pending_if_scopes.is_empty() || !self.pending_matches.is_empty()
                             || !self.pending_tries.is_empty() || !self.pending_list_borrows.is_empty()
                             || self.pending_dict_borrow.is_some() {
                             return Err(Fault::Syntax(
@@ -1115,7 +1111,7 @@ impl Machine {
                     return Err(Fault::Syntax(format!("{source} 不是可移交的擁有字串")));
                 }
                 // 第一批明確移交限直線語句：分支合流與借用票據需後續獨立檢查。
-                if self.pending_while || !self.pending_if_scopes.is_empty() || !self.pending_matches.is_empty()
+                if !self.while_outer_locals.is_empty() || !self.pending_if_scopes.is_empty() || !self.pending_matches.is_empty()
                     || !self.pending_tries.is_empty() || !self.pending_list_borrows.is_empty()
                     || self.pending_dict_borrow.is_some() {
                     return Err(Fault::Syntax("字串移交暫不允許跨控制流程或有效借用".into()));
@@ -1673,7 +1669,7 @@ impl Machine {
             .ok_or_else(|| Fault::Syntax("字串實參不在呼叫中".into()))?;
         // Qualified calls share the same move state and control-flow guards.
         // finish_names verifies the imported signature before returning output.
-        if self.pending_while || !self.pending_if_scopes.is_empty() || !self.pending_matches.is_empty()
+        if !self.while_outer_locals.is_empty() || !self.pending_if_scopes.is_empty() || !self.pending_matches.is_empty()
             || !self.pending_tries.is_empty() || !self.pending_list_borrows.is_empty()
             || self.pending_dict_borrow.is_some() {
             return Err(Fault::Syntax("字串實參移交暫不允許跨控制流程或有效借用".into()));
@@ -2022,7 +2018,7 @@ fn compile_tokens_with_context(path: &Path, source: &Source, tokens: Vec<Token>,
         nested_items: 0, dict_items: 0,
         dict_keys: BTreeSet::new(), pending_list_borrows: Vec::new(), pending_dict_borrow: None,
         pending_list_append: None, pending_dict_set: None,
-        pending_matches: Vec::new(), pending_while: false, while_outer_locals: None, pending_if_scopes: Vec::new(), pending_tries: Vec::new(),
+        pending_matches: Vec::new(), while_outer_locals: Vec::new(), pending_if_scopes: Vec::new(), pending_tries: Vec::new(),
     };
     v_main(&mut machine, 0).map_err(|e| {
         let pos = source.position(machine.tokens[machine.cursor].start);
