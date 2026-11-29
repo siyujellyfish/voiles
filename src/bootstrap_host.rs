@@ -36,6 +36,21 @@ struct FunctionSignature {
     return_kind: String,
 }
 
+struct TryFlow {
+    id: usize,
+    uninitialized: Vec<String>,
+    normal_initialized: Vec<String>,
+}
+
+struct PendingTry {
+    handler: bool,
+    category: Option<ExceptionKind>,
+    binding: Option<(String, Option<String>)>,
+    outer_locals: BTreeMap<String, String>,
+    normal_locals: Option<BTreeMap<String, String>>,
+    flow: Option<TryFlow>,
+}
+
 struct Machine {
     tokens: Vec<Token>,
     cursor: usize,
@@ -75,7 +90,8 @@ struct Machine {
         BTreeMap<String, String>, Vec<BTreeMap<String, String>>)>,
     while_outer_locals: Vec<BTreeMap<String, String>>,
     pending_if_scopes: Vec<(bool, BTreeMap<String, String>, Option<BTreeMap<String, String>>)>,
-    pending_tries: Vec<(bool, Option<ExceptionKind>, Option<(String, Option<String>)>, BTreeMap<String, String>)>,
+    pending_tries: Vec<PendingTry>,
+    try_flow_sequence: usize,
 }
 
 impl Machine {
@@ -752,18 +768,78 @@ impl Machine {
     }
     fn try_start(&mut self) -> R {
         // 每個 try 臂以進入前的詞彙環境為基準；區塊內區域不可逃逸到 except／後續語句。
-        self.pending_tries.push((false, None, None, self.locals.clone()));
+        self.pending_tries.push(PendingTry { handler: false, category: None,
+            binding: None, outer_locals: self.locals.clone(), normal_locals: None, flow: None });
         self.emit("match (|| -> R {\n")
     }
+    fn try_has_continuation(&self) -> R {
+        if self.matched_width("try") == 0 { return Ok(0); }
+        let matching_end = |opening: usize| -> Option<usize> {
+            let mut depth = 0usize;
+            for i in opening..self.tokens.len() {
+                match self.tokens[i].kind {
+                    TokenKind::Symbol('{') => depth += 1,
+                    TokenKind::Symbol('}') => {
+                        depth = depth.checked_sub(1)?;
+                        if depth == 0 { return Some(i); }
+                    }
+                    _ => {}
+                }
+            }
+            None
+        };
+        let Some(body_start) = (self.cursor..self.tokens.len())
+            .find(|&i| self.tokens[i].kind == TokenKind::Symbol('{')) else { return Ok(0); };
+        let Some(body_end) = matching_end(body_start) else { return Ok(0); };
+        let Some(handler_start) = (body_end + 1..self.tokens.len())
+            .find(|&i| self.tokens[i].kind == TokenKind::Symbol('{')) else { return Ok(0); };
+        let Some(handler_end) = matching_end(handler_start) else { return Ok(0); };
+        Ok(i64::from(self.tokens.get(handler_end + 1).is_some_and(|next|
+            !matches!(next.kind, TokenKind::Symbol('}') | TokenKind::End))))
+    }
+    fn try_flow_start(&mut self) -> R {
+        let id = self.try_flow_sequence;
+        self.try_flow_sequence = self.try_flow_sequence.checked_add(1)
+            .ok_or_else(|| Fault::Syntax("try 流程編號超出上限".into()))?;
+        let uninitialized = self.locals.iter()
+            .filter(|(_, kind)| kind.as_str() == "var:uninit:int")
+            .map(|(name, _)| name.clone()).collect::<Vec<_>>();
+        self.pending_tries.push(PendingTry { handler: false, category: None,
+            binding: None, outer_locals: self.locals.clone(), normal_locals: None,
+            flow: Some(TryFlow { id, uninitialized: uninitialized.clone(), normal_initialized: Vec::new() }) });
+        self.emit(&format!("let __voiles_try_values_{id} = match (|| {{\n"))?;
+        for name in uninitialized { self.emit(&format!("let mut v_{name}: i64;\n"))?; }
+        Ok(0)
+    }
     fn try_handler(&mut self) -> R {
-        let Some((handler, _, _, outer_locals)) = self.pending_tries.last_mut() else {
+        let Some(pending) = self.pending_tries.last_mut() else {
             return Err(Fault::Syntax("try 邊界無效".into()));
         };
-        if *handler { return Err(Fault::Syntax("try 處理區塊重複".into())); }
-        *handler = true;
+        if pending.handler { return Err(Fault::Syntax("try 處理區塊重複".into())); }
+        pending.handler = true;
+        pending.normal_locals = Some(self.locals.clone());
         // Rust 生成物的保護臂由封閉 closure 隔離；靜態名稱解析必須同樣隔離。
-        self.locals = outer_locals.clone();
+        self.locals = pending.outer_locals.clone();
         self.emit("})() {\nOk(value) => return Ok(value),\n")
+    }
+    fn tuple_values(names: &[String]) -> String {
+        if names.is_empty() { "()".into() }
+        else { format!("({},)", names.iter().map(|name| format!("v_{name}"))
+            .collect::<Vec<_>>().join(",")) }
+    }
+    fn try_flow_handler(&mut self) -> R {
+        let Some(pending) = self.pending_tries.last_mut() else {
+            return Err(Fault::Syntax("try 邊界無效".into()));
+        };
+        if pending.handler { return Err(Fault::Syntax("try 處理區塊重複".into())); }
+        pending.handler = true;
+        pending.normal_locals = Some(self.locals.clone());
+        let flow = pending.flow.as_mut().ok_or_else(|| Fault::Syntax("try 流程邊界無效".into()))?;
+        flow.normal_initialized = flow.uninitialized.iter().filter(|name|
+            self.locals.get(*name).map(String::as_str) == Some("var:int")).cloned().collect();
+        let values = Self::tuple_values(&flow.normal_initialized);
+        self.locals = pending.outer_locals.clone();
+        self.emit(&format!("Ok({values})\n}})() {{\nOk(values) => values,\n"))
     }
     fn exception_category(&mut self) -> R {
         let (kind, fault) = if self.matched_width("EvaluationError") != 0 {
@@ -773,39 +849,77 @@ impl Machine {
         } else {
             return Err(Fault::Syntax("未知的例外型別".into()));
         };
-        let Some((handler, category, _, _)) = self.pending_tries.last_mut() else {
+        let Some(pending) = self.pending_tries.last_mut() else {
             return Err(Fault::Syntax("except 型別不在處理區塊中".into()));
         };
-        if !*handler { return Err(Fault::Syntax("except 型別邊界無效".into())); }
-        if category.is_some() { return Err(Fault::Syntax("except 型別重複".into())); }
-        *category = Some(kind);
+        if !pending.handler { return Err(Fault::Syntax("except 型別邊界無效".into())); }
+        if pending.category.is_some() { return Err(Fault::Syntax("except 型別重複".into())); }
+        pending.category = Some(kind);
+        let flow_uninitialized = pending.flow.as_ref().map(|flow| flow.uninitialized.clone());
         self.cursor += 1;
-        self.emit(&format!("Err(Fault::{fault}) => {{\n"))
+        self.emit(&format!("Err(Fault::{fault}) => {{\n"))?;
+        if let Some(names) = flow_uninitialized {
+            for name in names { self.emit(&format!("let mut v_{name}: i64;\n"))?; }
+        }
+        Ok(0)
     }
     fn exception_binding(&mut self) -> R {
         let name = self.take_name()?;
-        let Some((handler, category, binding, _)) = self.pending_tries.last_mut() else {
+        let Some(pending) = self.pending_tries.last_mut() else {
             return Err(Fault::Syntax("except 綁定不在處理區塊中".into()));
         };
-        if !*handler { return Err(Fault::Syntax("except 綁定邊界無效".into())); }
-        let message = match category {
+        if !pending.handler { return Err(Fault::Syntax("except 綁定邊界無效".into())); }
+        let message = match pending.category {
             Some(ExceptionKind::Evaluation) => "運算失敗",
             Some(ExceptionKind::Conversion) => "整數轉換失敗",
             None => return Err(Fault::Syntax("except 綁定缺少例外型別".into())),
         };
-        if binding.is_some() { return Err(Fault::Syntax("except 綁定重複".into())); }
+        if pending.binding.is_some() { return Err(Fault::Syntax("except 綁定重複".into())); }
         let previous = self.locals.insert(name.clone(), "error:str".into());
-        *binding = Some((name.clone(), previous));
+        pending.binding = Some((name.clone(), previous));
         self.emit(&format!("let v_{name}: &'static str = {message:?};\n"))
     }
     fn finish_try(&mut self) -> R {
-        let (handler, category, _binding, outer_locals) = self.pending_tries.pop()
+        let pending = self.pending_tries.pop()
             .ok_or_else(|| Fault::Syntax("try 邊界無效".into()))?;
-        if !handler { return Err(Fault::Syntax("try 缺少具型別的 except".into())); }
-        if category.is_none() { return Err(Fault::Syntax("try 缺少例外型別".into())); }
+        if !pending.handler { return Err(Fault::Syntax("try 缺少具型別的 except".into())); }
+        if pending.category.is_none() { return Err(Fault::Syntax("try 缺少例外型別".into())); }
         // except 綁定及處理臂內宣告的字串只在處理臂內有效。
-        self.locals = outer_locals;
+        self.locals = pending.outer_locals;
         self.emit("},\nErr(error) => return Err(error),\n}\n")
+    }
+    fn finish_try_flow(&mut self) -> R {
+        let pending = self.pending_tries.pop()
+            .ok_or_else(|| Fault::Syntax("try 邊界無效".into()))?;
+        if !pending.handler || pending.category.is_none() {
+            return Err(Fault::Syntax("try 缺少具型別的 except".into()));
+        }
+        let normal = pending.normal_locals.ok_or_else(|| Fault::Syntax("try 正常路徑狀態缺失".into()))?;
+        let flow = pending.flow.ok_or_else(|| Fault::Syntax("try 流程邊界無效".into()))?;
+        let handled = self.locals.clone();
+        let mut merged = pending.outer_locals.clone();
+        for name in pending.outer_locals.keys() {
+            if normal.get(name) != handled.get(name) {
+                return Err(Fault::Syntax(format!("try／except 的 {name} 資源狀態無法安全合流")));
+            }
+            if let Some(kind) = normal.get(name) { merged.insert(name.clone(), kind.clone()); }
+        }
+        let values = Self::tuple_values(&flow.normal_initialized);
+        self.emit(&format!("{values}\n}},\nErr(error) => return Err(error),\n}};\n"))?;
+        if !flow.normal_initialized.is_empty() {
+            let temporaries = flow.normal_initialized.iter()
+                .map(|name| format!("__voiles_try_{name}_{}", flow.id)).collect::<Vec<_>>();
+            self.emit(&format!("let {} = __voiles_try_values_{};\n",
+                Self::tuple_values(&temporaries), flow.id))?;
+            for (name, temporary) in flow.normal_initialized.iter().zip(temporaries) {
+                self.emit(&format!("v_{name} = v_{temporary};\n"))?;
+            }
+        }
+        self.locals = merged;
+        Ok(0)
+    }
+    fn unsupported_try_flow(&self) -> R {
+        Err(Fault::Syntax("try／except 後續合流目前只接受直線 int／str 區域語句".into()))
     }
     fn conversion(&mut self) -> R {
         let name = self.take_name()?;
@@ -1906,7 +2020,9 @@ impl Machine {
                     "dict_alias" | "finish_dict_borrow" | "dict_set" | "dict_set_key" |
                     "finish_dict_set" | "return_start" | "while_scope_start" | "while_scope_finish" | "if_scope_start" | "if_scope_else" |
                     "if_scope_finish" | "if_has_continuation" | "try_start" | "try_handler" |
-                    "exception_category" | "exception_binding" | "finish_try" |
+                    "try_has_continuation" | "try_flow_start" | "try_flow_handler" |
+                    "exception_category" | "exception_binding" | "finish_try" | "finish_try_flow" |
+                    "unsupported_try_flow" |
                     "match_start" | "match_integer_subject" |
                     "match_boolean_subject" | "match_pattern" |
                     "match_wildcard" | "finish_match_arm" | "finish_match" | "method" |
@@ -2099,7 +2215,8 @@ fn compile_tokens_with_context(path: &Path, source: &Source, tokens: Vec<Token>,
         nested_items: 0, dict_items: 0,
         dict_keys: BTreeSet::new(), pending_list_borrows: Vec::new(), pending_dict_borrow: None,
         pending_list_append: None, pending_dict_set: None,
-        pending_matches: Vec::new(), while_outer_locals: Vec::new(), pending_if_scopes: Vec::new(), pending_tries: Vec::new(),
+        pending_matches: Vec::new(), while_outer_locals: Vec::new(), pending_if_scopes: Vec::new(),
+        pending_tries: Vec::new(), try_flow_sequence: 0,
     };
     v_main(&mut machine, 0).map_err(|e| {
         let pos = source.position(machine.tokens[machine.cursor].start);

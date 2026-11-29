@@ -141,7 +141,43 @@ fn statement()->int{
 }
 
 fn try_statement()->int{
-    return host.expect("try") + host.try_start() + host.expect("{") + statement() + host.expect("}") + host.try_handler() + host.expect("except") + host.exception_category() + exception_binding() + host.expect("{") + statement() + host.expect("}") + host.finish_try() + after_try()
+    if (host.try_has_continuation() != 0) {
+        return host.expect("try") + host.try_flow_start() + host.expect("{") + try_flow_body() + host.expect("}") + host.try_flow_handler() + host.expect("except") + host.exception_category() + exception_binding() + host.expect("{") + try_flow_body() + host.expect("}") + host.finish_try_flow() + after_try()
+    } else {
+        return host.expect("try") + host.try_start() + host.expect("{") + statement() + host.expect("}") + host.try_handler() + host.expect("except") + host.exception_category() + exception_binding() + host.expect("{") + statement() + host.expect("}") + host.finish_try() + after_try()
+    }
+}
+
+fn try_flow_body()->int{
+    if (host.at("}") != 0) {
+        return 0
+    } else {
+        if (host.at_empty_int_local() != 0) {
+            return host.empty_int_local() + try_flow_body()
+        } else {
+            if (host.at_int_local() != 0) {
+                return host.int_local_start() + expression() + host.int_local_finish() + try_flow_body()
+            } else {
+                if (host.at_empty_int_assignment() != 0) {
+                    return host.empty_int_assignment_start() + expression() + host.int_assignment_finish() + try_flow_body()
+                } else {
+                    if (host.at_int_assignment() != 0) {
+                        return host.int_assignment_start() + expression() + host.int_assignment_finish() + try_flow_body()
+                    } else {
+                        if (host.at_str_local() != 0) {
+                            return host.str_local() + try_flow_body()
+                        } else {
+                            if (host.at_str_assignment() != 0) {
+                                return host.str_assignment() + try_flow_body()
+                            } else {
+                                return host.unsupported_try_flow()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn exception_binding()->int{
