@@ -140,7 +140,43 @@ Ok(v_control(s, depth + 1)?)
 }
 fn v_try_statement(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
+if s.try_has_continuation()? != 0i64 {
+Ok(s.expect("try")?.checked_add(s.try_flow_start()?).ok_or(Fault::Overflow)?.checked_add(s.expect("{")?).ok_or(Fault::Overflow)?.checked_add(v_try_flow_body(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("}")?).ok_or(Fault::Overflow)?.checked_add(s.try_flow_handler()?).ok_or(Fault::Overflow)?.checked_add(s.expect("except")?).ok_or(Fault::Overflow)?.checked_add(s.exception_category()?).ok_or(Fault::Overflow)?.checked_add(v_exception_binding(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("{")?).ok_or(Fault::Overflow)?.checked_add(v_try_flow_body(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("}")?).ok_or(Fault::Overflow)?.checked_add(s.finish_try_flow()?).ok_or(Fault::Overflow)?.checked_add(v_after_try(s, depth + 1)?).ok_or(Fault::Overflow)?)
+} else {
 Ok(s.expect("try")?.checked_add(s.try_start()?).ok_or(Fault::Overflow)?.checked_add(s.expect("{")?).ok_or(Fault::Overflow)?.checked_add(v_statement(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("}")?).ok_or(Fault::Overflow)?.checked_add(s.try_handler()?).ok_or(Fault::Overflow)?.checked_add(s.expect("except")?).ok_or(Fault::Overflow)?.checked_add(s.exception_category()?).ok_or(Fault::Overflow)?.checked_add(v_exception_binding(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("{")?).ok_or(Fault::Overflow)?.checked_add(v_statement(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("}")?).ok_or(Fault::Overflow)?.checked_add(s.finish_try()?).ok_or(Fault::Overflow)?.checked_add(v_after_try(s, depth + 1)?).ok_or(Fault::Overflow)?)
+}
+}
+fn v_try_flow_body(s: &mut Machine, depth: usize) -> R {
+s.enter(depth)?;
+if s.at("}")? != 0i64 {
+Ok(0i64)
+} else {
+if s.at_empty_int_local()? != 0i64 {
+Ok(s.empty_int_local()?.checked_add(v_try_flow_body(s, depth + 1)?).ok_or(Fault::Overflow)?)
+} else {
+if s.at_int_local()? != 0i64 {
+Ok(s.int_local_start()?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.int_local_finish()?).ok_or(Fault::Overflow)?.checked_add(v_try_flow_body(s, depth + 1)?).ok_or(Fault::Overflow)?)
+} else {
+if s.at_empty_int_assignment()? != 0i64 {
+Ok(s.empty_int_assignment_start()?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.int_assignment_finish()?).ok_or(Fault::Overflow)?.checked_add(v_try_flow_body(s, depth + 1)?).ok_or(Fault::Overflow)?)
+} else {
+if s.at_int_assignment()? != 0i64 {
+Ok(s.int_assignment_start()?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.int_assignment_finish()?).ok_or(Fault::Overflow)?.checked_add(v_try_flow_body(s, depth + 1)?).ok_or(Fault::Overflow)?)
+} else {
+if s.at_str_local()? != 0i64 {
+Ok(s.str_local()?.checked_add(v_try_flow_body(s, depth + 1)?).ok_or(Fault::Overflow)?)
+} else {
+if s.at_str_assignment()? != 0i64 {
+Ok(s.str_assignment()?.checked_add(v_try_flow_body(s, depth + 1)?).ok_or(Fault::Overflow)?)
+} else {
+Ok(s.unsupported_try_flow()?)
+}
+}
+}
+}
+}
+}
+}
 }
 fn v_exception_binding(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;

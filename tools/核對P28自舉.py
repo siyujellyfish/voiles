@@ -860,6 +860,59 @@ with TemporaryDirectory() as tmp:
                 if mode in ("build", "pack") else invoke(next_stage, mode, entry_module)
             assert result[0] == 1, (caller, mode, result)
 
+    # try／except 確定初始化：兩條可達路徑各自建立局部槽，安全合流後才提交外層值。
+    try_definite_init_cases = (
+        ('fn main()->int{var n:int\ntry{var probe:int = 40+2\nn = probe}'
+         'except EvaluationError{n = 0}\nreturn n}', 42),
+        ('fn main()->int{var n:int\ntry{var probe:int = 1/0\nn = 0}'
+         'except EvaluationError{n = 42}\nreturn n}', 42),
+        ('fn main()->int{var n:int\ntry{var probe:int = 1/0\nn = 0}'
+         'except EvaluationError as message{n = len(message)+38}\nreturn n}', 42),
+        ('fn main()->int{var a:int\nvar b:int\ntry{a = 40\nb = 2}'
+         'except EvaluationError{a = 0\nb = 42}\nreturn a+b}', 42),
+    )
+    for case_number, (caller, expected) in enumerate(try_definite_init_cases):
+        entry_module.write_text("import math\n"+caller, encoding="utf-8")
+        generations = [invoke(cli, "bootstrap-project", entry_module)
+                       for cli in (seed, stage, next_stage)]
+        assert generations[0] == generations[1] == generations[2], (caller, generations)
+        code, generated, diagnostic = generations[2]
+        assert (code == 0 and not diagnostic and "__voiles_try_values_" in generated
+                and "Err(Fault::Overflow)" in generated), (caller, generations[2])
+        rust_source.write_text(
+            "type R=Result<i64,Fault>; enum Fault{Overflow,Limit,Conversion,Syntax(String)} struct Machine; "
+            "impl Machine{fn enter(&mut self,_:usize)->Result<(),Fault>{Ok(())}}\n"
+            + generated + "fn main(){std::process::exit(v_main(&mut Machine,0).unwrap_or(1) as i32)}",
+            encoding="utf-8")
+        subprocess.run(["rustc", "--edition=2021", rust_source, "-o", native], check=True)
+        assert invoke(native) == (expected, "", ""), caller
+        assert invoke(next_stage, "check", entry_module) == (0, "", ""), caller
+        assert invoke(next_stage, "run", entry_module) == (0, f"{expected}\n", ""), caller
+        for mode in ("build", "pack"):
+            output = root / f"try-definite-init-{case_number}-{mode}"
+            assert invoke(next_stage, mode, entry_module, "-o", output) == (0, "", ""), caller
+            assert invoke(output) == (expected, "", ""), caller
+
+    try_definite_init_rejections = (
+        ('fn main()->int{var n:int\ntry{n = 42}except EvaluationError{const other:int = 0}'
+         '\nreturn n}'),
+        ('fn main()->int{var n:int\ntry{const other:int = 0}except EvaluationError{n = 42}'
+         '\nreturn n}'),
+        ('fn main()->int{var n:int\ntry{n = 42\nvar probe:int = 1/0}'
+         'except EvaluationError{n = n+1}\nreturn n}'),
+    )
+    for case_number, caller in enumerate(try_definite_init_rejections):
+        entry_module.write_text("import math\n"+caller, encoding="utf-8")
+        failures = [invoke(cli, "bootstrap-project", entry_module)
+                    for cli in (seed, stage, next_stage)]
+        assert all(code == 1 and not generated and diagnostic
+                   for code, generated, diagnostic in failures), (caller, failures)
+        for mode in ("check", "run", "build", "pack"):
+            output = root / f"try-definite-init-rejected-{case_number}-{mode}"
+            result = invoke(next_stage, mode, entry_module, "-o", output) \
+                if mode in ("build", "pack") else invoke(next_stage, mode, entry_module)
+            assert result[0] == 1, (caller, mode, result)
+
     int_local_rejections = (
         'fn main()->int{var n:int = n+1\nreturn n}',
         'fn main()->int{const n:int = 42\nn = 1\nreturn n}',
