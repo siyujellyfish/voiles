@@ -2429,14 +2429,17 @@ fn main(){
         public.write_text(program, encoding="utf-8")
         assert invoke(next_stage, "check", public)[0] == 1, program
 
-    # 公開 Checker 接受未顯式 move 的 str 實參；目前私有自舉
-    # 僅移植獨立擁有者明確轉交，不能將公開合法語法誤判為公開錯誤。
+    # 公開 Checker 的未顯式 move str 實參已接通自舉共享借用 ABI。
     implicit_str_argument = ('fn main()->int{\nvar raw:str = "42"\n'
                              'return decode(raw)\n}\n'
                              'fn decode(text:str)->int{return text.to_int()}')
     source.write_text("import host\n" + implicit_str_argument, encoding="utf-8")
-    assert all(invoke(cli, "bootstrap-compiler", source)[0] == 1
-               for cli in (seed, stage, next_stage))
+    implicit_generations = [invoke(cli, "bootstrap-compiler", source)
+                            for cli in (seed, stage, next_stage)]
+    assert implicit_generations[0] == implicit_generations[1] == implicit_generations[2]
+    code, generated, diagnostic = implicit_generations[2]
+    assert (code == 0 and not diagnostic and "&v_raw" in generated
+            and ".clone()" not in generated), implicit_generations[2]
     public.write_text(implicit_str_argument, encoding="utf-8")
     assert invoke(next_stage, "check", public) == (0, "", "")
 
@@ -2593,16 +2596,19 @@ fn main(){
         public.write_text(program, encoding="utf-8")
         assert invoke(next_stage, "check", public)[0] == 1, program
 
-    # 公開 Checker 允許部分非顯式字串傳參；這不代表此自舉子集
-    # 已實作非擁有借用或隱含暫存。維持公開與自舉能力邊界。
+    # 歷史能力邊界回歸：非顯式字串傳參現由共享借用接通。
     implicit_str_int_argument = (
         'fn main()->int{\nvar raw:str = "42"\n'
         'return decode(raw)\n}\n'
         'fn decode(value:str)->int{return value.to_int()}'
     )
     source.write_text("import host\n" + implicit_str_int_argument, encoding="utf-8")
-    assert all(invoke(cli, "bootstrap-compiler", source)[0] == 1
-               for cli in (seed, stage, next_stage))
+    implicit_results = [invoke(cli, "bootstrap-compiler", source)
+                        for cli in (seed, stage, next_stage)]
+    assert implicit_results[0] == implicit_results[1] == implicit_results[2]
+    code, generated, diagnostic = implicit_results[2]
+    assert (code == 0 and not diagnostic and "&v_raw" in generated
+            and ".clone()" not in generated), implicit_results[2]
     public.write_text(implicit_str_int_argument, encoding="utf-8")
     assert invoke(next_stage, "check", public) == (0, "", "")
 
