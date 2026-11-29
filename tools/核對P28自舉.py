@@ -2654,6 +2654,80 @@ fn main(){
                 if mode in ("build", "pack") else invoke(next_stage, mode, public)
             assert result[0] == 1, (program, mode, result)
 
+    # with 的唯讀別名只借用清單／字典元素；無別名關係的字串可以明確
+    # 移交。外層持有者須於區塊出口前重建，區塊內新持有者則由 RAII 清理。
+    with_string_move_cases = (
+        ('fn main()->int{var xs:list[int] = [40]\nvar text:str = "0"\n'
+         'with xs[0] as item {var taken:str = text.move()\ntext = "2"\n'
+         'return item+text.to_int()}}'),
+        ('fn main()->int{var entries:dict{str,int} = {"答案":40}\n'
+         'var text:str = "0"\nwith entries["答案"] as item {'
+         'var taken:str = text.move()\ntext = "2"\nreturn item+text.to_int()}}'),
+        ('fn main()->int{var matrix:list[list[int]] = [[39]]\nvar text:str = "0"\n'
+         'with matrix[0] as row {with row[0] as item {'
+         'var taken:str = text.move()\ntext = "3"\nreturn item+text.to_int()}}}'),
+        ('fn consume(text:str)->int{return len(text)}\nfn main()->int{'
+         'var xs:list[int] = [40]\nvar text:str = "A"\nwith xs[0] as item {'
+         'var size:int = consume(text.move())\ntext = "1"\n'
+         'return item+size+text.to_int()}}'),
+        ('fn main()->int{var xs:list[int] = [41]\nwith xs[0] as item {'
+         'var local:str = "A"\nvar taken:str = local.move()\nreturn item+len(taken)}}'),
+    )
+    for case_number, program in enumerate(with_string_move_cases):
+        source.write_text("import host\n" + program, encoding="utf-8")
+        generations = [invoke(cli, "bootstrap-compiler", source)
+                       for cli in (seed, stage, next_stage)]
+        assert generations[0] == generations[1] == generations[2], (program, generations)
+        code, generated, diagnostic = generations[2]
+        assert (code == 0 and not diagnostic and ".clone()" not in generated), (
+            program, code, generated, diagnostic)
+        rust_source.write_text(
+            "type R=Result<i64,Fault>; enum Fault{Overflow,Conversion,Syntax(String)} struct Machine; "
+            "impl Machine{fn enter(&mut self,_:usize)->Result<(),Fault>{Ok(())}}\n"
+            + generated + "fn main(){std::process::exit(v_main(&mut Machine,0).unwrap_or(1) as i32)}",
+            encoding="utf-8")
+        subprocess.run(["rustc", "--edition=2021", rust_source, "-o", native], check=True)
+        assert invoke(native) == (42, "", ""), program
+        public.write_text(program, encoding="utf-8")
+        assert invoke(next_stage, "check", public) == (0, "", ""), program
+        assert invoke(next_stage, "run", public) == (0, "42\n", ""), program
+        for mode in ("build", "pack"):
+            exe = root / f"with-string-move-{case_number}-{mode}"
+            assert invoke(next_stage, mode, public, "-o", exe) == (0, "", ""), program
+            assert invoke(exe) == (42, "", ""), program
+
+    with_string_move_rejections = (
+        ('fn main()->int{var xs:list[int] = [42]\nvar text:str = "42"\n'
+         'with xs[0] as item {var taken:str = text.move()\nreturn item}}'),
+        ('fn main()->int{var entries:dict{str,int} = {"答案":42}\nvar text:str = "42"\n'
+         'with entries["答案"] as item {var taken:str = text.move()\nreturn item}}'),
+        ('fn main()->int{var xs:list[int] = [42]\nvar text:str = "42"\n'
+         'with xs[0] as item {var taken:str = text.move()\n'
+         'var value:int = text.to_int()\ntext = "42"\nreturn item}}'),
+        ('fn main()->int{var xs:list[int] = [42]\nconst text:str = "42"\n'
+         'with xs[0] as item {var taken:str = text.move()\nreturn item}}'),
+        # 字串能力不得放寬被借用容器本身的修改限制。
+        ('fn main()->int{var xs:list[int] = [41]\nvar text:str = "A"\n'
+         'with xs[0] as item {var taken:str = text.move()\ntext = "A"\n'
+         'return xs.append(42)}}'),
+        # 外層 with 的恢復證據不得穿透可能在重建前故障的 try 保護臂。
+        ('fn main()->int{var xs:list[int] = [42]\nvar text:str = "42"\n'
+         'with xs[0] as item {try{var taken:str = text.move()\ntext = "42"\n'
+         'var probe:int = 1/0}except EvaluationError{text = "42"}\nreturn item}}'),
+    )
+    for case_number, program in enumerate(with_string_move_rejections):
+        source.write_text("import host\n" + program, encoding="utf-8")
+        failures = [invoke(cli, "bootstrap-compiler", source)
+                    for cli in (seed, stage, next_stage)]
+        assert all(code == 1 and not generated and diagnostic
+                   for code, generated, diagnostic in failures), (program, failures)
+        public.write_text(program, encoding="utf-8")
+        for mode in ("check", "run", "build", "pack"):
+            output = root / f"with-string-move-rejected-{case_number}-{mode}"
+            result = invoke(next_stage, mode, public, "-o", output) \
+                if mode in ("build", "pack") else invoke(next_stage, mode, public)
+            assert result[0] == 1, (program, mode, result)
+
     mutations = "fn main()->int{\nvar xs:list[int] = [39]\nreturn xs.append(40)+xs.pop()\n}"
     source.write_text("import host\n" + mutations, encoding="utf-8")
     generated_mutations = [invoke(cli, "bootstrap-compiler", source) for cli in (seed, stage, next_stage)]

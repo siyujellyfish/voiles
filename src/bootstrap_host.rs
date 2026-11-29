@@ -834,12 +834,10 @@ impl Machine {
             .collect::<Vec<_>>().join(",")) }
     }
     fn explicit_move_is_blocked(&self) -> bool {
-        // if／else、match、while 及 except 處理臂由各自的狀態合流
-        // 負責驗證。try 保護臂可能在重建前故障，仍禁止移交；巢狀
-        // try 只要任一有效保護臂尚未結束，也不能藉內層處理臂放寬。
+        // if／else、match、while、except 處理臂及 with 借用區塊由
+        // 各自的狀態合流負責驗證。try 保護臂可能在重建前故障，
+        // 仍禁止移交；巢狀 try 也不能藉內層處理臂穿透外層保護臂。
         self.pending_tries.iter().any(|pending| !pending.handler || pending.flow.is_none())
-            || !self.pending_list_borrows.is_empty()
-            || self.pending_dict_borrow.is_some()
     }
     fn try_flow_handler(&mut self) -> R {
         let Some(pending) = self.pending_tries.last_mut() else {
@@ -1762,6 +1760,12 @@ impl Machine {
         let _alias = alias.ok_or_else(|| Fault::Syntax("清單借用缺少元素名稱".into()))?;
         for (name, kind) in &outer_locals {
             if self.locals.get(name) != Some(kind) {
+                if matches!(kind.as_str(), "owned:str" | "const-owned:str")
+                    && matches!(self.locals.get(name).map(String::as_str),
+                        Some("moved:str" | "moved:const:str")) {
+                    return Err(Fault::Syntax(format!(
+                        "with 區塊的 {name} 移交後必須在離開前重新初始化")));
+                }
                 return Err(Fault::Syntax(format!("with 外層名稱 {name} 資源狀態無法安全合流")));
             }
         }
@@ -1821,6 +1825,12 @@ impl Machine {
         let _alias = alias.ok_or_else(|| Fault::Syntax("字典借用缺少元素名稱".into()))?;
         for (name, kind) in &outer_locals {
             if self.locals.get(name) != Some(kind) {
+                if matches!(kind.as_str(), "owned:str" | "const-owned:str")
+                    && matches!(self.locals.get(name).map(String::as_str),
+                        Some("moved:str" | "moved:const:str")) {
+                    return Err(Fault::Syntax(format!(
+                        "with 區塊的 {name} 移交後必須在離開前重新初始化")));
+                }
                 return Err(Fault::Syntax(format!("with 外層名稱 {name} 資源狀態無法安全合流")));
             }
         }
