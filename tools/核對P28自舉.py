@@ -1672,14 +1672,14 @@ fn main(){
     invalid_if_string_move_flow = (
         # 只有一臂移交：離開 if 時舊值的清理負任不確定。
         (('fn main()->int{var item:str = "42"\n'
-          'if(1==1){var taken:str = item.move()}else{var keep:int = 0}\nreturn 0}'), False),
+          'if(1==1){var taken:str = item.move()}else{var keep:int = 0}\nreturn 0}'), True),
         # 兩臂都移交但未在臂內重建：本批不把移交狀態帶過合流點。
         (('fn main()->int{var item:str = "42"\n'
-          'if(1==1){var left:str = item.move()}else{var right:str = item.move()}\nreturn 0}'), False),
+          'if(1==1){var left:str = item.move()}else{var right:str = item.move()}\nreturn 0}'), True),
         # 僅一臂重建，仍有可達路徑使來源失效。
         (('fn main()->int{var item:str = "42"\n'
           'if(1==1){var left:str = item.move()\nitem = "42"}'
-          'else{var right:str = item.move()}\nreturn 0}'), False),
+          'else{var right:str = item.move()}\nreturn 0}'), True),
         # 合流後才覆寫不能證明條件式舊值已清理。
         (('fn main()->int{var item:str = "42"\n'
           'if(1==1){var left:str = item.move()}else{var keep:int = 0}\n'
@@ -1700,7 +1700,7 @@ fn main(){
         assert checked[0] == (1 if public_rejects else 0), (program, checked)
 
     invalid_if_string_flow = (
-        # 分支內的外層持有者 move 尚未取得公開 Checker 的獨立持有證據。
+        # 分支內移交後未同臂重建，公開命令與自舉路徑均保守拒絕。
         ('fn main()->int{\nvar text:str = "42"\n'
          'if(1==1){var taken:str = text.move()}\n'
          'else{var taken:str = text.move()}\n'

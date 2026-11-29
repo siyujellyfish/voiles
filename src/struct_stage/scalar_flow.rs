@@ -43,6 +43,9 @@ struct Builder<'a,'b> {
     next_slot: usize,
     candidate_sites: HashMap<usize, String>,
     containers: std::cell::RefCell<BTreeSet<String>>,
+    /// 仍持有字串資源的區域槽。if 兩臂各自快照後只允許所有可達路徑
+    /// 都保留的持有者通過合流；迴圈等邊界仍由 move_floor 保守隔離。
+    texts: std::cell::RefCell<BTreeSet<String>>,
     views: BTreeSet<String>,
     storage: Vec<Storage>,
     borrowed: Vec<String>,
@@ -52,10 +55,12 @@ struct Builder<'a,'b> {
 
 pub(super) fn lower(lower: &Lower<'_>, function: &Function, module: usize) -> Result<Body, Diagnostic> {
     let mut builder = Builder { lower, module, result: &function.result_ty, body: Vec::new(),
-        scopes: vec![HashMap::new()], loops: Vec::new(), move_floor: 0, uninitialized: BTreeSet::new(), next_slot: 0, candidate_sites: HashMap::new(), containers: Default::default(), views: BTreeSet::new(), storage: Vec::new(), borrowed: Vec::new(), flags: Default::default(), narrowed: Default::default() };
+        scopes: vec![HashMap::new()], loops: Vec::new(), move_floor: 0, uninitialized: BTreeSet::new(), next_slot: 0, candidate_sites: HashMap::new(), containers: Default::default(), texts: Default::default(), views: BTreeSet::new(), storage: Vec::new(), borrowed: Vec::new(), flags: Default::default(), narrowed: Default::default() };
     for p in &function.params {
         if stored_type(&p.ty) {
             builder.containers.borrow_mut().insert(p.name.clone());
+        } else if p.ty == "str" {
+            builder.texts.borrow_mut().insert(p.name.clone());
         } else if !matches!(p.ty.as_str(), "int" | "bool" | "float" | "str") {
             return Err(problem(lower.source,(function.start,function.end),"此控制流程尚未驗證持有者參數"));
         }
@@ -73,7 +78,8 @@ impl Builder<'_, '_> {
     }
 
     fn readable(&self, name: &str) -> Option<&Binding> {
-        self.binding(name).filter(|binding| !self.uninitialized.contains(&binding.slot))
+        self.binding(name).filter(|binding| !self.uninitialized.contains(&binding.slot)
+            && (binding.ty != "str" || self.texts.borrow().contains(&binding.slot)))
     }
 
     // 只有仍可走到合流處的路徑會限制後面的讀取。
@@ -130,7 +136,7 @@ impl Builder<'_, '_> {
                     Box::new(Number::Constant(code))))
             }
             TermKind::StringIndex(owner,i,Some(j)) => {
-                let binding=self.binding(owner)?;
+                let binding=self.readable(owner)?;
                 let ty=self.narrowed.borrow().get(&binding.slot).cloned().unwrap_or_else(||binding.ty.clone());
                 if ty != "str" { return None; }
                 let (i,j)=(self.offset(i)?,self.offset(j)?);
@@ -140,8 +146,8 @@ impl Builder<'_, '_> {
             TermKind::MethodCall(owner,method,args) if owner=="float" && self.binding(owner).is_none() &&
                 self.lower.float_special(owner,method,args).is_some()=>("float",self.lower.float_special(owner,method,args)?),
             TermKind::MethodCall(owner,method,args) if method=="to_int" && args.is_empty()
-                && self.binding(owner).is_some_and(|b|b.ty=="str" && !self.views.contains(&b.slot)) =>
-                ("int", Number::ParseInt(self.binding(owner)?.slot.clone())),
+                && self.readable(owner).is_some_and(|b|b.ty=="str" && !self.views.contains(&b.slot)) =>
+                ("int", Number::ParseInt(self.readable(owner)?.slot.clone())),
             TermKind::MethodCall(owner,method,args) if self.binding(owner).is_some() =>
                 return self.edit(owner,method,args),
             TermKind::BinaryInt(n) if unary_minus(n,self.lower.tokens) => {
@@ -270,7 +276,7 @@ impl Builder<'_, '_> {
             let ty=params.get(i).copied().or_else(||standard::variadic_parameter(name))?;
             values.push(if ty=="int" { StandardArg::Int(self.typed(t,"int")?) }
                 else if let TermKind::Name(name)=&t.kind {
-                    let b=self.binding(name)?;
+                    let b=self.readable(name)?;
                     if b.ty!="str" || self.views.contains(&b.slot) {return None;}
                     StandardArg::Read(b.slot.clone())
                 } else { StandardArg::Text(self.text(t)?) });
@@ -282,18 +288,18 @@ impl Builder<'_, '_> {
 
     fn formatted(&self,t:&Term)->Option<LocalText> {
         public_format::format_parts(self.lower.tokens,t,|n|{
-            let b=self.binding(n)?;
+            let b=self.readable(n)?;
             (b.ty=="str" && !self.views.contains(&b.slot)).then(||b.slot.clone())
         },|term|self.expr(term)).map(LocalText::Formatted)
     }
 
     fn replacement(&self,name:&str,index:&StringOffset,rhs:&GraphemeReplacement)->Option<LocalReplacement> {
-        let b=self.binding(name)?;
+        let b=self.readable(name)?;
         if b.ty!="str" || !b.mutable || self.views.contains(&b.slot) {return None;}
         let rhs=match rhs {
             GraphemeReplacement::Literal(s) if crate::owned_str_runtime::single_grapheme(s)=>rhs.clone(),
             GraphemeReplacement::Named(n)=>{
-                let source=self.binding(n)?;
+                let source=self.readable(n)?;
                 if source.ty!="str" || self.views.contains(&source.slot) {return None;}
                 GraphemeReplacement::Named(source.slot.clone())
             }
@@ -341,6 +347,13 @@ impl Builder<'_, '_> {
     fn text(&self,t:&Term)->Option<LocalText> {
         match &t.kind {
             TermKind::Group(inner)=>self.text(inner),
+            TermKind::Move(source) => {
+                let binding=self.scopes[self.move_floor..].iter().rev()
+                    .find_map(|scope|scope.get(source))?;
+                if binding.ty!="str" || self.views.contains(&binding.slot)
+                    || !self.texts.borrow_mut().remove(&binding.slot) {return None;}
+                Some(LocalText::Move(binding.slot.clone()))
+            }
             TermKind::Literal("formatted")=>self.formatted(t),
             TermKind::StringReplace(n,i,rhs)=>Some(LocalText::Replace(self.replacement(n,i,rhs)?)),
             TermKind::UnresolvedZeroArgs(n) => self.text_function(n, std::iter::empty()),
@@ -355,7 +368,7 @@ impl Builder<'_, '_> {
             TermKind::Construct(n,args) => self.text_function(n,args.iter().map(|(k,t)|(Some(k.as_str()),t))),
             TermKind::MethodCall(m,n,args) => self.text_function(&format!("{m}.{n}"),args.iter().map(|t|(None,t))),
             TermKind::StringIndex(n,i,None) => {
-                let b=self.binding(n)?;
+                let b=self.readable(n)?;
                 if b.ty!="str" || self.views.contains(&b.slot) {return None;}
                 Some(LocalText::Grapheme(b.slot.clone(),self.offset(i)?))
             }
@@ -371,7 +384,7 @@ impl Builder<'_, '_> {
             let (None, term) = args.next()? else { return None };
             let TermKind::Name(owner) = &term.kind else { return None };
             if args.next().is_some() { return None; }
-            let binding = self.binding(owner)?;
+            let binding = self.readable(owner)?;
             if binding.ty=="str" && !self.views.contains(&binding.slot) {
                 return Some(("int".into(),Number::TextLength(binding.slot.clone())));
             }
@@ -582,6 +595,7 @@ impl Builder<'_, '_> {
                         let slot=format!("@{}",self.next_slot);
                         self.next_slot+=1;
                         self.scopes.last_mut().unwrap().insert(d.name.clone(),Binding{slot:slot.clone(),ty:d.ty.clone(),mutable:d.mutable});
+                        self.texts.borrow_mut().insert(slot.clone());
                         self.storage.push(Storage::Text(slot.clone()));
                         self.step(s,Action::StoreText{target:slot,declaration:Some(d.mutable),value});
                         continue;
@@ -658,8 +672,14 @@ impl Builder<'_, '_> {
                         continue;
                     }
                     if b.ty=="str" && !self.views.contains(&b.slot) {
+                        if matches!(&a.expression.kind,TermKind::Move(source)
+                            if self.binding(source).is_some_and(|source|source.slot==b.slot)) {
+                            return Err(err("字串不可移交回同一持有者"));
+                        }
                         let value=self.text(&a.expression).ok_or_else(||err("需要字串右值"))?;
-                        self.step(s,Action::StoreText{target:b.slot.clone(),declaration:None,value});
+                        let target=b.slot.clone();
+                        self.texts.borrow_mut().insert(target.clone());
+                        self.step(s,Action::StoreText{target,declaration:None,value});
                         continue;
                     }
                     let v=self.typed(&a.expression,&b.ty).ok_or_else(||err("賦值型別不符"))?;
@@ -824,10 +844,12 @@ impl Builder<'_, '_> {
                     let before=self.narrowed.borrow().clone();
                     self.refine(&branch.condition,true);
                     let entry_owners=self.containers.borrow().clone();
+                    let entry_texts=self.texts.borrow().clone();
                     let entry = self.uninitialized.clone();
                     let yes=self.branch_block(&branch.body.statements,true)?;
                     let yes_pending = std::mem::replace(&mut self.uninitialized, entry);
                     let yes_owners=self.containers.replace(entry_owners.clone());
+                    let yes_texts=self.texts.replace(entry_texts.clone());
                     let yes_facts=self.narrowed.replace(before.clone());
                     let end=(!yes).then(||self.step(s,Action::Jump(0)));
                     self.patch(skip,self.body.len());
@@ -836,8 +858,15 @@ impl Builder<'_, '_> {
                     let no_closed=if let Some(other)=no { self.branch_block(other.as_slice(),true)? } else {false};
                     self.join_initialization(yes_pending, yes, no_closed);
                     let no_owners=self.containers.replace(entry_owners);
+                    let no_texts=self.texts.replace(entry_texts.clone());
+                    if entry_texts.iter().any(|slot|
+                        (!yes && !yes_texts.contains(slot)) || (!no_closed && !no_texts.contains(slot))) {
+                        return Err(err("if 各分支的字串移交後必須在合流前重新初始化"));
+                    }
                     self.containers.borrow_mut().retain(|slot|
                         (yes || yes_owners.contains(slot)) && (no_closed || no_owners.contains(slot)));
+                    self.texts.borrow_mut().retain(|slot|
+                        (yes || yes_texts.contains(slot)) && (no_closed || no_texts.contains(slot)));
                     let no_facts=self.narrowed.replace(before);
                     self.narrowed.borrow_mut().retain(|slot,ty|
                         (yes || yes_facts.get(slot)==Some(ty)) && (no_closed || no_facts.get(slot)==Some(ty)));
@@ -896,6 +925,7 @@ impl Builder<'_, '_> {
         if nested {
             for binding in self.scopes.pop().unwrap().values() {
                 self.uninitialized.remove(&binding.slot);
+                self.texts.borrow_mut().remove(&binding.slot);
             }
         }
         Ok(closed)
