@@ -17,7 +17,7 @@ enum ExceptionKind { Evaluation, Conversion }
 // A nested call's result kind is determined by the declared signature, not
 // by its position in the source. Literal and moved arguments are already known.
 #[derive(Debug)]
-enum FactoryArgumentKind { Int, Str, Call(String) }
+enum FactoryArgumentKind { Int, Str, StrBorrow, Call(String) }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum CallArgumentUse {
     Int,
@@ -609,15 +609,8 @@ impl Machine {
         if self.matched_width("str") != 0 {
             self.expect("str")?;
             // 唯讀 str 形參依 P15.6 預設借用；只有函式本體對該形參
-            // 明確 move 時才建立擁有型 ABI。str 返回函式的型別化呼叫
-            // 路徑仍保留擁有型，待下一批併入相同延後補丁。
-            let returns_str = self.tokens[self.cursor..].windows(3).take_while(|window|
-                !window.iter().any(|token| token.kind == TokenKind::Symbol('{')))
-                .any(|window| window[0].kind == TokenKind::Symbol(')')
-                    && window[1].kind == TokenKind::Arrow
-                    && matches!(&window[2].kind,
-                        TokenKind::Name(kind) | TokenKind::Keyword(kind) if kind == "str"));
-            let owned = returns_str || self.parameter_is_moved_later(&name);
+            // 明確 move 時才建立擁有型 ABI。返回型別不改變實參模式。
+            let owned = self.parameter_is_moved_later(&name);
             self.function_param_kinds.get_mut(&function).expect("函式參數型別已登錄")
                 .push("str".into());
             self.function_param_modes.get_mut(&function).expect("函式參數模式已登錄")
@@ -1156,7 +1149,9 @@ impl Machine {
     fn require_int_operand(&mut self, kind: &FactoryArgumentKind) -> Result<(), Fault> {
         match kind {
             FactoryArgumentKind::Int => Ok(()),
-            FactoryArgumentKind::Str => Err(Fault::Syntax("算術運算元必須為 int".into())),
+            FactoryArgumentKind::Str | FactoryArgumentKind::StrBorrow => {
+                Err(Fault::Syntax("算術運算元必須為 int".into()))
+            }
             FactoryArgumentKind::Call(name) => {
                 // The primary's outer call is the most recently completed call.
                 let call = self.str_factory_calls.last_mut()
@@ -1298,9 +1293,28 @@ impl Machine {
                         self.emit(&format!("v_{source}"))?;
                         Ok(FactoryArgumentKind::Str)
                     } else {
-                        // 保留 int 形參／局部既有的名稱解析，拒絕對 str 的隱含複製。
-                        self.value()?;
-                        Ok(FactoryArgumentKind::Int)
+                        let local_kind = self.locals.get(&source).map(String::as_str);
+                        if matches!(local_kind, Some("owned:str" | "const-owned:str")) {
+                            if self.source_is_borrowed(&source) {
+                                return Err(Fault::Syntax(format!(
+                                    "{source} 仍有有效借用，不能直接作函式實參")));
+                            }
+                            self.cursor += 1;
+                            self.emit(&format!("&v_{source}"))?;
+                            Ok(FactoryArgumentKind::StrBorrow)
+                        } else if matches!(local_kind, Some("borrowed:param:str"))
+                            || local_kind.is_some_and(|kind| kind.starts_with("borrowed:const:str:")) {
+                            self.cursor += 1;
+                            self.emit(&format!("v_{source}"))?;
+                            Ok(FactoryArgumentKind::StrBorrow)
+                        } else if local_kind.is_some_and(|kind| kind.starts_with("borrowed:var:str:")) {
+                            self.cursor += 1;
+                            self.emit(&format!("&*v_{source}"))?;
+                            Ok(FactoryArgumentKind::StrBorrow)
+                        } else {
+                            self.value()?;
+                            Ok(FactoryArgumentKind::Int)
+                        }
                     }
                 }
                 _ => Err(Fault::Syntax(
@@ -2235,7 +2249,7 @@ impl Machine {
                 let expected = &expected_kinds[slot];
                 let actual_kind = match actual {
                     FactoryArgumentKind::Int => "int",
-                    FactoryArgumentKind::Str => "str",
+                    FactoryArgumentKind::Str | FactoryArgumentKind::StrBorrow => "str",
                     FactoryArgumentKind::Call(callee) => self.factory_signature(callee)?.2.as_str(),
                 };
                 if expected != actual_kind {
@@ -2248,7 +2262,14 @@ impl Machine {
                 let modes = self.factory_modes(name)?;
                 for (slot, source_index) in ordered.into_iter().enumerate() {
                     let source_index = source_index.ok_or_else(|| Fault::Syntax(format!("函式 {name} 缺少具名實參")))?;
-                    let borrow = modes.get(slot).map(String::as_str) == Some("borrow");
+                    let mode = modes.get(slot).map(String::as_str);
+                    let borrowed_source = matches!(actual_kinds.get(source_index),
+                        Some(FactoryArgumentKind::StrBorrow));
+                    if mode == Some("owned") && borrowed_source {
+                        return Err(Fault::Syntax(format!(
+                            "函式 {name} 的擁有型 str 參數需要明確 move")));
+                    }
+                    let borrow = mode == Some("borrow") && !borrowed_source;
                     args.push_str(&format!(", {}__voiles_str_arg_{depth}_{source_index}",
                         if borrow { "&" } else { "" }));
                 }
