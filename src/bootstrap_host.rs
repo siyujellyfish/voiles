@@ -74,7 +74,6 @@ struct Machine {
     calls: Vec<(Option<String>, String, usize, Vec<String>)>,
     call_stack: Vec<usize>,
     call_argument_uses: BTreeMap<(usize, usize), CallArgumentUse>,
-    call_borrow_sources: BTreeMap<usize, Vec<String>>,
     pending_parameter: Option<String>,
     module: Option<String>,
     imports: BTreeSet<String>,
@@ -2036,12 +2035,6 @@ impl Machine {
         if self.source_is_borrowed(&name) {
             return Err(Fault::Syntax(format!("{name} 仍有有效借用，不能直接作函式實參")));
         }
-        let mutable = self.locals.get(&name).map(String::as_str) == Some("owned:str");
-        let sources = self.call_borrow_sources.entry(index).or_default();
-        if mutable && sources.contains(&name) {
-            return Err(Fault::Syntax(format!("同一呼叫不能重複獨占借用 {name}")));
-        }
-        sources.push(name.clone());
         let start = self.output.len() + 2;
         self.emit(&format!(", v_{name}"))?;
         let end = self.output.len();
@@ -2481,7 +2474,7 @@ fn compile_tokens_with_context(path: &Path, source: &Source, tokens: Vec<Token>,
         function_param_modes: BTreeMap::new(), function_return_kinds: BTreeMap::new(),
         str_factory_calls: Vec::new(), str_factory_depth: 0, current_function: None,
         calls: Vec::new(), call_stack: Vec::new(), call_argument_uses: BTreeMap::new(),
-        call_borrow_sources: BTreeMap::new(), pending_parameter: None,
+        pending_parameter: None,
         module, imports: BTreeSet::new(), allowed_imports, external_functions,
         structures: BTreeMap::new(), current_structure: None, pending_field: None,
         locals: BTreeMap::new(), pending_local: None, pending_int_local: None,

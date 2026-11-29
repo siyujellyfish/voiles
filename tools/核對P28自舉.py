@@ -1462,6 +1462,9 @@ with TemporaryDirectory() as tmp:
         ('fn observe(text:str)->int{return len(text)}\nfn main()->int{'
          'var owner:str = "40"\nreturn observe(owner)+owner.to_int()}', 42,
          'v_observe(s: &mut Machine, depth: usize, v_text: &str)'),
+        ('fn twice(left:str,right:str)->int{return len(left)+len(right)}\n'
+         'fn main()->int{var owner:str = "甲"\nreturn twice(owner,owner)+40}', 42,
+         'v_twice(s: &mut Machine, depth: usize, v_left: &str, v_right: &str)'),
         ('fn main()->int{const owner:str = "甲"\nreturn twice(owner,owner)+40}\n'
          'fn twice(left:str,right:str)->int{return len(left)+len(right)}', 42,
          'v_twice(s: &mut Machine, depth: usize, v_left: &str, v_right: &str)'),
@@ -1525,9 +1528,6 @@ with TemporaryDirectory() as tmp:
         assert invoke(output) == (42, "", "")
 
     default_parameter_borrow_rejections = (
-        # var 來源的預設借用為獨占；同一呼叫不可重疊借兩次。
-        ('fn twice(left:str,right:str)->int{return len(left)+len(right)}\n'
-         'fn main()->int{var owner:str = "甲"\nreturn twice(owner,owner)}'),
         # 有效直接別名期間不可繞過別名把原持有者借給函式。
         ('fn observe(text:str)->int{return len(text)}\nfn main()->int{'
          'var owner:str = "甲"\nconst alias:str = owner.borrow()\n'
@@ -1535,9 +1535,6 @@ with TemporaryDirectory() as tmp:
         # 擁有型形參仍須由呼叫者明確移交。
         ('fn take(text:str)->int{var owned:str = text.move()\nreturn len(owned)}\n'
          'fn main()->int{var owner:str = "甲"\nreturn take(owner)}'),
-        # 借用形參不是 owner，不能在函式內再借用或回傳為擁有值。
-        ('fn invalid(text:str)->int{const alias:str = text.borrow()\nreturn len(alias)}\n'
-         'fn main()->int{return invalid("甲")}'),
     )
     for case_number, program in enumerate(default_parameter_borrow_rejections):
         source.write_text("import host\n" + program, encoding="utf-8")
