@@ -784,6 +784,11 @@ with TemporaryDirectory() as tmp:
         'fn main()->int{var n:int = 42\nwhile (n < 0){var step:int = 1\nn = step}\nreturn n}',
         'fn main()->int{var n:int = 0\nwhile (n < 42){const step:int = math.identity(n=2)\nn = n+step}\nreturn n}',
         'fn main()->int{var n:int = 0\nwhile (n < 1){var step:int = 1\nn = n+step}\nconst step:int = 41\nreturn n+step}',
+        'fn main()->int{var n:int = 0\nvar i:int = 0\nwhile (i < 6){var j:int = 0\nwhile (j < 7){n = n+1\nj = j+1}\ni = i+1}\nreturn n}',
+        'fn main()->int{var n:int = 0\nwhile (n < 42){var j:int = 0\nwhile (j < 2){const step:int = 3\nn = n+step\nj = j+1}}\nreturn n}',
+        'fn main()->int{var n:int = 40\nwhile (n < 42){const step:int = 2\nwhile (n < 0){var inner:int = 1\nn = inner}\nn = n+step}\nreturn n}',
+        'fn main()->int{var n:int = 0\nwhile (n < 1){var j:int = 0\nwhile (j < 1){const step:int = 1\nj = j+step}\nconst step:int = 1\nn = n+step}\nconst step:int = 41\nreturn n+step}',
+        'fn main()->int{var n:int = 0\nvar i:int = 0\nwhile (i < 2){var j:int = 0\nwhile (j < 3){var k:int = 0\nwhile (k < 7){n = n+1\nk = k+1}\nj = j+1}\ni = i+1}\nreturn n}',
     )
     module.write_text('fn identity(n:int)->int{return n}', encoding="utf-8")
     for case_number, caller in enumerate(while_int_cases):
@@ -812,6 +817,9 @@ with TemporaryDirectory() as tmp:
         'fn main()->int{var n:int = 0\nwhile (n < 1){const step:int = 42\nstep = 1\nn = n+1}\nreturn n}',
         'fn main()->int{const n:int = 42\nwhile (n < 0){n = 1}\nreturn n}',
         'fn main()->int{var n:int = 0\nwhile (n < 1){var step:int = step+1\nn = n+1}\nreturn n}',
+        'fn main()->int{var n:int = 0\nwhile (n < 1){var j:int = 0\nwhile (j < 1){const step:int = 42\nj = j+1}\nn = step}\nreturn n}',
+        'fn main()->int{var n:int = 0\nwhile (n < 1){var j:int = 0\nwhile (j < 1){j = j+1}\nn = n+1}\nreturn j}',
+        'fn main()->int{var n:int = 0\nwhile (n < 1){const step:int = 1\nwhile (n < 1){step = 2\nn = n+1}}\nreturn n}',
     )
     for caller in while_int_rejections:
         entry_module.write_text("import math\n"+caller, encoding="utf-8")
@@ -820,6 +828,34 @@ with TemporaryDirectory() as tmp:
         assert all(code == 1 and not generated and diagnostic
                    for code, generated, diagnostic in failures), (caller, failures)
         assert invoke(next_stage, "check", entry_module)[0] == 1, caller
+
+    # Closing an inner loop must not clear the outer ownership-transfer guard.
+    module.write_text('fn decode(text:str)->int{return text.to_int()}\nfn noop()->int{return 0}', encoding="utf-8")
+    for body in (
+        'while (1 != 0){while (1 != 0){math.decode(raw.move())}}\nreturn 0',
+        'while (1 != 0){while (0 != 0){math.noop()}\nmath.decode(raw.move())}\nreturn 0',
+        'while (1 != 0){while (math.decode(raw.move()) != 0){math.noop()}}\nreturn 0',
+    ):
+        entry_module.write_text('import math\nfn main()->int{var raw:str = "42"\n'+body+'}', encoding="utf-8")
+        for cli in (seed, stage, next_stage):
+            code, generated, diagnostic = invoke(cli, "bootstrap-project", entry_module)
+            assert code == 1 and not generated and "跨控制流程或有效借用" in diagnostic, (body, code, generated, diagnostic)
+
+    entry_module.write_text(
+        'import math\nfn main()->int{var raw:str = "42"\n'
+        'while (0 != 0){while (0 != 0){math.noop()}}\nreturn math.decode(raw.move())}',
+        encoding="utf-8")
+    generations = [invoke(cli, "bootstrap-project", entry_module) for cli in (seed, stage, next_stage)]
+    assert generations[0] == generations[1] == generations[2]
+    code, generated, diagnostic = generations[2]
+    assert code == 0 and not diagnostic, (code, generated, diagnostic)
+    rust_source.write_text(
+        "type R=Result<i64,Fault>; enum Fault{Overflow,Limit,Conversion,Syntax(String)} struct Machine; "
+        "impl Machine{fn enter(&mut self,_:usize)->Result<(),Fault>{Ok(())}}\n"
+        + generated + "fn main(){std::process::exit(v_main(&mut Machine,0).unwrap_or(1) as i32)}",
+        encoding="utf-8")
+    subprocess.run(["rustc", "--edition=2021", rust_source, "-o", native], check=True)
+    assert invoke(native) == (42, "", "")
 
     invalid_projects = (
         ("import missing\nfn main()->int{ return 0 }", None),
