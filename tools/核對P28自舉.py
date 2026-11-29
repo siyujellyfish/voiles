@@ -789,6 +789,10 @@ with TemporaryDirectory() as tmp:
         'fn main()->int{var n:int = 40\nwhile (n < 42){const step:int = 2\nwhile (n < 0){var inner:int = 1\nn = inner}\nn = n+step}\nreturn n}',
         'fn main()->int{var n:int = 0\nwhile (n < 1){var j:int = 0\nwhile (j < 1){const step:int = 1\nj = j+step}\nconst step:int = 1\nn = n+step}\nconst step:int = 41\nreturn n+step}',
         'fn main()->int{var n:int = 0\nvar i:int = 0\nwhile (i < 2){var j:int = 0\nwhile (j < 3){var k:int = 0\nwhile (k < 7){n = n+1\nk = k+1}\nj = j+1}\ni = i+1}\nreturn n}',
+        'fn main()->int{var n:int = 41\nwhile (n < 99){n = n+1\nbreak}\nreturn n}',
+        'fn main()->int{var n:int = 0\nwhile (n < 42){n = n+1\ncontinue}\nreturn n}',
+        'fn main()->int{var n:int = 0\nvar i:int = 0\nwhile (i < 6){var j:int = 0\nwhile (j < 7){n = n+7\nbreak}\ni = i+1}\nreturn n}',
+        'fn main()->int{var n:int = 0\nvar i:int = 0\nwhile (i < 6){var j:int = 0\nwhile (j < 7){j = j+1\ncontinue}\nn = n+7\ni = i+1}\nreturn n}',
     )
     module.write_text('fn identity(n:int)->int{return n}', encoding="utf-8")
     for case_number, caller in enumerate(while_int_cases):
@@ -828,6 +832,23 @@ with TemporaryDirectory() as tmp:
         assert all(code == 1 and not generated and diagnostic
                    for code, generated, diagnostic in failures), (caller, failures)
         assert invoke(next_stage, "check", entry_module)[0] == 1, caller
+
+    # break／continue 只在 while 本體合法；公開四入口都不得延後到 Rust 才拒絕。
+    for caller in (
+        'fn main()->int{break\nreturn 42}',
+        'fn main()->int{continue\nreturn 42}',
+        'fn main()->int{var n:int = 0\nwhile (n < 1){break\nn = 1}\nreturn 42}',
+    ):
+        entry_module.write_text("import math\n"+caller, encoding="utf-8")
+        failures = [invoke(cli, "bootstrap-project", entry_module)
+                    for cli in (seed, stage, next_stage)]
+        assert all(code == 1 and not generated and diagnostic
+                   for code, generated, diagnostic in failures), (caller, failures)
+        for mode in ("check", "run", "build", "pack"):
+            output = root / f"loop-control-rejected-{mode}"
+            result = invoke(next_stage, mode, entry_module, "-o", output) \
+                if mode in ("build", "pack") else invoke(next_stage, mode, entry_module)
+            assert result[0] == 1, (caller, mode, result)
 
     # Closing an inner loop must not clear the outer ownership-transfer guard.
     module.write_text('fn decode(text:str)->int{return text.to_int()}\nfn noop()->int{return 0}', encoding="utf-8")

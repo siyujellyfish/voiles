@@ -402,10 +402,18 @@ fn actions()->int{
             if (host.at_int_assignment() != 0) {
                 return host.int_assignment_start() + expression() + host.emit(";\n") + actions()
             } else {
-                if (host.at("while") != 0) {
-                    return while_block() + actions()
+                if (host.at("break") != 0) {
+                    return host.expect("break") + host.emit("break;\n")
                 } else {
-                    return call() + host.emit(";\n") + actions()
+                    if (host.at("continue") != 0) {
+                        return host.expect("continue") + host.emit("continue;\n")
+                    } else {
+                        if (host.at("while") != 0) {
+                            return while_block() + actions()
+                        } else {
+                            return call() + host.emit(";\n") + actions()
+                        }
+                    }
                 }
             }
         }
