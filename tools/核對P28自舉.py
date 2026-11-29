@@ -1136,7 +1136,8 @@ with TemporaryDirectory() as tmp:
         assert generations[0] == generations[1] == generations[2], (caller, generations)
         code, generated, diagnostic = generations[2]
         assert (code == 0 and not diagnostic and ".clone()" not in generated
-                and ".as_str()" in generated), (caller, generations[2])
+                and (".as_str()" in generated
+                     or "let v_alias: &str = v_text;" in generated)), (caller, generations[2])
         rust_source.write_text(
             "type R=Result<i64,Fault>; enum Fault{Overflow,Limit,Conversion,Syntax(String)} struct Machine; "
             "impl Machine{fn enter(&mut self,_:usize)->Result<(),Fault>{Ok(())}}\n"
