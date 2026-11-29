@@ -267,14 +267,14 @@ with TemporaryDirectory() as tmp:
                    for code, generated, diagnostic in failures), (body, failures)
         assert invoke(next_stage, "check", entry_module)[0] == 1, body
 
-    # 未收斂控制流程中的 move 仍由既有自舉安全守門拒絕。
+    # 終端 if 只有一臂移交，仍由分支資源合流守門拒絕。
     module.write_text('fn decode(text:str)->int{return text.to_int()}', encoding="utf-8")
     entry_module.write_text(
         'import math\nfn main()->int{var raw:str = "42"\n'
         'if (1 == 1){return math.decode(raw.move())}else{return 0}}', encoding="utf-8")
     for cli in (seed, stage, next_stage):
         code, generated, diagnostic = invoke(cli, "bootstrap-project", entry_module)
-        assert code == 1 and not generated and "跨控制流程或有效借用" in diagnostic, (
+        assert code == 1 and not generated and "資源狀態無法安全合流" in diagnostic, (
             code, generated, diagnostic)
 
     # while 條件與本體都可能重複執行，移交在靜態階段拒絕。
