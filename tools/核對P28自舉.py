@@ -794,7 +794,6 @@ with TemporaryDirectory() as tmp:
     definite_init_rejections = (
         'fn main()->int{var n:int\nreturn n}',
         'fn main()->int{var n:int\nn = n\nreturn n}',
-        'fn main()->int{var n:int\nn = 40+2\nreturn n}',
         'fn main()->int{var n:int\nif (1 == 1){n = 42}else{const other:int = 0}\nreturn n}',
         'fn main()->int{var n:int\nwhile (0 != 0){n = 42}\nreturn n}',
         'fn main()->int{const n:int\nreturn 42}',
@@ -810,6 +809,21 @@ with TemporaryDirectory() as tmp:
             result = invoke(next_stage, mode, entry_module, "-o", output) \
                 if mode in ("build", "pack") else invoke(next_stage, mode, entry_module)
             assert result[0] == 1, (caller, mode, result)
+
+    # AZ01 是首版 Rust 前端邊界；後續完整公開 Checker 已核准一般算術
+    # 作為延後初始化的首次 RHS。自舉子集仍保守拒絕，但不得倒退公開語言。
+    arithmetic_first_assignment = 'fn main()->int{var n:int\nn = 40+2\nreturn n}'
+    entry_module.write_text("import math\n"+arithmetic_first_assignment, encoding="utf-8")
+    failures = [invoke(cli, "bootstrap-project", entry_module)
+                for cli in (seed, stage, next_stage)]
+    assert all(code == 1 and not generated and diagnostic
+               for code, generated, diagnostic in failures), failures
+    assert invoke(next_stage, "check", entry_module) == (0, "", "")
+    assert invoke(next_stage, "run", entry_module) == (0, "42\n", "")
+    for mode in ("build", "pack"):
+        output = root / f"definite-init-arithmetic-{mode}"
+        assert invoke(next_stage, mode, entry_module, "-o", output) == (0, "", "")
+        assert invoke(output) == (42, "", "")
 
     int_local_rejections = (
         'fn main()->int{var n:int = n+1\nreturn n}',
