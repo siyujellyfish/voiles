@@ -985,6 +985,73 @@ with TemporaryDirectory() as tmp:
                 if mode in ("build", "pack") else invoke(next_stage, mode, entry_module)
             assert result[0] == 1, (caller, mode, result)
 
+    # 可續行 try 的保護臂可以安全移交該臂內新建的字串：來源與接收者
+    # 都不逃逸，正常與故障出口分別由詞彙 RAII 及例外清理表釋放。
+    # 進入 try 前已存在的外層擁有者仍維持保守禁止。
+    protected_local_string_move_cases = (
+        ('fn main()->int{try{var local:str = "42"\n'
+         'var taken:str = local.move()\nvar answer:int = taken.to_int()}'
+         'except TypeConversationError{var fallback:int = 0}\nreturn 42}', 42),
+        ('fn main()->int{try{const local:str = "四十二"\n'
+         'const taken:str = local.move()\nvar size:int = len(taken)}'
+         'except EvaluationError{var fallback:int = 0}\nreturn 42}', 42),
+        ('fn consume(text:str)->int{return len(text)}\nfn main()->int{var result:int\n'
+         'try{var local:str = "A"\nresult = consume(local.move())}'
+         'except EvaluationError{result = 0}\nreturn result+41}', 42),
+        ('fn main()->int{var result:int\ntry{var local:str = "A"\n'
+         'var taken:str = local.move()\nvar probe:int = 1/0\nresult = 0}'
+         'except EvaluationError{result = 42}\nreturn result}', 42),
+        ('fn main()->int{try{var target:str = "0"\nvar local:str = "42"\n'
+         'target = local.move()\nvar value:int = target.to_int()}'
+         'except TypeConversationError{var fallback:int = 0}\nreturn 42}', 42),
+    )
+    for case_number, (caller, expected) in enumerate(protected_local_string_move_cases):
+        entry_module.write_text("import math\n"+caller, encoding="utf-8")
+        generations = [invoke(cli, "bootstrap-project", entry_module)
+                       for cli in (seed, stage, next_stage)]
+        assert generations[0] == generations[1] == generations[2], (caller, generations)
+        code, generated, diagnostic = generations[2]
+        assert code == 0 and not diagnostic and ".clone()" not in generated, (caller, generations[2])
+        rust_source.write_text(
+            "type R=Result<i64,Fault>; enum Fault{Overflow,Limit,Conversion,Syntax(String)} struct Machine; "
+            "impl Machine{fn enter(&mut self,_:usize)->Result<(),Fault>{Ok(())}}\n"
+            + generated + "fn main(){std::process::exit(v_main(&mut Machine,0).unwrap_or(1) as i32)}",
+            encoding="utf-8")
+        subprocess.run(["rustc", "--edition=2021", rust_source, "-o", native], check=True)
+        assert invoke(native) == (expected, "", ""), caller
+        assert invoke(next_stage, "check", entry_module) == (0, "", ""), caller
+        assert invoke(next_stage, "run", entry_module) == (0, f"{expected}\n", ""), caller
+        for mode in ("build", "pack"):
+            output = root / f"try-protected-local-string-move-{case_number}-{mode}"
+            assert invoke(next_stage, mode, entry_module, "-o", output) == (0, "", ""), caller
+            assert invoke(output) == (expected, "", ""), caller
+
+    protected_local_string_move_rejections = (
+        # 來源在進入 try 前已存在，故障可能發生在移交後、重建前。
+        ('fn main()->int{var text:str = "42"\ntry{var taken:str = text.move()\n'
+         'text = "42"\nvar probe:int = 1/0}except EvaluationError{text = "42"}\n'
+         'return text.to_int()}'),
+        # 區域來源移交後也不能在同一保護臂再次移交。
+        ('fn main()->int{try{var text:str = "42"\nvar first:str = text.move()\n'
+         'var second:str = text.move()}except EvaluationError{var fallback:int = 0}\n'
+         'return 42}'),
+        # 移交後仍不得讀取原來源。
+        ('fn main()->int{try{var text:str = "42"\nvar taken:str = text.move()\n'
+         'var answer:int = text.to_int()}except TypeConversationError{var fallback:int = 0}\n'
+         'return 42}'),
+    )
+    for case_number, caller in enumerate(protected_local_string_move_rejections):
+        entry_module.write_text("import math\n"+caller, encoding="utf-8")
+        failures = [invoke(cli, "bootstrap-project", entry_module)
+                    for cli in (seed, stage, next_stage)]
+        assert all(code == 1 and not generated and diagnostic
+                   for code, generated, diagnostic in failures), (caller, failures)
+        for mode in ("check", "run", "build", "pack"):
+            output = root / f"try-protected-local-string-move-rejected-{case_number}-{mode}"
+            result = invoke(next_stage, mode, entry_module, "-o", output) \
+                if mode in ("build", "pack") else invoke(next_stage, mode, entry_module)
+            assert result[0] == 1, (caller, mode, result)
+
     int_local_rejections = (
         'fn main()->int{var n:int = n+1\nreturn n}',
         'fn main()->int{const n:int = 42\nn = 1\nreturn n}',
