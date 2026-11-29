@@ -180,7 +180,39 @@ fn match_arms()->int{
     if (host.at("}") != 0) {
         return 0
     } else {
-        return host.expect("case") + match_pattern() + host.expect("{") + statement() + host.expect("}") + host.finish_match_arm() + match_arms()
+        return host.expect("case") + match_pattern() + host.expect("{") + match_arm_body() + host.expect("}") + host.finish_match_arm() + match_arms()
+    }
+}
+
+fn match_arm_body()->int{
+    if (host.at("}") != 0) {
+        return 0
+    } else {
+        if (host.at_empty_int_local() != 0) {
+            return host.empty_int_local() + match_arm_body()
+        } else {
+            if (host.at_int_local() != 0) {
+                return host.int_local_start() + expression() + host.int_local_finish() + match_arm_body()
+            } else {
+                if (host.at_empty_int_assignment() != 0) {
+                    return host.empty_int_assignment() + match_arm_body()
+                } else {
+                    if (host.at_int_assignment() != 0) {
+                        return host.int_assignment_start() + expression() + host.int_assignment_finish() + match_arm_body()
+                    } else {
+                        if (host.at_str_local() != 0) {
+                            return host.str_local() + match_arm_body()
+                        } else {
+                            if (host.at_str_assignment() != 0) {
+                                return host.str_assignment() + match_arm_body()
+                            } else {
+                                return statement()
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

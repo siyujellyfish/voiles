@@ -179,7 +179,39 @@ s.enter(depth)?;
 if s.at("}")? != 0i64 {
 Ok(0i64)
 } else {
-Ok(s.expect("case")?.checked_add(v_match_pattern(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("{")?).ok_or(Fault::Overflow)?.checked_add(v_statement(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("}")?).ok_or(Fault::Overflow)?.checked_add(s.finish_match_arm()?).ok_or(Fault::Overflow)?.checked_add(v_match_arms(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(s.expect("case")?.checked_add(v_match_pattern(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("{")?).ok_or(Fault::Overflow)?.checked_add(v_match_arm_body(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("}")?).ok_or(Fault::Overflow)?.checked_add(s.finish_match_arm()?).ok_or(Fault::Overflow)?.checked_add(v_match_arms(s, depth + 1)?).ok_or(Fault::Overflow)?)
+}
+}
+fn v_match_arm_body(s: &mut Machine, depth: usize) -> R {
+s.enter(depth)?;
+if s.at("}")? != 0i64 {
+Ok(0i64)
+} else {
+if s.at_empty_int_local()? != 0i64 {
+Ok(s.empty_int_local()?.checked_add(v_match_arm_body(s, depth + 1)?).ok_or(Fault::Overflow)?)
+} else {
+if s.at_int_local()? != 0i64 {
+Ok(s.int_local_start()?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.int_local_finish()?).ok_or(Fault::Overflow)?.checked_add(v_match_arm_body(s, depth + 1)?).ok_or(Fault::Overflow)?)
+} else {
+if s.at_empty_int_assignment()? != 0i64 {
+Ok(s.empty_int_assignment()?.checked_add(v_match_arm_body(s, depth + 1)?).ok_or(Fault::Overflow)?)
+} else {
+if s.at_int_assignment()? != 0i64 {
+Ok(s.int_assignment_start()?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.int_assignment_finish()?).ok_or(Fault::Overflow)?.checked_add(v_match_arm_body(s, depth + 1)?).ok_or(Fault::Overflow)?)
+} else {
+if s.at_str_local()? != 0i64 {
+Ok(s.str_local()?.checked_add(v_match_arm_body(s, depth + 1)?).ok_or(Fault::Overflow)?)
+} else {
+if s.at_str_assignment()? != 0i64 {
+Ok(s.str_assignment()?.checked_add(v_match_arm_body(s, depth + 1)?).ok_or(Fault::Overflow)?)
+} else {
+Ok(v_statement(s, depth + 1)?)
+}
+}
+}
+}
+}
+}
 }
 }
 fn v_match_pattern(s: &mut Machine, depth: usize) -> R {
