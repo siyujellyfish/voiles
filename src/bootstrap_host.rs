@@ -251,7 +251,8 @@ impl Machine {
         Ok(i64::from(matches!(self.token(), TokenKind::Name(ref name)
                 if self.locals.get(name).is_some_and(|kind| matches!(kind.as_str(),
                     "const-owned:str" | "owned:str")
-                    || kind.starts_with("borrowed:const:str:")))
+                    || kind.starts_with("borrowed:const:str:")
+                    || kind.starts_with("borrowed:var:str:")))
             && self.tokens.get(self.cursor + 1).is_some_and(|t| t.kind == TokenKind::Symbol('.'))
             && self.tokens.get(self.cursor + 2).is_some_and(|t| matches!(&t.kind, TokenKind::Name(n) if n == "to_int"))
             && self.tokens.get(self.cursor + 3).is_some_and(|t| t.kind == TokenKind::Symbol('('))
@@ -847,7 +848,12 @@ impl Machine {
                 && (!pending.handler || pending.flow.is_none()))
     }
     fn source_is_borrowed(&self, source: &str) -> bool {
-        let borrowed = format!("borrowed:const:str:{source}");
+        let shared = format!("borrowed:const:str:{source}");
+        let exclusive = format!("borrowed:var:str:{source}");
+        self.locals.values().any(|kind| kind == &shared || kind == &exclusive)
+    }
+    fn source_is_exclusively_borrowed(&self, source: &str) -> bool {
+        let borrowed = format!("borrowed:var:str:{source}");
         self.locals.values().any(|kind| kind == &borrowed)
     }
     fn try_flow_handler(&mut self) -> R {
@@ -954,7 +960,8 @@ impl Machine {
     fn conversion(&mut self) -> R {
         let name = self.take_name()?;
         if !self.locals.get(&name).is_some_and(|kind| matches!(kind.as_str(),
-            "const-owned:str" | "owned:str") || kind.starts_with("borrowed:const:str:")) {
+            "const-owned:str" | "owned:str") || kind.starts_with("borrowed:const:str:")
+                || kind.starts_with("borrowed:var:str:")) {
             return Err(Fault::Syntax("to_int 需要 str 區域名稱".into()));
         }
         self.expect(".")?;
@@ -1296,16 +1303,27 @@ impl Machine {
                     && self.tokens.get(self.cursor + 4)
                         .is_some_and(|t| t.kind == TokenKind::Symbol(')'));
                 if borrowed {
-                    if mutable || !matches!(self.locals.get(&source).map(String::as_str),
-                        Some("owned:str" | "const-owned:str")) {
-                        return Err(Fault::Syntax(
-                            "共享 str 借用需要 str 擁有者與 const 別名".into()));
-                    }
                     self.cursor += 1;
                     self.expect(".")?;
                     self.expect("borrow")?;
                     self.expect("(")?;
                     self.expect(")")?;
+                    if mutable {
+                        if self.locals.get(&source).map(String::as_str) != Some("owned:str")
+                            || self.source_is_borrowed(&source) {
+                            return Err(Fault::Syntax(
+                                "獨占 str 借用需要未被借用的 var 擁有者與 var 別名".into()));
+                        }
+                        self.locals.insert(name.clone(), format!("borrowed:var:str:{source}"));
+                        return self.emit(&format!(
+                            "let v_{name}: &mut str = v_{source}.as_mut_str();\n"));
+                    }
+                    if !matches!(self.locals.get(&source).map(String::as_str),
+                        Some("owned:str" | "const-owned:str"))
+                        || self.source_is_exclusively_borrowed(&source) {
+                        return Err(Fault::Syntax(
+                            "共享 str 借用需要未被獨占借用的 str 擁有者與 const 別名".into()));
+                    }
                     self.locals.insert(name.clone(), format!("borrowed:const:str:{source}"));
                     return self.emit(&format!("let v_{name}: &str = v_{source}.as_str();\n"));
                 }
@@ -1665,7 +1683,8 @@ impl Machine {
         self.expect(")")?;
         if self.locals.get(&name).is_some_and(|kind| matches!(kind.as_str(),
             "const-owned:str" | "owned:str" | "error:str")
-            || kind.starts_with("borrowed:const:str:")) {
+            || kind.starts_with("borrowed:const:str:")
+            || kind.starts_with("borrowed:var:str:")) {
             return self.emit(&format!("(v_{name}.chars().count() as i64)"));
         }
         if !matches!(self.locals.get(&name).map(String::as_str),
