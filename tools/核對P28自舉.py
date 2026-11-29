@@ -68,6 +68,7 @@ with TemporaryDirectory() as tmp:
     project.mkdir()
     module = project / "math.voil"
     entry_module = project / "main.voil"
+    public = root / "public.voil"
     module.write_text("fn combine(a:int,b:int)->int{ return a*10+b }\n", encoding="utf-8")
     entry_module.write_text("import math\nfn main()->int{ return math.combine(4,2) }\n", encoding="utf-8")
     generated_projects = [invoke(cli, "bootstrap-project", entry_module) for cli in (seed, stage, next_stage)]
