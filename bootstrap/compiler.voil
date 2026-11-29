@@ -403,10 +403,10 @@ fn actions()->int{
                 return host.int_assignment_start() + expression() + host.emit(";\n") + actions()
             } else {
                 if (host.at("break") != 0) {
-                    return host.expect("break") + host.emit("break;\n") + actions()
+                    return host.expect("break") + host.emit("break;\n")
                 } else {
                     if (host.at("continue") != 0) {
-                        return host.expect("continue") + host.emit("continue;\n") + actions()
+                        return host.expect("continue") + host.emit("continue;\n")
                     } else {
                         if (host.at("while") != 0) {
                             return while_block() + actions()

@@ -402,10 +402,10 @@ if s.at_int_assignment()? != 0i64 {
 Ok(s.int_assignment_start()?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.emit(";\n")?).ok_or(Fault::Overflow)?.checked_add(v_actions(s, depth + 1)?).ok_or(Fault::Overflow)?)
 } else {
 if s.at("break")? != 0i64 {
-Ok(s.expect("break")?.checked_add(s.emit("break;\n")?).ok_or(Fault::Overflow)?.checked_add(v_actions(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(s.expect("break")?.checked_add(s.emit("break;\n")?).ok_or(Fault::Overflow)?)
 } else {
 if s.at("continue")? != 0i64 {
-Ok(s.expect("continue")?.checked_add(s.emit("continue;\n")?).ok_or(Fault::Overflow)?.checked_add(v_actions(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(s.expect("continue")?.checked_add(s.emit("continue;\n")?).ok_or(Fault::Overflow)?)
 } else {
 if s.at("while")? != 0i64 {
 Ok(v_while_block(s, depth + 1)?.checked_add(v_actions(s, depth + 1)?).ok_or(Fault::Overflow)?)
