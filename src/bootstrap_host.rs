@@ -838,9 +838,10 @@ impl Machine {
         // 各自的狀態合流負責驗證。可續行 try 保護臂只允許移交
         // 該臂內新建的擁有者；進入 try 前已存在的來源可能在重建前
         // 遇到故障，仍須禁止。巢狀 try 也不能藉內層處理臂穿透
-        // 任一外層保護臂。終端 try 尚未建立可交付的清理合流證據。
-        self.pending_tries.iter().any(|pending| pending.flow.is_none()
-            || (!pending.handler && pending.outer_locals.contains_key(source)))
+        // 任一外層保護臂。終端 try 的兩臂都離開目前函式，故只允許
+        // 臂內新建且不逃逸的來源；進入 try 前已有的來源仍維持守門。
+        self.pending_tries.iter().any(|pending| pending.outer_locals.contains_key(source)
+            && (!pending.handler || pending.flow.is_none()))
     }
     fn try_flow_handler(&mut self) -> R {
         let Some(pending) = self.pending_tries.last_mut() else {
