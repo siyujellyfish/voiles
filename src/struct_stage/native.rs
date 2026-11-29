@@ -103,7 +103,12 @@ impl Emitter<'_> {
             LocalText::Replace(change) => self.local_replace(change)?,
             LocalText::Move(source) if self.text_parameters.contains(source) =>
                 format!("v{}.into_owned().ok_or((site,ARITH))?",self.locals.get(source)?),
-            LocalText::Move(source) => format!("v{}", self.locals.get(source)?),
+            // 控制流程以 pc 狀態機降階時，Rust 無法從不同 match 臂推導
+            // move 後必定重建。以空持有者原子換出仍是整筆移動，不複製內容，
+            // 且讓後續已驗證的同臂重建可在安全 Rust 中重新賦值。
+            LocalText::Move(source) => format!(
+                "std::mem::replace(&mut v{}, ResourceText::new(String::new()))",
+                self.locals.get(source)?),
             LocalText::Grapheme(source, index) => format!("ResourceText::new(v{}.grapheme({}).ok_or((site, ARITH))?.to_owned())",
                 self.locals.get(source)?, self.offset(index)?),
             LocalText::Call(call) => self.invocation(call)?,
