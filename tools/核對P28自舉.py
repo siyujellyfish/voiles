@@ -759,15 +759,17 @@ with TemporaryDirectory() as tmp:
             assert invoke(next_stage, mode, entry_module, "-o", exe) == (0, "", ""), caller
             assert invoke(exe) == (42, "", ""), caller
 
-    # var int 延後初始化：第一次賦值只接受同型已初始化名稱或 int 常值。
+    # var int 延後初始化：RHS 完整成功後才提交可讀狀態。
     definite_init_cases = (
         'fn main()->int{var n:int\nn = 42\nreturn n}',
         'fn main()->int{const source:int = 42\nvar n:int\nn = source\nreturn n}',
         'fn main()->int{return initialized(42)}\nfn initialized(source:int)->int{var n:int\nn = source\nreturn n}',
-        'fn main()->int{var n:int\nif (1 == 1){n = 42}else{n = 0}\nreturn n}',
+        'fn main()->int{var n:int\nn = (20*2)+2\nreturn n}',
+        'fn main()->int{var n:int\nn = add(40,2)\nreturn n}\nfn add(a:int,b:int)->int{return a+b}',
+        'fn main()->int{var n:int\nif (1 == 1){n = 40+2}else{n = 0}\nreturn n}',
         'fn main()->int{var n:int\nif (0 == 1){n = 0}else{n = 42}\nreturn n}',
-        'fn main()->int{var n:int = 0\nwhile (n < 42){var step:int\nstep = 2\nn = n+step}\nreturn n}',
-        'fn main()->int{var xs:list[int] = [40]\nwith xs[0] as item {var delta:int\ndelta = 2\nreturn item+delta}}',
+        'fn main()->int{var n:int = 0\nwhile (n < 42){var step:int\nstep = 1+1\nn = n+step}\nreturn n}',
+        'fn main()->int{var xs:list[int] = [40]\nwith xs[0] as item {var delta:int\ndelta = add(1,1)\nreturn item+delta}}\nfn add(a:int,b:int)->int{return a+b}',
     )
     module.write_text('fn identity(n:int)->int{return n}', encoding="utf-8")
     for case_number, caller in enumerate(definite_init_cases):
@@ -794,6 +796,8 @@ with TemporaryDirectory() as tmp:
     definite_init_rejections = (
         'fn main()->int{var n:int\nreturn n}',
         'fn main()->int{var n:int\nn = n\nreturn n}',
+        'fn main()->int{var n:int\nn = n+1\nreturn n}',
+        'fn main()->int{var n:int\nn = identity(n)\nreturn n}\nfn identity(value:int)->int{return value}',
         'fn main()->int{var n:int\nif (1 == 1){n = 42}else{const other:int = 0}\nreturn n}',
         'fn main()->int{var n:int\nwhile (0 != 0){n = 42}\nreturn n}',
         'fn main()->int{const n:int\nreturn 42}',
@@ -810,24 +814,9 @@ with TemporaryDirectory() as tmp:
                 if mode in ("build", "pack") else invoke(next_stage, mode, entry_module)
             assert result[0] == 1, (caller, mode, result)
 
-    # AZ01 是首版 Rust 前端邊界；後續完整公開 Checker 已核准一般算術
-    # 作為延後初始化的首次 RHS。自舉子集仍保守拒絕，但不得倒退公開語言。
-    arithmetic_first_assignment = 'fn main()->int{var n:int\nn = 40+2\nreturn n}'
-    entry_module.write_text("import math\n"+arithmetic_first_assignment, encoding="utf-8")
-    failures = [invoke(cli, "bootstrap-project", entry_module)
-                for cli in (seed, stage, next_stage)]
-    assert all(code == 1 and not generated and diagnostic
-               for code, generated, diagnostic in failures), failures
-    assert invoke(next_stage, "check", entry_module) == (0, "", "")
-    assert invoke(next_stage, "run", entry_module) == (0, "42\n", "")
-    for mode in ("build", "pack"):
-        output = root / f"definite-init-arithmetic-{mode}"
-        assert invoke(next_stage, mode, entry_module, "-o", output) == (0, "", "")
-        assert invoke(output) == (42, "", "")
-
     # match 確定初始化：窮盡的所有可達 case 都完成首次賦值才可帶出。
     match_definite_init_cases = (
-        ('fn main()->int{var n:int\nmatch(2){case 1{n = 0}case _{n = 42}}\nreturn n}', 42),
+        ('fn main()->int{var n:int\nmatch(2){case 1{n = 0}case _{n = 40+2}}\nreturn n}', 42),
         ('fn main()->int{var n:int\nmatch(true){case false{n = 0}case true{n = 42}}\nreturn n}', 42),
         ('fn main()->int{var n:int\nmatch(1){case 1{var source:int\nsource = 42\nn = source}'
          'case _{n = 0}}\nreturn n}', 42),
