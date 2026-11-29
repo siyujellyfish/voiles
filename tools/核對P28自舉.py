@@ -2297,6 +2297,58 @@ fn main(){
         assert invoke(next_stage, mode, public, "-o", exe) == (0, "", "")
         assert invoke(exe) == (42, "", "")
 
+    # with 每層保存完整詞彙名稱表；區塊內 int 宣告只在借用區塊有效。
+    with_scoped_int_cases = (
+        "fn main()->int{var xs:list[int] = [40]\n"
+        "with xs[0] as item {const delta:int = 2\nreturn item+delta}}",
+        'fn main()->int{var entries:dict{str,int} = {"答案":40}\n'
+        'with entries["答案"] as item {var delta:int = 1\ndelta = delta+1\nreturn item+delta}}',
+        "fn main()->int{var matrix:list[list[int]] = [[39]]\n"
+        "with matrix[0] as row {with row[0] as item {var delta:int = 3\nreturn item+delta}}}",
+    )
+    for case_number, program in enumerate(with_scoped_int_cases):
+        source.write_text("import host\n" + program, encoding="utf-8")
+        generations = [invoke(cli, "bootstrap-compiler", source)
+                       for cli in (seed, stage, next_stage)]
+        assert generations[0] == generations[1] == generations[2], (program, generations)
+        code, generated, diagnostic = generations[2]
+        assert code == 0 and not diagnostic, (program, code, generated, diagnostic)
+        rust_source.write_text(
+            "type R=Result<i64,Fault>; enum Fault{Overflow,Syntax(String)} struct Machine; "
+            "impl Machine{fn enter(&mut self,_:usize)->Result<(),Fault>{Ok(())}}\n"
+            + generated + "fn main(){std::process::exit(v_main(&mut Machine,0).unwrap_or(1) as i32)}",
+            encoding="utf-8")
+        subprocess.run(["rustc", "--edition=2021", rust_source, "-o", native], check=True)
+        assert invoke(native) == (42, "", ""), program
+        public.write_text(program, encoding="utf-8")
+        assert invoke(next_stage, "check", public) == (0, "", ""), program
+        assert invoke(next_stage, "run", public) == (0, "42\n", ""), program
+        for mode in ("build", "pack"):
+            exe = root / f"with-scoped-int-{case_number}-{mode}"
+            assert invoke(next_stage, mode, public, "-o", exe) == (0, "", ""), program
+            assert invoke(exe) == (42, "", ""), program
+
+    with_scoped_int_rejections = (
+        "fn main()->int{var xs:list[int] = [42]\n"
+        "with xs[0] as item {var item:int = 0\nreturn item}}",
+        "fn main()->int{var xs:list[int] = [42]\n"
+        "with xs[0] as item {var delta:int = delta+1\nreturn item}}",
+        'fn main()->int{var entries:dict{str,int} = {"答案":42}\n'
+        'with entries["答案"] as item {const delta:int = 0\ndelta = 1\nreturn item}}',
+    )
+    for case_number, program in enumerate(with_scoped_int_rejections):
+        source.write_text("import host\n" + program, encoding="utf-8")
+        failures = [invoke(cli, "bootstrap-compiler", source)
+                    for cli in (seed, stage, next_stage)]
+        assert all(code == 1 and not generated and diagnostic
+                   for code, generated, diagnostic in failures), (program, failures)
+        public.write_text(program, encoding="utf-8")
+        for mode in ("check", "run", "build", "pack"):
+            output = root / f"with-scoped-int-rejected-{case_number}-{mode}"
+            result = invoke(next_stage, mode, public, "-o", output) \
+                if mode in ("build", "pack") else invoke(next_stage, mode, public)
+            assert result[0] == 1, (program, mode, result)
+
     mutations = "fn main()->int{\nvar xs:list[int] = [39]\nreturn xs.append(40)+xs.pop()\n}"
     source.write_text("import host\n" + mutations, encoding="utf-8")
     generated_mutations = [invoke(cli, "bootstrap-compiler", source) for cli in (seed, stage, next_stage)]

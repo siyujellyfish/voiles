@@ -66,8 +66,8 @@ struct Machine {
     nested_items: usize,
     dict_items: usize,
     dict_keys: BTreeSet<String>,
-    pending_list_borrows: Vec<(String, Option<String>)>,
-    pending_dict_borrow: Option<(String, Option<String>)>,
+    pending_list_borrows: Vec<(String, Option<String>, BTreeMap<String, String>)>,
+    pending_dict_borrow: Option<(String, Option<String>, BTreeMap<String, String>)>,
     pending_list_append: Option<String>,
     pending_dict_set: Option<(String, Option<String>)>,
     pending_matches: Vec<(Option<MatchKind>, BTreeSet<i64>, bool, usize, BTreeMap<String, String>)>,
@@ -111,11 +111,6 @@ impl Machine {
                 matches!(&t.kind, TokenKind::Name(n) | TokenKind::Keyword(n) if n == "int"))))
     }
     fn int_local_start(&mut self) -> R {
-        // with still lacks complete lexical scope rollback; while now restores
-        // its outer binding map and preserves all outer resource states.
-        if !self.pending_list_borrows.is_empty() || self.pending_dict_borrow.is_some() {
-            return Err(Fault::Syntax("int 區域宣告暫不支援有效容器借用內部".into()));
-        }
         if self.pending_int_local.is_some() {
             return Err(Fault::Syntax("int 區域宣告邊界無效".into()));
         }
@@ -1443,7 +1438,7 @@ impl Machine {
         if self.locals.get(&name).map(String::as_str) != Some("list:int") {
             return Err(Fault::Syntax(format!("{name} 不是 list[int]")));
         }
-        if self.pending_list_borrows.iter().any(|(owner, _)| owner == &name) {
+        if self.pending_list_borrows.iter().any(|(owner, _, _)| owner == &name) {
             return Err(Fault::Syntax("有效唯讀元素借用期間不能修改清單".into()));
         }
         self.expect(".")?;
@@ -1462,7 +1457,7 @@ impl Machine {
         if self.locals.get(&name).map(String::as_str) != Some("list:int") {
             return Err(Fault::Syntax(format!("{name} 不是 list[int]")));
         }
-        if self.pending_list_borrows.iter().any(|(owner, _)| owner == &name) {
+        if self.pending_list_borrows.iter().any(|(owner, _, _)| owner == &name) {
             return Err(Fault::Syntax("有效唯讀元素借用期間不能修改清單".into()));
         }
         self.expect(".")?;
@@ -1476,7 +1471,7 @@ impl Machine {
         if self.locals.get(&name).map(String::as_str) != Some("dict:str:int") {
             return Err(Fault::Syntax(format!("{name} 不是 dict{{str,int}}")));
         }
-        if self.pending_dict_borrow.as_ref().is_some_and(|(owner, _)| owner == &name) {
+        if self.pending_dict_borrow.as_ref().is_some_and(|(owner, _, _)| owner == &name) {
             return Err(Fault::Syntax("有效唯讀元素借用期間不能修改字典".into()));
         }
         if self.pending_dict_set.is_some() {
@@ -1524,7 +1519,8 @@ impl Machine {
             && self.locals.get(&name).map(String::as_str) != Some("borrow:list:int") {
             return Err(Fault::Syntax("清單借用邊界無效".into()));
         }
-        self.pending_list_borrows.push((name.clone(), None));
+        let outer_locals = self.locals.clone();
+        self.pending_list_borrows.push((name.clone(), None, outer_locals));
         self.emit("match usize::try_from(")
     }
     fn list_alias(&mut self) -> R {
@@ -1535,7 +1531,7 @@ impl Machine {
             return Err(Fault::Syntax(format!("重複區域名稱 {alias}")));
         }
         let (owner, element_kind) = {
-            let Some((owner, pending_alias)) = self.pending_list_borrows.last_mut() else {
+            let Some((owner, pending_alias, _)) = self.pending_list_borrows.last_mut() else {
                 return Err(Fault::Syntax("清單借用邊界無效".into()));
             };
             *pending_alias = Some(alias.clone());
@@ -1555,10 +1551,15 @@ impl Machine {
         self.emit(&format!(").ok().and_then(|i| v_{owner}.get(i)) {{\nSome(v_{alias}) => {{\n{binding}"))
     }
     fn finish_list_borrow(&mut self) -> R {
-        let (_, alias) = self.pending_list_borrows.pop()
+        let (_, alias, outer_locals) = self.pending_list_borrows.pop()
             .ok_or_else(|| Fault::Syntax("清單借用邊界無效".into()))?;
-        let alias = alias.ok_or_else(|| Fault::Syntax("清單借用缺少元素名稱".into()))?;
-        self.locals.remove(&alias);
+        let _alias = alias.ok_or_else(|| Fault::Syntax("清單借用缺少元素名稱".into()))?;
+        for (name, kind) in &outer_locals {
+            if self.locals.get(name) != Some(kind) {
+                return Err(Fault::Syntax(format!("with 外層名稱 {name} 資源狀態無法安全合流")));
+            }
+        }
+        self.locals = outer_locals;
         self.emit("}\nNone => return Err(Fault::Syntax(\"清單索引越界\".into()))\n};\n")
     }
     fn dict_owner(&mut self) -> R {
@@ -1570,7 +1571,8 @@ impl Machine {
         if self.pending_dict_borrow.is_some() || !self.pending_list_borrows.is_empty() {
             return Err(Fault::Syntax("字典借用邊界無效".into()));
         }
-        self.pending_dict_borrow = Some((name.clone(), None));
+        let outer_locals = self.locals.clone();
+        self.pending_dict_borrow = Some((name.clone(), None, outer_locals));
         self.emit(&format!("match v_{name}.iter().find(|(k, _)| *k == "))
     }
     fn dict_selector(&mut self) -> R {
@@ -1589,7 +1591,7 @@ impl Machine {
             return Err(Fault::Syntax(format!("重複區域名稱 {alias}")));
         }
         let element_kind = {
-            let Some((owner, pending_alias)) = self.pending_dict_borrow.as_mut() else {
+            let Some((owner, pending_alias, _)) = self.pending_dict_borrow.as_mut() else {
                 return Err(Fault::Syntax("字典借用邊界無效".into()));
             };
             *pending_alias = Some(alias.clone());
@@ -1608,10 +1610,15 @@ impl Machine {
         self.emit(&format!(").map(|(_, value)| value) {{\nSome(v_{alias}) => {{\n{binding}"))
     }
     fn finish_dict_borrow(&mut self) -> R {
-        let (_, alias) = self.pending_dict_borrow.take()
+        let (_, alias, outer_locals) = self.pending_dict_borrow.take()
             .ok_or_else(|| Fault::Syntax("字典借用邊界無效".into()))?;
-        let alias = alias.ok_or_else(|| Fault::Syntax("字典借用缺少元素名稱".into()))?;
-        self.locals.remove(&alias);
+        let _alias = alias.ok_or_else(|| Fault::Syntax("字典借用缺少元素名稱".into()))?;
+        for (name, kind) in &outer_locals {
+            if self.locals.get(name) != Some(kind) {
+                return Err(Fault::Syntax(format!("with 外層名稱 {name} 資源狀態無法安全合流")));
+            }
+        }
+        self.locals = outer_locals;
         self.emit("}\nNone => return Err(Fault::Syntax(\"字典查找缺少鍵\".into()))\n};\n")
     }
     fn call(&mut self) -> R {
