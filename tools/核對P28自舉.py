@@ -2563,7 +2563,80 @@ fn main(){
             assert built == (0, "", ""), (case_number, mode, built)
             assert invoke(exe) == (42, "", ""), (case_number, mode)
 
+    # str 返回函式的唯讀 str 形參同樣使用共享借用；位置、具名、
+    # 巢狀結果、形參轉送與明確移交到暫時值均由完整簽章決定。
+    str_return_borrow_parameter_cases = (
+        ('fn main()->int{var raw:str = "甲"\nvar result:str = make(raw)\n'
+         'return result.to_int()+len(raw)}\n'
+         'fn make(label:str)->str{return "41"}'),
+        ('fn main()->int{const raw:str = "甲"\n'
+         'var result:str = make(n=7,label=raw)\nreturn result.to_int()}\n'
+         'fn make(label:str,n:int)->str{return "42"}'),
+        ('fn main()->int{const raw:str = "甲"\n'
+         'var result:str = wrap(make(raw))\nreturn result.to_int()}\n'
+         'fn make(label:str)->str{return "水母"}\n'
+         'fn wrap(text:str)->str{return "42"}'),
+        ('fn main()->int{var raw:str = "甲"\n'
+         'var result:str = outer(raw)\nreturn result.to_int()+len(raw)}\n'
+         'fn outer(text:str)->str{return inner(text)}\n'
+         'fn inner(label:str)->str{return "41"}'),
+        ('fn main()->int{var raw:str = "甲"\n'
+         'var result:str = make(raw.move())\nreturn result.to_int()}\n'
+         'fn make(label:str)->str{return "42"}'),
+    )
+    for case_number, program in enumerate(str_return_borrow_parameter_cases):
+        source.write_text("import host\n" + program, encoding="utf-8")
+        generations = [invoke(cli, "bootstrap-compiler", source)
+                       for cli in (seed, stage, next_stage)]
+        assert generations[0] == generations[1] == generations[2], (
+            case_number, generations)
+        code, generated, diagnostic = generations[2]
+        assert (code == 0 and not diagnostic and "v_label: &str" in generated
+                and ".clone()" not in generated), (case_number, generations[2])
+        rust_source.write_text(
+            "type R=Result<i64,Fault>; enum Fault{Overflow,Conversion,Syntax(String)} struct Machine; "
+            "impl Machine{fn enter(&mut self,_:usize)->Result<(),Fault>{Ok(())}}\n"
+            + generated + "fn main(){std::process::exit(v_main(&mut Machine,0).unwrap_or(1) as i32)}",
+            encoding="utf-8")
+        subprocess.run(["rustc", "--edition=2021", rust_source, "-o", native], check=True)
+        assert invoke(native) == (42, "", ""), (case_number, invoke(native))
+        public.write_text(program, encoding="utf-8")
+        assert invoke(next_stage, "check", public) == (0, "", ""), program
+        assert invoke(next_stage, "run", public) == (0, "42\n", ""), program
+        for mode in ("build", "pack"):
+            exe = root / f"str-return-borrow-params-{case_number}-{mode}"
+            assert invoke(next_stage, mode, public, "-o", exe) == (0, "", ""), program
+            assert invoke(exe) == (42, "", ""), (case_number, mode)
+
+    module.write_text('fn make(label:str)->str{return "42"}', encoding="utf-8")
+    module_str_return_borrow = ('import math\nfn main()->int{const raw:str = "甲"\n'
+                                'var result:str = math.make(raw)\nreturn result.to_int()}')
+    entry_module.write_text(module_str_return_borrow, encoding="utf-8")
+    module_generations = [invoke(cli, "bootstrap-project", entry_module)
+                          for cli in (seed, stage, next_stage)]
+    assert module_generations[0] == module_generations[1] == module_generations[2]
+    code, generated, diagnostic = module_generations[2]
+    assert (code == 0 and not diagnostic
+            and 'v_math_make(s: &mut Machine, depth: usize, v_label: &str)' in generated
+            and '.clone()' not in generated), module_generations[2]
+    rust_source.write_text(
+        "type R=Result<i64,Fault>; enum Fault{Overflow,Conversion,Syntax(String)} struct Machine; "
+        "impl Machine{fn enter(&mut self,_:usize)->Result<(),Fault>{Ok(())}}\n"
+        + generated + "fn main(){std::process::exit(v_main(&mut Machine,0).unwrap_or(1) as i32)}",
+        encoding="utf-8")
+    subprocess.run(["rustc", "--edition=2021", rust_source, "-o", native], check=True)
+    assert invoke(native) == (42, "", "")
+    assert invoke(next_stage, "check", entry_module) == (0, "", "")
+    assert invoke(next_stage, "run", entry_module) == (0, "42\n", "")
+    for mode in ("build", "pack"):
+        output = root / f"module-str-return-borrow-{mode}"
+        assert invoke(next_stage, mode, entry_module, "-o", output) == (0, "", "")
+        assert invoke(output) == (42, "", "")
+
     invalid_str_return_parameters = (
+        ('fn main()->int{var raw:str = "42"\n'
+         'var result:str = identity(raw)\nreturn result.to_int()}\n'
+         'fn identity(value:str)->str{return value.move()}'),
         ('fn main()->int{\nvar raw:str = "42"\n'
          'var result:str = identity(raw.move(),7)\nreturn result.to_int()\n}\n'
          'fn identity(value:str)->str{return value.move()}'),
