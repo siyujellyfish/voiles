@@ -1651,7 +1651,9 @@ fn main(){
         code, generated, err = generations[2]
         assert code == 0 and not err and "} else {" in generated, (
             case_number, code, err, generated)
-        assert ".clone()" not in generated and "v_item" in generated, (
+        has_moved_source = "v_item" in generated or (
+            "v_first" in generated and "v_second" in generated)
+        assert ".clone()" not in generated and has_moved_source, (
             case_number, generated)
         rust_source.write_text(
             "type R=Result<i64,Fault>; enum Fault{Overflow,Conversion,Syntax(String)} struct Machine; "
