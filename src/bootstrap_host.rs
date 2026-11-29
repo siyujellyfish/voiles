@@ -850,11 +850,37 @@ impl Machine {
     fn source_is_borrowed(&self, source: &str) -> bool {
         let shared = format!("borrowed:const:str:{source}");
         let exclusive = format!("borrowed:var:str:{source}");
-        self.locals.values().any(|kind| kind == &shared || kind == &exclusive)
+        self.locals.iter().any(|(alias, kind)|
+            (kind == &shared || kind == &exclusive) && self.local_is_used_later(alias))
     }
     fn source_is_exclusively_borrowed(&self, source: &str) -> bool {
         let borrowed = format!("borrowed:var:str:{source}");
-        self.locals.values().any(|kind| kind == &borrowed)
+        self.locals.iter().any(|(alias, kind)|
+            kind == &borrowed && self.local_is_used_later(alias))
+    }
+    fn local_is_used_later(&self, name: &str) -> bool {
+        // VA15 的直線最後使用點只在目前函式範圍內生效。由目前記號
+        // 位置重建大括號深度，略過後續巢狀區塊並在函式結束時停止，
+        // 避免把下一個函式的同名區域誤認成仍存活的別名。
+        let mut depth = self.tokens[..self.cursor].iter().fold(0usize, |depth, token| {
+            match token.kind {
+                TokenKind::Symbol('{') => depth.saturating_add(1),
+                TokenKind::Symbol('}') => depth.saturating_sub(1),
+                _ => depth,
+            }
+        });
+        for token in &self.tokens[self.cursor..] {
+            match &token.kind {
+                TokenKind::Symbol('{') => depth = depth.saturating_add(1),
+                TokenKind::Symbol('}') => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 { return false; }
+                }
+                TokenKind::Name(candidate) if candidate == name => return true,
+                _ => {}
+            }
+        }
+        false
     }
     fn try_flow_handler(&mut self) -> R {
         let Some(pending) = self.pending_tries.last_mut() else {
