@@ -267,14 +267,14 @@ with TemporaryDirectory() as tmp:
                    for code, generated, diagnostic in failures), (body, failures)
         assert invoke(next_stage, "check", entry_module)[0] == 1, body
 
-    # 未收斂控制流程中的 move 仍由既有自舉安全守門拒絕。
+    # 終端 if 只有一臂移交，仍由分支資源合流守門拒絕。
     module.write_text('fn decode(text:str)->int{return text.to_int()}', encoding="utf-8")
     entry_module.write_text(
         'import math\nfn main()->int{var raw:str = "42"\n'
         'if (1 == 1){return math.decode(raw.move())}else{return 0}}', encoding="utf-8")
     for cli in (seed, stage, next_stage):
         code, generated, diagnostic = invoke(cli, "bootstrap-project", entry_module)
-        assert code == 1 and not generated and "跨控制流程或有效借用" in diagnostic, (
+        assert code == 1 and not generated and "資源狀態無法安全合流" in diagnostic, (
             code, generated, diagnostic)
 
     # while 條件與本體都可能重複執行，移交在靜態階段拒絕。
@@ -1623,8 +1623,86 @@ fn main(){
             assert built == (0, "", ""), (case_number, mode, built)
             assert invoke(exe) == (42, "", ""), (case_number, mode)
 
+    # if 內的明確 str 移交只在每條可達分支都於合流前
+    # 重建來源所有權時開放；生成的 Rust 不 clone，也不留下條件式清理。
+    if_string_move_flow_cases = (
+        ('fn main()->int{\nvar item:str = "0"\n'
+         'if(1==1){var left:str = item.move()\nitem = "42"}'
+         'else{var right:str = item.move()\nitem = "0"}\nreturn item.to_int()\n}'),
+        ('fn main()->int{\nvar item:str = "0"\nvar target:str = "old"\n'
+         'if(1==1){target = item.move()\nitem = "42"}'
+         'else{target = item.move()\nitem = "0"}\nreturn item.to_int()\n}'),
+        ('fn consume(text:str)->int{return len(text)}\nfn main()->int{\n'
+         'var item:str = "A"\nvar n:int = 0\n'
+         'if(1==1){n = consume(item.move())\nitem = "40"}'
+         'else{n = consume(item.move())\nitem = "0"}\nreturn item.to_int()+n+1\n}'),
+        ('fn main()->int{\nvar first:str = "0"\nvar second:str = "0"\n'
+         'if(1==1){var left_a:str = first.move()\nfirst = "40"\n'
+         'var left_b:str = second.move()\nsecond = "2"}'
+         'else{var right_a:str = first.move()\nfirst = "0"\n'
+         'var right_b:str = second.move()\nsecond = "0"}\n'
+         'return first.to_int()+second.to_int()\n}'),
+    )
+    for case_number, program in enumerate(if_string_move_flow_cases):
+        source.write_text("import host\n" + program, encoding="utf-8")
+        generations = [invoke(cli, "bootstrap-compiler", source)
+                       for cli in (seed, stage, next_stage)]
+        assert generations[0] == generations[1] == generations[2], (case_number, generations)
+        code, generated, err = generations[2]
+        assert code == 0 and not err and "} else {" in generated, (
+            case_number, code, err, generated)
+        has_moved_source = "v_item" in generated or (
+            "v_first" in generated and "v_second" in generated)
+        assert ".clone()" not in generated and has_moved_source, (
+            case_number, generated)
+        rust_source.write_text(
+            "type R=Result<i64,Fault>; enum Fault{Overflow,Conversion,Syntax(String)} struct Machine; "
+            "impl Machine{fn enter(&mut self,_:usize)->Result<(),Fault>{Ok(())}}\n"
+            + generated + "fn main(){std::process::exit(v_main(&mut Machine,0).unwrap_or(1) as i32)}",
+            encoding="utf-8")
+        subprocess.run(["rustc", "--edition=2021", rust_source, "-o", native], check=True)
+        assert invoke(native) == (42, "", ""), (case_number, invoke(native))
+        public.write_text(program, encoding="utf-8")
+        assert invoke(next_stage, "check", public) == (0, "", ""), (case_number, program)
+        assert invoke(next_stage, "run", public) == (0, "42\n", ""), case_number
+        for mode in ("build", "pack"):
+            exe = root / f"if-string-move-flow-{case_number}-{mode}"
+            assert invoke(next_stage, mode, public, "-o", exe) == (0, "", ""), (
+                case_number, mode)
+            assert invoke(exe) == (42, "", ""), (case_number, mode)
+
+    invalid_if_string_move_flow = (
+        # 只有一臂移交：離開 if 時舊值的清理負任不確定。
+        (('fn main()->int{var item:str = "42"\n'
+          'if(1==1){var taken:str = item.move()}else{var keep:int = 0}\nreturn 0}'), True),
+        # 兩臂都移交但未在臂內重建：本批不把移交狀態帶過合流點。
+        (('fn main()->int{var item:str = "42"\n'
+          'if(1==1){var left:str = item.move()}else{var right:str = item.move()}\nreturn 0}'), True),
+        # 僅一臂重建，仍有可達路徑使來源失效。
+        (('fn main()->int{var item:str = "42"\n'
+          'if(1==1){var left:str = item.move()\nitem = "42"}'
+          'else{var right:str = item.move()}\nreturn 0}'), True),
+        # 合流後才覆寫不能證明條件式舊值已清理。
+        (('fn main()->int{var item:str = "42"\n'
+          'if(1==1){var left:str = item.move()}else{var keep:int = 0}\n'
+          'item = "42"\nreturn item.to_int()}'), True),
+        # 分支內移後、重建前不可讀取。
+        (('fn main()->int{var item:str = "42"\n'
+          'if(1==1){var taken:str = item.move()\nvar n:int = item.to_int()\nitem = "42"}'
+          'else{item = "42"}\nreturn item.to_int()}'), True),
+    )
+    for program, public_rejects in invalid_if_string_move_flow:
+        source.write_text("import host\n" + program, encoding="utf-8")
+        results = [invoke(cli, "bootstrap-compiler", source)
+                   for cli in (seed, stage, next_stage)]
+        assert all(code == 1 and not generated and err
+                   for code, generated, err in results), (program, results)
+        public.write_text(program, encoding="utf-8")
+        checked = invoke(next_stage, "check", public)
+        assert checked[0] == (1 if public_rejects else 0), (program, checked)
+
     invalid_if_string_flow = (
-        # 分支內的外層持有者 move 尚未取得公開 Checker 的獨立持有證據。
+        # 分支內移交後未同臂重建，公開命令與自舉路徑均保守拒絕。
         ('fn main()->int{\nvar text:str = "42"\n'
          'if(1==1){var taken:str = text.move()}\n'
          'else{var taken:str = text.move()}\n'
