@@ -715,6 +715,7 @@ impl Builder<'_, '_> {
                         let slot=format!("@{}",self.next_slot);
                         self.next_slot+=1;
                         self.scopes.last_mut().unwrap().insert(name.clone(),Binding{slot:slot.clone(),ty:"str".into(),mutable:false});
+                        self.texts.borrow_mut().insert(slot.clone());
                         self.step(s,Action::StoreText{target:slot.clone(),declaration:Some(false),value:LocalText::CaughtMessage});
                         self.storage.push(Storage::Text(slot.clone()));
                         slot
@@ -722,6 +723,7 @@ impl Builder<'_, '_> {
                     let handled_returns = self.block(handler,false)?;
                     if let Some(slot)=message {
                         self.storage.pop();
+                        self.texts.borrow_mut().remove(&slot);
                         if !handled_returns { self.step(s,Action::DropStorage(vec![Storage::Text(slot)])); }
                     }
                     self.scopes.pop();
