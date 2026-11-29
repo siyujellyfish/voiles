@@ -39,8 +39,8 @@ struct Builder<'a,'b> {
     scopes: Vec<HashMap<String, Binding>>,
     loops: Vec<Loop>,
     move_floor: usize,
-    /// while 只對進入迴圈時仍持有的字串開放明確移交；每輪出口必須
-    /// 恢復這些槽。容器與其他持有者仍受 move_floor 邊界限制。
+    /// while 與 except 處理臂只對進入邊界時仍持有的字串開放明確
+    /// 移交；離開邊界前必須恢復這些槽。容器仍受 move_floor 限制。
     repeat_texts: Vec<BTreeSet<String>>,
     uninitialized: BTreeSet<String>,
     next_slot: usize,
@@ -706,6 +706,7 @@ impl Builder<'_, '_> {
                     self.invalidate();
                     let start = self.body.len();
                     let entry = self.uninitialized.clone();
+                    let entry_texts = self.texts.borrow().clone();
                     let normal_returns = self.block(body,true)?;
                     let normal = std::mem::replace(&mut self.uninitialized, entry);
                     let end = self.body.len();
@@ -734,13 +735,19 @@ impl Builder<'_, '_> {
                         self.storage.push(Storage::Text(slot.clone()));
                         slot
                     });
+                    self.repeat_texts.push(entry_texts.clone());
                     let handled_returns = self.block(handler,false)?;
+                    self.repeat_texts.pop();
+                    if entry_texts.iter().any(|slot| !self.texts.borrow().contains(slot)) {
+                        return Err(err("except 處理臂的字串移交後必須在合流前重新初始化"));
+                    }
                     if let Some(slot)=message {
                         self.storage.pop();
                         self.texts.borrow_mut().remove(&slot);
                         if !handled_returns { self.step(s,Action::DropStorage(vec![Storage::Text(slot)])); }
                     }
                     self.scopes.pop();
+                    self.texts.replace(entry_texts);
                     self.join_initialization(normal, normal_returns, handled_returns);
                     if let Some(jump) = jump { self.patch(jump,self.body.len()); }
                     closed = normal_returns && handled_returns;
