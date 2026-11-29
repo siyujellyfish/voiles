@@ -2366,8 +2366,8 @@ fn main(){
         public.write_text(program, encoding="utf-8")
         assert invoke(next_stage, "check", public)[0] == 1, program
 
-    # 跨函式 str 擁有權移交的第一批：形參是單一擁有 String、實參必須
-    # 明確 move。函式回傳仍為 int；前向解析與混合參數在全文最後核對型別。
+    # 跨函式 str 擁有權移交：呼叫端明確 move；唯讀形參先移交到
+    # 呼叫暫時值再借用，函式內再次 move 的形參則接收單一擁有 String。
     str_function_parameter_cases = (
         ('fn main()->int{\nvar raw:str = "42"\nreturn decode(raw.move())\n}\n'
          'fn decode(text:str)->int{return text.to_int()}'),
@@ -2389,7 +2389,8 @@ fn main(){
         code, generated, error = generations[2]
         assert code == 0 and not error and ": String" in generated, (
             case_number, code, error, generated)
-        assert ", v_raw" in generated and ".clone()" not in generated, (case_number, generated)
+        assert ((", v_raw" in generated or "&{v_raw}" in generated)
+                and ".clone()" not in generated), (case_number, generated)
         rust_source.write_text(
             "type R=Result<i64,Fault>; enum Fault{Overflow,Conversion,Syntax(String)} struct Machine; "
             "impl Machine{fn enter(&mut self,_:usize)->Result<(),Fault>{Ok(())}}\n"
