@@ -1411,13 +1411,18 @@ impl Machine {
                         return self.emit(&format!(
                             "let v_{name}: &mut str = v_{source}.as_mut_str();\n"));
                     }
+                    let parameter_borrow = self.locals.get(&source).map(String::as_str)
+                        == Some("borrowed:param:str");
                     if !matches!(self.locals.get(&source).map(String::as_str),
-                        Some("owned:str" | "const-owned:str"))
+                        Some("owned:str" | "const-owned:str" | "borrowed:param:str"))
                         || self.source_is_exclusively_borrowed(&source) {
                         return Err(Fault::Syntax(
                             "共享 str 借用需要未被獨占借用的 str 擁有者與 const 別名".into()));
                     }
                     self.locals.insert(name.clone(), format!("borrowed:const:str:{source}"));
+                    if parameter_borrow {
+                        return self.emit(&format!("let v_{name}: &str = v_{source};\n"));
+                    }
                     return self.emit(&format!("let v_{name}: &str = v_{source}.as_str();\n"));
                 }
                 if self.factory_head_at(self.cursor) {
