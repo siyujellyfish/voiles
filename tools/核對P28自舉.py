@@ -759,6 +759,58 @@ with TemporaryDirectory() as tmp:
             assert invoke(next_stage, mode, entry_module, "-o", exe) == (0, "", ""), caller
             assert invoke(exe) == (42, "", ""), caller
 
+    # var int 延後初始化：第一次賦值只接受同型已初始化名稱或 int 常值。
+    definite_init_cases = (
+        'fn main()->int{var n:int\nn = 42\nreturn n}',
+        'fn main()->int{const source:int = 42\nvar n:int\nn = source\nreturn n}',
+        'fn main()->int{return initialized(42)}\nfn initialized(source:int)->int{var n:int\nn = source\nreturn n}',
+        'fn main()->int{var n:int\nif (1 == 1){n = 42}else{n = 0}\nreturn n}',
+        'fn main()->int{var n:int\nif (0 == 1){n = 0}else{n = 42}\nreturn n}',
+        'fn main()->int{var n:int = 0\nwhile (n < 42){var step:int\nstep = 2\nn = n+step}\nreturn n}',
+        'fn main()->int{var xs:list[int] = [40]\nwith xs[0] as item {var delta:int\ndelta = 2\nreturn item+delta}}',
+    )
+    module.write_text('fn identity(n:int)->int{return n}', encoding="utf-8")
+    for case_number, caller in enumerate(definite_init_cases):
+        entry_module.write_text("import math\n"+caller, encoding="utf-8")
+        generations = [invoke(cli, "bootstrap-project", entry_module)
+                       for cli in (seed, stage, next_stage)]
+        assert generations[0] == generations[1] == generations[2], (caller, generations)
+        code, generated, diagnostic = generations[2]
+        assert code == 0 and not diagnostic and "let mut v_" in generated, (caller, code, generated, diagnostic)
+        rust_source.write_text(
+            "type R=Result<i64,Fault>; enum Fault{Overflow,Limit,Conversion,Syntax(String)} struct Machine; "
+            "impl Machine{fn enter(&mut self,_:usize)->Result<(),Fault>{Ok(())}}\n"
+            + generated + "fn main(){std::process::exit(v_main(&mut Machine,0).unwrap_or(1) as i32)}",
+            encoding="utf-8")
+        subprocess.run(["rustc", "--edition=2021", rust_source, "-o", native], check=True)
+        assert invoke(native) == (42, "", ""), caller
+        assert invoke(next_stage, "check", entry_module) == (0, "", ""), caller
+        assert invoke(next_stage, "run", entry_module) == (0, "42\n", ""), caller
+        for mode in ("build", "pack"):
+            exe = root / f"definite-init-{case_number}-{mode}"
+            assert invoke(next_stage, mode, entry_module, "-o", exe) == (0, "", ""), caller
+            assert invoke(exe) == (42, "", ""), caller
+
+    definite_init_rejections = (
+        'fn main()->int{var n:int\nreturn n}',
+        'fn main()->int{var n:int\nn = n\nreturn n}',
+        'fn main()->int{var n:int\nn = 40+2\nreturn n}',
+        'fn main()->int{var n:int\nif (1 == 1){n = 42}else{const other:int = 0}\nreturn n}',
+        'fn main()->int{var n:int\nwhile (0 != 0){n = 42}\nreturn n}',
+        'fn main()->int{const n:int\nreturn 42}',
+    )
+    for case_number, caller in enumerate(definite_init_rejections):
+        entry_module.write_text("import math\n"+caller, encoding="utf-8")
+        failures = [invoke(cli, "bootstrap-project", entry_module)
+                    for cli in (seed, stage, next_stage)]
+        assert all(code == 1 and not generated and diagnostic
+                   for code, generated, diagnostic in failures), (caller, failures)
+        for mode in ("check", "run", "build", "pack"):
+            output = root / f"definite-init-rejected-{case_number}-{mode}"
+            result = invoke(next_stage, mode, entry_module, "-o", output) \
+                if mode in ("build", "pack") else invoke(next_stage, mode, entry_module)
+            assert result[0] == 1, (caller, mode, result)
+
     int_local_rejections = (
         'fn main()->int{var n:int = n+1\nreturn n}',
         'fn main()->int{const n:int = 42\nn = 1\nreturn n}',
