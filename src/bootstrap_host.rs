@@ -992,8 +992,8 @@ impl Machine {
                 || kind.starts_with("borrowed:var:str:")) {
             return Err(Fault::Syntax("to_int 需要 str 區域名稱".into()));
         }
-        if owner && self.source_is_exclusively_borrowed(&name) {
-            return Err(Fault::Syntax(format!("{name} 仍被獨占借用，不能直接讀取原持有者")));
+        if owner && self.source_is_borrowed(&name) {
+            return Err(Fault::Syntax(format!("{name} 仍被借用，不能直接讀取原持有者")));
         }
         self.expect(".")?;
         self.expect("to_int")?;
@@ -1721,9 +1721,9 @@ impl Machine {
             "const-owned:str" | "owned:str" | "error:str")
             || kind.starts_with("borrowed:const:str:")
             || kind.starts_with("borrowed:var:str:")) {
-            if owner && self.source_is_exclusively_borrowed(&name) {
+            if owner && self.source_is_borrowed(&name) {
                 return Err(Fault::Syntax(format!(
-                    "{name} 仍被獨占借用，不能直接讀取原持有者")));
+                    "{name} 仍被借用，不能直接讀取原持有者")));
             }
             return self.emit(&format!("(v_{name}.chars().count() as i64)"));
         }

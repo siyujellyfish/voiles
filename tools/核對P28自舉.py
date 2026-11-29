@@ -1344,15 +1344,15 @@ with TemporaryDirectory() as tmp:
                 if mode in ("build", "pack") else invoke(next_stage, mode, entry_module)
             assert result[0] == 1, (caller, mode, result)
 
-    # 共享借用允許原持有者唯讀；獨占借用則在別名最後使用前封鎖
-    # 原持有者的 len／to_int，最後使用後由 NLL 恢復正常讀取。
+    # 正式 HC14-A 對共享與獨占採相同原來源封鎖：別名最後使用前
+    # 不得繞過別名讀 owner；最後使用後由 NLL 恢復正常讀取。
     exclusive_borrow_owner_read_cases = (
         ('fn main()->int{var owner:str = "21"\nconst alias:str = owner.borrow()\n'
-         'return owner.to_int()+alias.to_int()}', 42),
+         'var observed:int = alias.to_int()\nreturn observed+owner.to_int()}', 42),
         ('fn main()->int{var owner:str = "42"\nvar alias:str = owner.borrow()\n'
          'var observed:int = alias.to_int()\nreturn owner.to_int()}', 42),
         ('fn main()->int{var owner:str = "甲乙"\nvar alias:str = owner.borrow()\n'
-         'var observed:int = len(alias)\nreturn len(owner)+40}', 42),
+         'var observed:int = len(alias)\nreturn observed+len(owner)+38}', 42),
     )
     for case_number, (caller, expected) in enumerate(exclusive_borrow_owner_read_cases):
         entry_module.write_text("import math\n"+caller, encoding="utf-8")
@@ -1376,6 +1376,8 @@ with TemporaryDirectory() as tmp:
             assert invoke(output) == (expected, "", ""), caller
 
     exclusive_borrow_owner_read_rejections = (
+        ('fn main()->int{var owner:str = "42"\nconst alias:str = owner.borrow()\n'
+         'var invalid:int = owner.to_int()\nreturn alias.to_int()}'),
         ('fn main()->int{var owner:str = "42"\nvar alias:str = owner.borrow()\n'
          'var invalid:int = owner.to_int()\nreturn alias.to_int()}'),
         ('fn main()->int{var owner:str = "甲乙"\nvar alias:str = owner.borrow()\n'
