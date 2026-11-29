@@ -354,7 +354,7 @@ fn constructor_tail()->int{
 
 fn control()->int{
     if (host.at("while") != 0) {
-        return host.expect("while") + host.while_scope_start() + host.emit("while ") + comparison() + host.expect("{") + host.emit("s.enter(depth)?;\n") + actions() + host.expect("}") + host.while_scope_finish() + host.emit("}\n") + statement()
+        return while_block() + statement()
     } else {
         if (host.if_has_continuation() != 0) {
             return condition() + host.if_scope_start() + host.expect("{") + if_flow_body() + host.expect("}") + host.expect("else") + host.if_scope_else() + host.emit("} else {\n") + host.expect("{") + if_flow_body() + host.expect("}") + host.if_scope_finish() + host.emit("}\n") + statement()
@@ -388,6 +388,10 @@ fn condition()->int{
     return host.expect("if") + host.emit("if ") + comparison()
 }
 
+fn while_block()->int{
+    return host.expect("while") + host.while_scope_start() + host.emit("while ") + comparison() + host.expect("{") + host.emit("s.enter(depth)?;\n") + actions() + host.expect("}") + host.while_scope_finish() + host.emit("}\n")
+}
+
 fn actions()->int{
     if (host.at("}") != 0) {
         return 0
@@ -398,7 +402,11 @@ fn actions()->int{
             if (host.at_int_assignment() != 0) {
                 return host.int_assignment_start() + expression() + host.emit(";\n") + actions()
             } else {
-                return call() + host.emit(";\n") + actions()
+                if (host.at("while") != 0) {
+                    return while_block() + actions()
+                } else {
+                    return call() + host.emit(";\n") + actions()
+                }
             }
         }
     }

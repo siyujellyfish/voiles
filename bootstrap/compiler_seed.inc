@@ -353,7 +353,7 @@ Ok(s.constructor_field()?.checked_add(s.expect("=")?).ok_or(Fault::Overflow)?.ch
 fn v_control(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
 if s.at("while")? != 0i64 {
-Ok(s.expect("while")?.checked_add(s.while_scope_start()?).ok_or(Fault::Overflow)?.checked_add(s.emit("while ")?).ok_or(Fault::Overflow)?.checked_add(v_comparison(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("{")?).ok_or(Fault::Overflow)?.checked_add(s.emit("s.enter(depth)?;\n")?).ok_or(Fault::Overflow)?.checked_add(v_actions(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("}")?).ok_or(Fault::Overflow)?.checked_add(s.while_scope_finish()?).ok_or(Fault::Overflow)?.checked_add(s.emit("}\n")?).ok_or(Fault::Overflow)?.checked_add(v_statement(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(v_while_block(s, depth + 1)?.checked_add(v_statement(s, depth + 1)?).ok_or(Fault::Overflow)?)
 } else {
 if s.if_has_continuation()? != 0i64 {
 Ok(v_condition(s, depth + 1)?.checked_add(s.if_scope_start()?).ok_or(Fault::Overflow)?.checked_add(s.expect("{")?).ok_or(Fault::Overflow)?.checked_add(v_if_flow_body(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("}")?).ok_or(Fault::Overflow)?.checked_add(s.expect("else")?).ok_or(Fault::Overflow)?.checked_add(s.if_scope_else()?).ok_or(Fault::Overflow)?.checked_add(s.emit("} else {\n")?).ok_or(Fault::Overflow)?.checked_add(s.expect("{")?).ok_or(Fault::Overflow)?.checked_add(v_if_flow_body(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("}")?).ok_or(Fault::Overflow)?.checked_add(s.if_scope_finish()?).ok_or(Fault::Overflow)?.checked_add(s.emit("}\n")?).ok_or(Fault::Overflow)?.checked_add(v_statement(s, depth + 1)?).ok_or(Fault::Overflow)?)
@@ -386,6 +386,10 @@ fn v_condition(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
 Ok(s.expect("if")?.checked_add(s.emit("if ")?).ok_or(Fault::Overflow)?.checked_add(v_comparison(s, depth + 1)?).ok_or(Fault::Overflow)?)
 }
+fn v_while_block(s: &mut Machine, depth: usize) -> R {
+s.enter(depth)?;
+Ok(s.expect("while")?.checked_add(s.while_scope_start()?).ok_or(Fault::Overflow)?.checked_add(s.emit("while ")?).ok_or(Fault::Overflow)?.checked_add(v_comparison(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("{")?).ok_or(Fault::Overflow)?.checked_add(s.emit("s.enter(depth)?;\n")?).ok_or(Fault::Overflow)?.checked_add(v_actions(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("}")?).ok_or(Fault::Overflow)?.checked_add(s.while_scope_finish()?).ok_or(Fault::Overflow)?.checked_add(s.emit("}\n")?).ok_or(Fault::Overflow)?)
+}
 fn v_actions(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
 if s.at("}")? != 0i64 {
@@ -397,7 +401,11 @@ Ok(s.int_local_start()?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Ov
 if s.at_int_assignment()? != 0i64 {
 Ok(s.int_assignment_start()?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.emit(";\n")?).ok_or(Fault::Overflow)?.checked_add(v_actions(s, depth + 1)?).ok_or(Fault::Overflow)?)
 } else {
+if s.at("while")? != 0i64 {
+Ok(v_while_block(s, depth + 1)?.checked_add(v_actions(s, depth + 1)?).ok_or(Fault::Overflow)?)
+} else {
 Ok(v_call(s, depth + 1)?.checked_add(s.emit(";\n")?).ok_or(Fault::Overflow)?.checked_add(v_actions(s, depth + 1)?).ok_or(Fault::Overflow)?)
+}
 }
 }
 }
