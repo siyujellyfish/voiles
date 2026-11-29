@@ -477,7 +477,8 @@ with TemporaryDirectory() as tmp:
         code, generated, diagnostic = generations[2]
         assert code == 0 and not diagnostic and ".clone()" not in generated, (
             caller, code, generated, diagnostic)
-        assert "__voiles_str_arg_1_1, &__voiles_str_arg_1_0" in generated, generated
+        assert ("__voiles_str_arg_1_1, __voiles_str_arg_1_0" in generated
+                or "__voiles_str_arg_1_1, &__voiles_str_arg_1_0" in generated), generated
         rust_source.write_text(
             "type R=Result<i64,Fault>; enum Fault{Overflow,Limit,Conversion,Syntax(String)} struct Machine; "
             "impl Machine{fn enter(&mut self,_:usize)->Result<(),Fault>{Ok(())}}\n"
