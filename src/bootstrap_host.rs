@@ -833,11 +833,14 @@ impl Machine {
         else { format!("({},)", names.iter().map(|name| format!("v_{name}"))
             .collect::<Vec<_>>().join(",")) }
     }
-    fn explicit_move_is_blocked(&self) -> bool {
+    fn explicit_move_is_blocked(&self, source: &str) -> bool {
         // if／else、match、while、except 處理臂及 with 借用區塊由
-        // 各自的狀態合流負責驗證。try 保護臂可能在重建前故障，
-        // 仍禁止移交；巢狀 try 也不能藉內層處理臂穿透外層保護臂。
-        self.pending_tries.iter().any(|pending| !pending.handler || pending.flow.is_none())
+        // 各自的狀態合流負責驗證。可續行 try 保護臂只允許移交
+        // 該臂內新建的擁有者；進入 try 前已存在的來源可能在重建前
+        // 遇到故障，仍須禁止。巢狀 try 也不能藉內層處理臂穿透
+        // 任一外層保護臂。終端 try 尚未建立可交付的清理合流證據。
+        self.pending_tries.iter().any(|pending| pending.flow.is_none()
+            || (!pending.handler && pending.outer_locals.contains_key(source)))
     }
     fn try_flow_handler(&mut self) -> R {
         let Some(pending) = self.pending_tries.last_mut() else {
@@ -982,7 +985,7 @@ impl Machine {
                     return Err(Fault::Syntax(format!("{source} 不是可移交的擁有字串")));
                 }
                 // 直線路徑及可在合流前重建來源的 if 分支共用守門。
-                if self.explicit_move_is_blocked() {
+                if self.explicit_move_is_blocked(&source) {
                     return Err(Fault::Syntax("字串移交暫不允許跨控制流程或有效借用".into()));
                 }
                 self.cursor += 1;
@@ -1163,7 +1166,7 @@ impl Machine {
                         && self.tokens.get(self.cursor + 4)
                             .is_some_and(|t| t.kind == TokenKind::Symbol(')'));
                     if explicit_move {
-                        if self.explicit_move_is_blocked() {
+                        if self.explicit_move_is_blocked(&source) {
                             return Err(Fault::Syntax(
                                 "str 返回函式實參移交暫不允許跨控制流程或有效借用".into()));
                         }
@@ -1290,7 +1293,7 @@ impl Machine {
                     return Err(Fault::Syntax(format!("{source} 不是可移交的擁有字串")));
                 }
                 // if／match 內的明確移交由合流器要求各臂重建；其餘邊界保守拒絕。
-                if self.explicit_move_is_blocked() {
+                if self.explicit_move_is_blocked(&source) {
                     return Err(Fault::Syntax("字串移交暫不允許跨控制流程或有效借用".into()));
                 }
                 self.cursor += 1;
@@ -1892,10 +1895,10 @@ impl Machine {
             .ok_or_else(|| Fault::Syntax("字串實參不在呼叫中".into()))?;
         // Qualified calls share the same move state and control-flow guards.
         // finish_names verifies the imported signature before returning output.
-        if self.explicit_move_is_blocked() {
+        let name = self.take_name()?;
+        if self.explicit_move_is_blocked(&name) {
             return Err(Fault::Syntax("字串實參移交暫不允許跨控制流程或有效借用".into()));
         }
-        let name = self.take_name()?;
         let kind = self.locals.get(&name).map(String::as_str).ok_or_else(||
             Fault::Syntax(format!("未知字串擁有者 {name}")))?;
         let moved_kind = match kind {
