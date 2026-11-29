@@ -68,6 +68,7 @@ with TemporaryDirectory() as tmp:
     project.mkdir()
     module = project / "math.voil"
     entry_module = project / "main.voil"
+    public = root / "public.voil"
     module.write_text("fn combine(a:int,b:int)->int{ return a*10+b }\n", encoding="utf-8")
     entry_module.write_text("import math\nfn main()->int{ return math.combine(4,2) }\n", encoding="utf-8")
     generated_projects = [invoke(cli, "bootstrap-project", entry_module) for cli in (seed, stage, next_stage)]
@@ -477,7 +478,8 @@ with TemporaryDirectory() as tmp:
         code, generated, diagnostic = generations[2]
         assert code == 0 and not diagnostic and ".clone()" not in generated, (
             caller, code, generated, diagnostic)
-        assert "__voiles_str_arg_1_1, __voiles_str_arg_1_0" in generated, generated
+        assert ("__voiles_str_arg_1_1, __voiles_str_arg_1_0" in generated
+                or "__voiles_str_arg_1_1, &__voiles_str_arg_1_0" in generated), generated
         rust_source.write_text(
             "type R=Result<i64,Fault>; enum Fault{Overflow,Limit,Conversion,Syntax(String)} struct Machine; "
             "impl Machine{fn enter(&mut self,_:usize)->Result<(),Fault>{Ok(())}}\n"
@@ -1135,7 +1137,8 @@ with TemporaryDirectory() as tmp:
         assert generations[0] == generations[1] == generations[2], (caller, generations)
         code, generated, diagnostic = generations[2]
         assert (code == 0 and not diagnostic and ".clone()" not in generated
-                and ".as_str()" in generated), (caller, generations[2])
+                and (".as_str()" in generated
+                     or "let v_alias: &str = v_text;" in generated)), (caller, generations[2])
         rust_source.write_text(
             "type R=Result<i64,Fault>; enum Fault{Overflow,Limit,Conversion,Syntax(String)} struct Machine; "
             "impl Machine{fn enter(&mut self,_:usize)->Result<(),Fault>{Ok(())}}\n"
@@ -1452,6 +1455,99 @@ with TemporaryDirectory() as tmp:
             result = invoke(next_stage, mode, entry_module, "-o", output) \
                 if mode in ("build", "pack") else invoke(next_stage, mode, entry_module)
             assert result[0] == 1, (caller, mode, result)
+
+    # P15.6：唯讀 str 形參的正常 ABI 是暫時借用。形參本體明確
+    # move 才改用擁有型 String；前向與跨模組呼叫都由完整簽章決定。
+    default_parameter_borrow_cases = (
+        ('fn observe(text:str)->int{return len(text)}\nfn main()->int{'
+         'var owner:str = "40"\nreturn observe(owner)+owner.to_int()}', 42,
+         'v_observe(s: &mut Machine, depth: usize, v_text: &str)'),
+        ('fn twice(left:str,right:str)->int{return len(left)+len(right)}\n'
+         'fn main()->int{var owner:str = "甲"\nreturn twice(owner,owner)+40}', 42,
+         'v_twice(s: &mut Machine, depth: usize, v_left: &str, v_right: &str)'),
+        ('fn main()->int{const owner:str = "甲"\nreturn twice(owner,owner)+40}\n'
+         'fn twice(left:str,right:str)->int{return len(left)+len(right)}', 42,
+         'v_twice(s: &mut Machine, depth: usize, v_left: &str, v_right: &str)'),
+        ('fn observe(text:str)->int{return len(text)}\n'
+         'fn main()->int{return observe("水母")+40}', 42,
+         '&String::from("水母")'),
+        ('fn observe(text:str)->int{return text.to_int()}\nfn main()->int{'
+         'var owner:str = "42"\nreturn observe(owner.move())}', 42,
+         '&{v_owner}'),
+        ('fn take(text:str)->int{var owned:str = text.move()\nreturn owned.to_int()}\n'
+         'fn main()->int{var owner:str = "42"\nreturn take(owner.move())}', 42,
+         'v_take(s: &mut Machine, depth: usize, v_text: String)'),
+    )
+    for case_number, (program, expected, marker) in enumerate(default_parameter_borrow_cases):
+        source.write_text("import host\n" + program, encoding="utf-8")
+        generations = [invoke(cli, "bootstrap-compiler", source)
+                       for cli in (seed, stage, next_stage)]
+        assert generations[0] == generations[1] == generations[2], (program, generations)
+        code, generated, diagnostic = generations[2]
+        assert code == 0 and not diagnostic and marker in generated, (program, generations[2])
+        assert ".clone()" not in generated, generated
+        rust_source.write_text(
+            "type R=Result<i64,Fault>; enum Fault{Overflow,Conversion,Syntax(String)} struct Machine; "
+            "impl Machine{fn enter(&mut self,_:usize)->Result<(),Fault>{Ok(())}}\n"
+            + generated + "fn main(){std::process::exit(v_main(&mut Machine,0).unwrap_or(1) as i32)}",
+            encoding="utf-8")
+        subprocess.run(["rustc", "--edition=2021", rust_source, "-o", native], check=True)
+        assert invoke(native) == (expected, "", ""), program
+        public.write_text(program, encoding="utf-8")
+        assert invoke(next_stage, "check", public) == (0, "", ""), program
+        assert invoke(next_stage, "run", public) == (0, f"{expected}\n", ""), program
+        for mode in ("build", "pack"):
+            output = root / f"default-parameter-borrow-{case_number}-{mode}"
+            assert invoke(next_stage, mode, public, "-o", output) == (0, "", ""), program
+            assert invoke(output) == (expected, "", ""), program
+
+    module.write_text('fn observe(text:str)->int{return len(text)}', encoding="utf-8")
+    module_parameter_borrow = ('import math\nfn main()->int{const owner:str = "甲乙"\n'
+                               'return math.observe(owner)+40}')
+    entry_module.write_text(module_parameter_borrow, encoding="utf-8")
+    module_generations = [invoke(cli, "bootstrap-project", entry_module)
+                          for cli in (seed, stage, next_stage)]
+    assert module_generations[0] == module_generations[1] == module_generations[2]
+    code, generated, diagnostic = module_generations[2]
+    assert (code == 0 and not diagnostic
+            and 'v_math_observe(s: &mut Machine, depth: usize, v_text: &str)' in generated
+            and 'v_math_observe(s, depth + 1, &v_owner)' in generated
+            and '.clone()' not in generated), module_generations[2]
+    rust_source.write_text(
+        "type R=Result<i64,Fault>; enum Fault{Overflow,Syntax(String)} struct Machine; "
+        "impl Machine{fn enter(&mut self,_:usize)->Result<(),Fault>{Ok(())}}\n"
+        + generated + "fn main(){std::process::exit(v_main(&mut Machine,0).unwrap_or(1) as i32)}",
+        encoding="utf-8")
+    subprocess.run(["rustc", "--edition=2021", rust_source, "-o", native], check=True)
+    assert invoke(native) == (42, "", "")
+    assert invoke(next_stage, "check", entry_module) == (0, "", "")
+    assert invoke(next_stage, "run", entry_module) == (0, "42\n", "")
+    for mode in ("build", "pack"):
+        output = root / f"module-parameter-borrow-{mode}"
+        assert invoke(next_stage, mode, entry_module, "-o", output) == (0, "", "")
+        assert invoke(output) == (42, "", "")
+
+    default_parameter_borrow_rejections = (
+        # 有效直接別名期間不可繞過別名把原持有者借給函式。
+        ('fn observe(text:str)->int{return len(text)}\nfn main()->int{'
+         'var owner:str = "甲"\nconst alias:str = owner.borrow()\n'
+         'var value:int = observe(owner)\nreturn len(alias)+value}'),
+        # 擁有型形參仍須由呼叫者明確移交。
+        ('fn take(text:str)->int{var owned:str = text.move()\nreturn len(owned)}\n'
+         'fn main()->int{var owner:str = "甲"\nreturn take(owner)}'),
+    )
+    for case_number, program in enumerate(default_parameter_borrow_rejections):
+        source.write_text("import host\n" + program, encoding="utf-8")
+        failures = [invoke(cli, "bootstrap-compiler", source)
+                    for cli in (seed, stage, next_stage)]
+        assert all(code == 1 and not generated and diagnostic
+                   for code, generated, diagnostic in failures), (program, failures)
+        public.write_text(program, encoding="utf-8")
+        for mode in ("check", "run", "build", "pack"):
+            output = root / f"default-parameter-borrow-rejected-{case_number}-{mode}"
+            result = invoke(next_stage, mode, public, "-o", output) \
+                if mode in ("build", "pack") else invoke(next_stage, mode, public)
+            assert result[0] == 1, (program, mode, result)
 
     int_local_rejections = (
         'fn main()->int{var n:int = n+1\nreturn n}',
@@ -2270,8 +2366,8 @@ fn main(){
         public.write_text(program, encoding="utf-8")
         assert invoke(next_stage, "check", public)[0] == 1, program
 
-    # 跨函式 str 擁有權移交的第一批：形參是單一擁有 String、實參必須
-    # 明確 move。函式回傳仍為 int；前向解析與混合參數在全文最後核對型別。
+    # 跨函式 str 擁有權移交：呼叫端明確 move；唯讀形參先移交到
+    # 呼叫暫時值再借用，函式內再次 move 的形參則接收單一擁有 String。
     str_function_parameter_cases = (
         ('fn main()->int{\nvar raw:str = "42"\nreturn decode(raw.move())\n}\n'
          'fn decode(text:str)->int{return text.to_int()}'),
@@ -2293,7 +2389,8 @@ fn main(){
         code, generated, error = generations[2]
         assert code == 0 and not error and ": String" in generated, (
             case_number, code, error, generated)
-        assert ", v_raw" in generated and ".clone()" not in generated, (case_number, generated)
+        assert ((", v_raw" in generated or "&{v_raw}" in generated)
+                and ".clone()" not in generated), (case_number, generated)
         rust_source.write_text(
             "type R=Result<i64,Fault>; enum Fault{Overflow,Conversion,Syntax(String)} struct Machine; "
             "impl Machine{fn enter(&mut self,_:usize)->Result<(),Fault>{Ok(())}}\n"
@@ -2332,14 +2429,17 @@ fn main(){
         public.write_text(program, encoding="utf-8")
         assert invoke(next_stage, "check", public)[0] == 1, program
 
-    # 公開 Checker 接受未顯式 move 的 str 實參；目前私有自舉
-    # 僅移植獨立擁有者明確轉交，不能將公開合法語法誤判為公開錯誤。
+    # 公開 Checker 的未顯式 move str 實參已接通自舉共享借用 ABI。
     implicit_str_argument = ('fn main()->int{\nvar raw:str = "42"\n'
                              'return decode(raw)\n}\n'
                              'fn decode(text:str)->int{return text.to_int()}')
     source.write_text("import host\n" + implicit_str_argument, encoding="utf-8")
-    assert all(invoke(cli, "bootstrap-compiler", source)[0] == 1
-               for cli in (seed, stage, next_stage))
+    implicit_generations = [invoke(cli, "bootstrap-compiler", source)
+                            for cli in (seed, stage, next_stage)]
+    assert implicit_generations[0] == implicit_generations[1] == implicit_generations[2]
+    code, generated, diagnostic = implicit_generations[2]
+    assert (code == 0 and not diagnostic and "&v_raw" in generated
+            and ".clone()" not in generated), implicit_generations[2]
     public.write_text(implicit_str_argument, encoding="utf-8")
     assert invoke(next_stage, "check", public) == (0, "", "")
 
@@ -2496,16 +2596,19 @@ fn main(){
         public.write_text(program, encoding="utf-8")
         assert invoke(next_stage, "check", public)[0] == 1, program
 
-    # 公開 Checker 允許部分非顯式字串傳參；這不代表此自舉子集
-    # 已實作非擁有借用或隱含暫存。維持公開與自舉能力邊界。
+    # 歷史能力邊界回歸：非顯式字串傳參現由共享借用接通。
     implicit_str_int_argument = (
         'fn main()->int{\nvar raw:str = "42"\n'
         'return decode(raw)\n}\n'
         'fn decode(value:str)->int{return value.to_int()}'
     )
     source.write_text("import host\n" + implicit_str_int_argument, encoding="utf-8")
-    assert all(invoke(cli, "bootstrap-compiler", source)[0] == 1
-               for cli in (seed, stage, next_stage))
+    implicit_results = [invoke(cli, "bootstrap-compiler", source)
+                        for cli in (seed, stage, next_stage)]
+    assert implicit_results[0] == implicit_results[1] == implicit_results[2]
+    code, generated, diagnostic = implicit_results[2]
+    assert (code == 0 and not diagnostic and "&v_raw" in generated
+            and ".clone()" not in generated), implicit_results[2]
     public.write_text(implicit_str_int_argument, encoding="utf-8")
     assert invoke(next_stage, "check", public) == (0, "", "")
 

@@ -18,6 +18,13 @@ enum ExceptionKind { Evaluation, Conversion }
 // by its position in the source. Literal and moved arguments are already known.
 #[derive(Debug)]
 enum FactoryArgumentKind { Int, Str, Call(String) }
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CallArgumentUse {
+    Int,
+    StrLiteral { start: usize, end: usize },
+    StrMove { start: usize, end: usize },
+    StrBorrow { start: usize, end: usize },
+}
 struct FactoryCall {
     name: String,
     kinds: Vec<FactoryArgumentKind>,
@@ -33,6 +40,7 @@ struct FactoryCall {
 struct FunctionSignature {
     param_names: Vec<String>,
     param_kinds: Vec<String>,
+    param_modes: Vec<String>,
     return_kind: String,
 }
 
@@ -58,12 +66,15 @@ struct Machine {
     steps: usize,
     functions: BTreeMap<String, Vec<String>>,
     function_param_kinds: BTreeMap<String, Vec<String>>,
+    function_param_modes: BTreeMap<String, Vec<String>>,
     function_return_kinds: BTreeMap<String, String>,
     str_factory_calls: Vec<FactoryCall>,
     str_factory_depth: usize,
     current_function: Option<String>,
     calls: Vec<(Option<String>, String, usize, Vec<String>)>,
     call_stack: Vec<usize>,
+    call_argument_uses: BTreeMap<(usize, usize), CallArgumentUse>,
+    pending_parameter: Option<String>,
     module: Option<String>,
     imports: BTreeSet<String>,
     allowed_imports: BTreeSet<String>,
@@ -250,7 +261,7 @@ impl Machine {
     fn at_conversion(&self) -> R {
         Ok(i64::from(matches!(self.token(), TokenKind::Name(ref name)
                 if self.locals.get(name).is_some_and(|kind| matches!(kind.as_str(),
-                    "const-owned:str" | "owned:str")
+                    "const-owned:str" | "owned:str" | "borrowed:param:str")
                     || kind.starts_with("borrowed:const:str:")
                     || kind.starts_with("borrowed:var:str:")))
             && self.tokens.get(self.cursor + 1).is_some_and(|t| t.kind == TokenKind::Symbol('.'))
@@ -541,6 +552,7 @@ impl Machine {
         }
         self.functions.insert(name.clone(), Vec::new());
         self.function_param_kinds.insert(name.clone(), Vec::new());
+        self.function_param_modes.insert(name.clone(), Vec::new());
         self.function_return_kinds.insert(name.clone(), "int".into());
         self.current_function = Some(name.clone());
         self.emit_name(&name)
@@ -554,21 +566,72 @@ impl Machine {
         if parameters.contains(&name) {
             return Err(Fault::Syntax(format!("重複參數 {name}")));
         }
-        // 在語法消耗 :int／:str 前取得參數型別，讓前向呼叫於 finish_names
-        // 可核對完整簽章；第一批 str 參數為不可重新賦值的擁有 String。
-        let kind = if self.tokens.get(self.cursor + 1).is_some_and(|t|
-            matches!(&t.kind, TokenKind::Name(k) | TokenKind::Keyword(k) if k == "str")) {
-            "str"
-        } else { "int" };
         parameters.push(name.clone());
-        self.function_param_kinds.get_mut(function).expect("函式參數型別已登錄")
-            .push(kind.into());
-        if kind == "str" {
-            self.locals.insert(name.clone(), "const-owned:str".into());
-        }
+        self.pending_parameter = Some(name.clone());
         // Parameters are lexical bindings, not module exports. Every str
         // operation (conversion, move, len, return) uses the same local name.
         self.emit(&format!("v_{name}"))
+    }
+    fn parameter_is_moved_later(&self, name: &str) -> bool {
+        let Some(open) = self.tokens[self.cursor..].iter().position(|token|
+            token.kind == TokenKind::Symbol('{')).map(|offset| self.cursor + offset) else {
+            return false;
+        };
+        let mut depth = 0usize;
+        let mut index = open;
+        while index < self.tokens.len() {
+            match self.tokens[index].kind {
+                TokenKind::Symbol('{') => depth += 1,
+                TokenKind::Symbol('}') => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 { break; }
+                }
+                _ => {}
+            }
+            if matches!(&self.tokens[index].kind, TokenKind::Name(candidate) if candidate == name)
+                && self.tokens.get(index + 1).is_some_and(|token| token.kind == TokenKind::Symbol('.'))
+                && self.tokens.get(index + 2).is_some_and(|token|
+                    matches!(&token.kind, TokenKind::Name(method) | TokenKind::Keyword(method)
+                        if method == "move"))
+                && self.tokens.get(index + 3).is_some_and(|token| token.kind == TokenKind::Symbol('('))
+                && self.tokens.get(index + 4).is_some_and(|token| token.kind == TokenKind::Symbol(')')) {
+                return true;
+            }
+            index += 1;
+        }
+        false
+    }
+    fn parameter_type(&mut self) -> R {
+        let name = self.pending_parameter.take()
+            .ok_or_else(|| Fault::Syntax("參數型別邊界無效".into()))?;
+        let function = self.current_function.clone()
+            .ok_or_else(|| Fault::Syntax("參數型別不在函式中".into()))?;
+        if self.matched_width("str") != 0 {
+            self.expect("str")?;
+            // 唯讀 str 形參依 P15.6 預設借用；只有函式本體對該形參
+            // 明確 move 時才建立擁有型 ABI。str 返回函式的型別化呼叫
+            // 路徑仍保留擁有型，待下一批併入相同延後補丁。
+            let returns_str = self.tokens[self.cursor..].windows(3).take_while(|window|
+                !window.iter().any(|token| token.kind == TokenKind::Symbol('{')))
+                .any(|window| window[0].kind == TokenKind::Symbol(')')
+                    && window[1].kind == TokenKind::Arrow
+                    && matches!(&window[2].kind,
+                        TokenKind::Name(kind) | TokenKind::Keyword(kind) if kind == "str"));
+            let owned = returns_str || self.parameter_is_moved_later(&name);
+            self.function_param_kinds.get_mut(&function).expect("函式參數型別已登錄")
+                .push("str".into());
+            self.function_param_modes.get_mut(&function).expect("函式參數模式已登錄")
+                .push(if owned { "owned" } else { "borrow" }.into());
+            self.locals.insert(name, if owned { "const-owned:str" } else { "borrowed:param:str" }.into());
+            self.emit(if owned { ": String" } else { ": &str" })
+        } else {
+            self.expect("int")?;
+            self.function_param_kinds.get_mut(&function).expect("函式參數型別已登錄")
+                .push("int".into());
+            self.function_param_modes.get_mut(&function).expect("函式參數模式已登錄")
+                .push("copy".into());
+            self.emit(": i64")
+        }
     }
     fn value(&mut self) -> R {
         let name = self.take_name()?;
@@ -988,7 +1051,7 @@ impl Machine {
         let owner = matches!(self.locals.get(&name).map(String::as_str),
             Some("const-owned:str" | "owned:str"));
         if !self.locals.get(&name).is_some_and(|kind| matches!(kind.as_str(),
-            "const-owned:str" | "owned:str") || kind.starts_with("borrowed:const:str:")
+            "const-owned:str" | "owned:str" | "borrowed:param:str") || kind.starts_with("borrowed:const:str:")
                 || kind.starts_with("borrowed:var:str:")) {
             return Err(Fault::Syntax("to_int 需要 str 區域名稱".into()));
         }
@@ -1287,14 +1350,9 @@ impl Machine {
             self.emit_name(function)?;
         }
         self.emit("(s, depth + 1")?;
-        let named_insert = if labels.first().is_some_and(Option::is_some) {
-            Some((self.output.len(), self.str_factory_depth))
-        } else {
-            for index in 0..kinds.len() {
-                self.emit(&format!(", __voiles_str_arg_{}_{}", self.str_factory_depth, index))?;
-            }
-            None
-        };
+        // 位置與具名實參都延後至全文簽章完成後插入；唯讀 str
+        // 形參需要在同一位置補上借用，不能讓前向呼叫猜測 ABI。
+        let named_insert = Some((self.output.len(), self.str_factory_depth));
         self.str_factory_calls.push(FactoryCall {
             name: function.to_owned(), kinds, labels,
             return_kind: return_kind.map(str::to_owned), named_insert,
@@ -1352,13 +1410,18 @@ impl Machine {
                         return self.emit(&format!(
                             "let v_{name}: &mut str = v_{source}.as_mut_str();\n"));
                     }
+                    let parameter_borrow = self.locals.get(&source).map(String::as_str)
+                        == Some("borrowed:param:str");
                     if !matches!(self.locals.get(&source).map(String::as_str),
-                        Some("owned:str" | "const-owned:str"))
+                        Some("owned:str" | "const-owned:str" | "borrowed:param:str"))
                         || self.source_is_exclusively_borrowed(&source) {
                         return Err(Fault::Syntax(
                             "共享 str 借用需要未被獨占借用的 str 擁有者與 const 別名".into()));
                     }
                     self.locals.insert(name.clone(), format!("borrowed:const:str:{source}"));
+                    if parameter_borrow {
+                        return self.emit(&format!("let v_{name}: &str = v_{source};\n"));
+                    }
                     return self.emit(&format!("let v_{name}: &str = v_{source}.as_str();\n"));
                 }
                 if self.factory_head_at(self.cursor) {
@@ -1718,7 +1781,7 @@ impl Machine {
         let owner = matches!(self.locals.get(&name).map(String::as_str),
             Some("const-owned:str" | "owned:str"));
         if self.locals.get(&name).is_some_and(|kind| matches!(kind.as_str(),
-            "const-owned:str" | "owned:str" | "error:str")
+            "const-owned:str" | "owned:str" | "borrowed:param:str" | "error:str")
             || kind.starts_with("borrowed:const:str:")
             || kind.starts_with("borrowed:var:str:")) {
             if owner && self.source_is_borrowed(&name) {
@@ -1955,6 +2018,30 @@ impl Machine {
         };
         self.calls[index].2 += 1;
         self.calls[index].3.push("int".into());
+        self.call_argument_uses.insert((index, self.calls[index].2 - 1), CallArgumentUse::Int);
+        Ok(0)
+    }
+    fn at_str_borrow_argument(&self) -> R {
+        Ok(i64::from(matches!(self.token(), TokenKind::Name(name)
+                if matches!(self.locals.get(name).map(String::as_str),
+                    Some("owned:str" | "const-owned:str")))
+            && self.tokens.get(self.cursor + 1).is_some_and(|token|
+                matches!(token.kind, TokenKind::Symbol(',') | TokenKind::Symbol(')')))))
+    }
+    fn str_borrow_argument(&mut self) -> R {
+        let index = self.call_stack.last().copied()
+            .ok_or_else(|| Fault::Syntax("字串借用實參不在呼叫中".into()))?;
+        let name = self.take_name()?;
+        if self.source_is_borrowed(&name) {
+            return Err(Fault::Syntax(format!("{name} 仍有有效借用，不能直接作函式實參")));
+        }
+        let start = self.output.len() + 2;
+        self.emit(&format!(", v_{name}"))?;
+        let end = self.output.len();
+        self.calls[index].2 += 1;
+        self.calls[index].3.push("str".into());
+        self.call_argument_uses.insert((index, self.calls[index].2 - 1),
+            CallArgumentUse::StrBorrow { start, end });
         Ok(0)
     }
     fn at_str_literal_argument(&self) -> R {
@@ -1970,9 +2057,14 @@ impl Machine {
         };
         let value = value.clone();
         self.cursor += 1;
+        let start = self.output.len() + 2;
+        self.emit(&format!(", String::from({value:?})"))?;
+        let end = self.output.len();
         self.calls[index].2 += 1;
         self.calls[index].3.push("str".into());
-        self.emit(&format!(", String::from({value:?})"))
+        self.call_argument_uses.insert((index, self.calls[index].2 - 1),
+            CallArgumentUse::StrLiteral { start, end });
+        Ok(0)
     }
     fn at_str_move_argument(&self) -> R {
         Ok(i64::from(matches!(self.token(), TokenKind::Name(name)
@@ -2004,9 +2096,14 @@ impl Machine {
         self.expect("(")?;
         self.expect(")")?;
         self.locals.insert(name.clone(), moved_kind.into());
+        let start = self.output.len() + 2;
+        self.emit(&format!(", v_{name}"))?;
+        let end = self.output.len();
         self.calls[index].2 += 1;
         self.calls[index].3.push("str".into());
-        self.emit(&format!(", v_{name}"))
+        self.call_argument_uses.insert((index, self.calls[index].2 - 1),
+            CallArgumentUse::StrMove { start, end });
+        Ok(0)
     }
     fn finish_call(&mut self) -> R {
         self.call_stack.pop().ok_or_else(|| Fault::Syntax("呼叫邊界無效".into()))?;
@@ -2030,11 +2127,22 @@ impl Machine {
                 Ok((param_names, expected_kinds, declared_return))
             }
     }
+    fn factory_modes(&self, name: &str) -> Result<&Vec<String>, Fault> {
+        if let Some((module, member)) = name.split_once('.') {
+            self.external_functions.get(&(module.to_owned(), member.to_owned()))
+                .map(|signature| &signature.param_modes)
+                .ok_or_else(|| Fault::Syntax(format!("未知模組函式 {name}")))
+        } else {
+            self.function_param_modes.get(name)
+                .ok_or_else(|| Fault::Syntax(format!("未知函式參數模式 {name}")))
+        }
+    }
     fn finish_names(&mut self) -> R {
         if self.current_function.is_some() || !self.call_stack.is_empty() {
             return Err(Fault::Syntax("名稱解析邊界無效".into()));
         }
-        for (module, name, actual, actual_kinds) in &self.calls {
+        let mut output_patches: Vec<(usize, String)> = Vec::new();
+        for (call_index, (module, name, actual, actual_kinds)) in self.calls.iter().enumerate() {
             let expected = if let Some(module) = module {
                 if !self.imports.contains(module) {
                     return Err(Fault::Syntax(format!("未匯入模組 {module}")));
@@ -2073,8 +2181,37 @@ impl Machine {
                         "跨模組函式 {module}.{name} 的 str／int 實參型別不符")));
                 }
              }
+            let expected_modes = if let Some(module) = module {
+                &self.external_functions.get(&(module.clone(), name.clone()))
+                    .expect("跨模組簽章已核對").param_modes
+            } else {
+                self.function_param_modes.get(name)
+                    .ok_or_else(|| Fault::Syntax(format!("未知函式參數模式 {name}")))?
+            };
+            for (argument_index, mode) in expected_modes.iter().enumerate() {
+                let use_kind = self.call_argument_uses.get(&(call_index, argument_index))
+                    .ok_or_else(|| Fault::Syntax(format!("函式 {name} 缺少實參所有權證據")))?;
+                match (mode.as_str(), use_kind) {
+                    ("copy", CallArgumentUse::Int) => {}
+                    ("borrow", CallArgumentUse::StrLiteral { start, .. })
+                    | ("borrow", CallArgumentUse::StrBorrow { start, .. }) => {
+                        output_patches.push((*start, "&".into()));
+                    }
+                    ("borrow", CallArgumentUse::StrMove { start, end }) => {
+                        output_patches.push((*start, "&{".into()));
+                        output_patches.push((*end, "}".into()));
+                    }
+                    ("owned", CallArgumentUse::StrLiteral { .. })
+                    | ("owned", CallArgumentUse::StrMove { .. }) => {}
+                    ("owned", CallArgumentUse::StrBorrow { .. }) => {
+                        return Err(Fault::Syntax(format!(
+                            "函式 {name} 的擁有型 str 參數需要明確 move")));
+                    }
+                    _ => return Err(Fault::Syntax(format!(
+                        "函式 {name} 的實參所有權模式不符"))),
+                }
+            }
         }
-        let mut named_patches = Vec::new();
         for call in &self.str_factory_calls {
             let name = &call.name;
             let actual_kinds = &call.kinds;
@@ -2108,17 +2245,20 @@ impl Machine {
             }
             if let Some((offset, depth)) = call.named_insert {
                 let mut args = String::new();
-                for source_index in ordered {
+                let modes = self.factory_modes(name)?;
+                for (slot, source_index) in ordered.into_iter().enumerate() {
                     let source_index = source_index.ok_or_else(|| Fault::Syntax(format!("函式 {name} 缺少具名實參")))?;
-                    args.push_str(&format!(", __voiles_str_arg_{depth}_{source_index}"));
+                    let borrow = modes.get(slot).map(String::as_str) == Some("borrow");
+                    args.push_str(&format!(", {}__voiles_str_arg_{depth}_{source_index}",
+                        if borrow { "&" } else { "" }));
                 }
-                named_patches.push((offset, args));
+                output_patches.push((offset, args));
             }
         }
         // No textual sentinel replacement: only insert at recorded UTF-8 byte
         // boundaries, from the end back, after every call has been validated.
-        named_patches.sort_by_key(|(offset, _)| *offset);
-        for (offset, args) in named_patches.into_iter().rev() {
+        output_patches.sort_by_key(|(offset, _)| *offset);
+        for (offset, args) in output_patches.into_iter().rev() {
             self.output.insert_str(offset, &args);
         }
         Ok(0)
@@ -2129,7 +2269,7 @@ impl Machine {
         };
         if self.module.is_some() { return Err(Fault::Syntax("一般模組不能使用自舉宿主".into())); }
         if !matches!(name.as_str(), "at" | "at_end" | "at_integer" | "at_call" | "at_module_call" | "at_field" | "at_field_write" | "at_list_local" | "at_nested_list_local" | "at_nested_dict_local" | "at_dict_local" | "at_dict_borrow" | "at_len" | "at_list_append" | "at_list_pop" | "at_dict_set" | "expect" |
-                    "emit" | "name" | "function" | "parameter" | "value" |
+                    "emit" | "name" | "function" | "parameter" | "parameter_type" | "value" |
                     "finish_function" | "call" | "argument" | "finish_call" |
                     "at_typed_int_call" | "typed_int_call" |
                     "finish_names" | "module_import" | "module_call" | "structure" | "field" |
@@ -2155,7 +2295,7 @@ impl Machine {
                     "int_local_start" | "int_local_finish" |
                     "at_empty_int_assignment" | "empty_int_assignment_start" |
                     "at_int_assignment" | "int_assignment_start" | "int_assignment_finish" |
-                    "literal" | "at_str_local" | "str_local" | "at_str_move_argument" |
+                    "literal" | "at_str_local" | "str_local" | "at_str_borrow_argument" | "str_borrow_argument" | "at_str_move_argument" |
                     "str_move_argument" | "at_str_literal_argument" | "str_literal_argument" |
                     "mark_str_return" | "is_str_return" |
                     "str_return_statement" | "at_str_assignment" |
@@ -2331,7 +2471,10 @@ fn compile_tokens_with_context(path: &Path, source: &Source, tokens: Vec<Token>,
         tokens: tokens.into_iter().filter(|t| !matches!(t.kind, TokenKind::Newline)).collect(),
         cursor: 0, steps: 0, output: String::new(), functions: BTreeMap::new(),
         function_param_kinds: BTreeMap::new(),
-        function_return_kinds: BTreeMap::new(), str_factory_calls: Vec::new(), str_factory_depth: 0, current_function: None, calls: Vec::new(), call_stack: Vec::new(),
+        function_param_modes: BTreeMap::new(), function_return_kinds: BTreeMap::new(),
+        str_factory_calls: Vec::new(), str_factory_depth: 0, current_function: None,
+        calls: Vec::new(), call_stack: Vec::new(), call_argument_uses: BTreeMap::new(),
+        pending_parameter: None,
         module, imports: BTreeSet::new(), allowed_imports, external_functions,
         structures: BTreeMap::new(), current_structure: None, pending_field: None,
         locals: BTreeMap::new(), pending_local: None, pending_int_local: None,
@@ -2355,6 +2498,8 @@ fn compile_tokens_with_context(path: &Path, source: &Source, tokens: Vec<Token>,
             param_names: machine.functions.get(name).cloned().expect("declared parameter names registered"),
             param_kinds: machine.function_param_kinds.get(name)
                 .cloned().expect("declared function parameters registered"),
+            param_modes: machine.function_param_modes.get(name)
+                .cloned().expect("declared function parameter modes registered"),
             return_kind: machine.function_return_kinds.get(name)
                 .cloned().expect("declared function result registered"),
         })

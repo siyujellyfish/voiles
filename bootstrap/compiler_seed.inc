@@ -68,11 +68,7 @@ Ok(0i64)
 }
 fn v_parameter_type(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
-if s.at("str")? != 0i64 {
-Ok(s.expect("str")?.checked_add(s.emit(": String")?).ok_or(Fault::Overflow)?)
-} else {
-Ok(s.expect("int")?.checked_add(s.emit(": i64")?).ok_or(Fault::Overflow)?)
-}
+Ok(s.parameter_type()?)
 }
 fn v_body(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
@@ -696,6 +692,9 @@ Ok(0i64)
 }
 fn v_one_argument(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
+if s.at_str_borrow_argument()? != 0i64 {
+Ok(s.str_borrow_argument()?)
+} else {
 if s.at_str_move_argument()? != 0i64 {
 Ok(s.str_move_argument()?)
 } else {
@@ -703,6 +702,7 @@ if s.at_str_literal_argument()? != 0i64 {
 Ok(s.str_literal_argument()?)
 } else {
 Ok(s.argument()?.checked_add(s.emit(", ")?).ok_or(Fault::Overflow)?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?)
+}
 }
 }
 }
