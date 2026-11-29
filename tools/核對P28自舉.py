@@ -1395,6 +1395,64 @@ with TemporaryDirectory() as tmp:
                 if mode in ("build", "pack") else invoke(next_stage, mode, entry_module)
             assert result[0] == 1, (caller, mode, result)
 
+    # VA15：別名最後使用後借用已歸還，原持有者可再次移交；若移交
+    # 後仍會使用別名，最後使用點掃描必須保留借用並在生成前拒絕。
+    borrowed_owner_move_after_release_cases = (
+        ('fn main()->int{var owner:str = "42"\nconst alias:str = owner.borrow()\n'
+         'var observed:int = alias.to_int()\nvar moved:str = owner.move()\n'
+         'return moved.to_int()}', 42),
+        ('fn main()->int{var owner:str = "42"\nvar alias:str = owner.borrow()\n'
+         'var observed:int = alias.to_int()\nvar moved:str = owner.move()\n'
+         'return moved.to_int()}', 42),
+        ('fn main()->int{const owner:str = "42"\nconst alias:str = owner.borrow()\n'
+         'var observed:int = len(alias)\nconst moved:str = owner.move()\n'
+         'return moved.to_int()}', 42),
+        ('fn consume(text:str)->int{return text.to_int()}\n'
+         'fn main()->int{var owner:str = "42"\nconst alias:str = owner.borrow()\n'
+         'var observed:int = len(alias)\nreturn consume(owner.move())}', 42),
+    )
+    for case_number, (caller, expected) in enumerate(borrowed_owner_move_after_release_cases):
+        entry_module.write_text("import math\n"+caller, encoding="utf-8")
+        generations = [invoke(cli, "bootstrap-project", entry_module)
+                       for cli in (seed, stage, next_stage)]
+        assert generations[0] == generations[1] == generations[2], (caller, generations)
+        code, generated, diagnostic = generations[2]
+        assert code == 0 and not diagnostic and ".clone()" not in generated, (caller, generations[2])
+        rust_source.write_text(
+            "type R=Result<i64,Fault>; enum Fault{Overflow,Limit,Conversion,Syntax(String)} struct Machine; "
+            "impl Machine{fn enter(&mut self,_:usize)->Result<(),Fault>{Ok(())}}\n"
+            + generated + "fn main(){std::process::exit(v_main(&mut Machine,0).unwrap_or(1) as i32)}",
+            encoding="utf-8")
+        subprocess.run(["rustc", "--edition=2021", rust_source, "-o", native], check=True)
+        assert invoke(native) == (expected, "", ""), caller
+        assert invoke(next_stage, "check", entry_module) == (0, "", ""), caller
+        assert invoke(next_stage, "run", entry_module) == (0, f"{expected}\n", ""), caller
+        for mode in ("build", "pack"):
+            output = root / f"borrowed-owner-move-after-release-{case_number}-{mode}"
+            assert invoke(next_stage, mode, entry_module, "-o", output) == (0, "", ""), caller
+            assert invoke(output) == (expected, "", ""), caller
+
+    borrowed_owner_move_before_release_rejections = (
+        ('fn main()->int{var owner:str = "42"\nconst alias:str = owner.borrow()\n'
+         'var moved:str = owner.move()\nreturn alias.to_int()}'),
+        ('fn main()->int{var owner:str = "42"\nvar alias:str = owner.borrow()\n'
+         'var moved:str = owner.move()\nreturn len(alias)}'),
+        ('fn consume(text:str)->int{return text.to_int()}\n'
+         'fn main()->int{var owner:str = "42"\nconst alias:str = owner.borrow()\n'
+         'var result:int = consume(owner.move())\nreturn len(alias)+result}'),
+    )
+    for case_number, caller in enumerate(borrowed_owner_move_before_release_rejections):
+        entry_module.write_text("import math\n"+caller, encoding="utf-8")
+        failures = [invoke(cli, "bootstrap-project", entry_module)
+                    for cli in (seed, stage, next_stage)]
+        assert all(code == 1 and not generated and diagnostic
+                   for code, generated, diagnostic in failures), (caller, failures)
+        for mode in ("check", "run", "build", "pack"):
+            output = root / f"borrowed-owner-move-before-release-rejected-{case_number}-{mode}"
+            result = invoke(next_stage, mode, entry_module, "-o", output) \
+                if mode in ("build", "pack") else invoke(next_stage, mode, entry_module)
+            assert result[0] == 1, (caller, mode, result)
+
     int_local_rejections = (
         'fn main()->int{var n:int = n+1\nreturn n}',
         'fn main()->int{const n:int = 42\nn = 1\nreturn n}',
