@@ -170,36 +170,19 @@ impl Machine {
             if self.locals.get(n).map(String::as_str) == Some("var:uninit:int"))
             && self.tokens.get(self.cursor + 1).is_some_and(|t| t.kind == TokenKind::Symbol('='))))
     }
-    fn empty_int_assignment(&mut self) -> R {
+    fn empty_int_assignment_start(&mut self) -> R {
+        if self.pending_int_assignment.is_some() {
+            return Err(Fault::Syntax("int 賦值邊界無效".into()));
+        }
         let name = self.take_name()?;
         if self.locals.get(&name).map(String::as_str) != Some("var:uninit:int") {
             return Err(Fault::Syntax(format!("{name} 不是未初始化 var int")));
         }
         self.expect("=")?;
-        let value = match self.token().clone() {
-            TokenKind::Integer(raw) => {
-                self.cursor += 1;
-                let value = crate::syntax_shared::integer_i64(&raw)
-                    .map_err(|_| Fault::Syntax("int 首次賦值常值無效".into()))?;
-                format!("{value}i64")
-            }
-            TokenKind::Name(source) => {
-                let parameter = self.current_function.as_ref().and_then(|function| {
-                    self.functions.get(function)?.iter().position(|candidate| candidate == &source)
-                        .and_then(|index| self.function_param_kinds.get(function)?.get(index))
-                }).is_some_and(|kind| kind == "int");
-                let local = matches!(self.locals.get(&source).map(String::as_str),
-                    Some("int" | "var:int" | "const:int"));
-                if !parameter && !local {
-                    return Err(Fault::Syntax("int 首次賦值需要已初始化同型名稱或整數常值".into()));
-                }
-                self.cursor += 1;
-                format!("v_{source}")
-            }
-            _ => return Err(Fault::Syntax("int 首次賦值需要已初始化同型名稱或整數常值".into())),
-        };
-        self.locals.insert(name.clone(), "var:int".into());
-        self.emit(&format!("v_{name} = {value};\n"))
+        // RHS 解析期間仍維持未初始化，避免 n = n 或間接讀取自身。
+        // 只有完整受檢運算式成功後，finish 才提交初始化狀態。
+        self.pending_int_assignment = Some((name.clone(), true));
+        self.emit(&format!("v_{name} = "))
     }
     fn int_assignment_start(&mut self) -> R {
         if self.pending_int_assignment.is_some() {
@@ -1929,7 +1912,7 @@ impl Machine {
                     "match_wildcard" | "finish_match_arm" | "finish_match" | "method" |
                     "at_int_local" | "at_empty_int_local" | "empty_int_local" |
                     "int_local_start" | "int_local_finish" |
-                    "at_empty_int_assignment" | "empty_int_assignment" |
+                    "at_empty_int_assignment" | "empty_int_assignment_start" |
                     "at_int_assignment" | "int_assignment_start" | "int_assignment_finish" |
                     "literal" | "at_str_local" | "str_local" | "at_str_move_argument" |
                     "str_move_argument" | "at_str_literal_argument" | "str_literal_argument" |

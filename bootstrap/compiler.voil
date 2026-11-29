@@ -88,7 +88,7 @@ fn statement()->int{
             return host.int_local_start() + expression() + host.int_local_finish() + statement()
         } else {
             if (host.at_empty_int_assignment() != 0) {
-                return host.empty_int_assignment() + statement()
+                return host.empty_int_assignment_start() + expression() + host.int_assignment_finish() + statement()
             } else {
             if (host.at_int_assignment() != 0) {
                 return host.int_assignment_start() + expression() + host.int_assignment_finish() + statement()
@@ -195,7 +195,7 @@ fn match_arm_body()->int{
                 return host.int_local_start() + expression() + host.int_local_finish() + match_arm_body()
             } else {
                 if (host.at_empty_int_assignment() != 0) {
-                    return host.empty_int_assignment() + match_arm_body()
+                    return host.empty_int_assignment_start() + expression() + host.int_assignment_finish() + match_arm_body()
                 } else {
                     if (host.at_int_assignment() != 0) {
                         return host.int_assignment_start() + expression() + host.int_assignment_finish() + match_arm_body()
@@ -412,7 +412,7 @@ fn if_flow_body()->int{
             return host.int_local_start() + expression() + host.int_local_finish() + if_flow_body()
         } else {
             if (host.at_empty_int_assignment() != 0) {
-                return host.empty_int_assignment() + if_flow_body()
+                return host.empty_int_assignment_start() + expression() + host.int_assignment_finish() + if_flow_body()
             } else {
             if (host.at_int_assignment() != 0) {
                 return host.int_assignment_start() + expression() + host.int_assignment_finish() + if_flow_body()
@@ -451,7 +451,7 @@ fn actions()->int{
                 return host.int_local_start() + expression() + host.int_local_finish() + actions()
             } else {
                 if (host.at_empty_int_assignment() != 0) {
-                    return host.empty_int_assignment() + actions()
+                    return host.empty_int_assignment_start() + expression() + host.int_assignment_finish() + actions()
                 } else {
                 if (host.at_int_assignment() != 0) {
                     return host.int_assignment_start() + expression() + host.int_assignment_finish() + actions()

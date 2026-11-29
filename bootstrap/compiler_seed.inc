@@ -87,7 +87,7 @@ if s.at_int_local()? != 0i64 {
 Ok(s.int_local_start()?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.int_local_finish()?).ok_or(Fault::Overflow)?.checked_add(v_statement(s, depth + 1)?).ok_or(Fault::Overflow)?)
 } else {
 if s.at_empty_int_assignment()? != 0i64 {
-Ok(s.empty_int_assignment()?.checked_add(v_statement(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(s.empty_int_assignment_start()?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.int_assignment_finish()?).ok_or(Fault::Overflow)?.checked_add(v_statement(s, depth + 1)?).ok_or(Fault::Overflow)?)
 } else {
 if s.at_int_assignment()? != 0i64 {
 Ok(s.int_assignment_start()?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.int_assignment_finish()?).ok_or(Fault::Overflow)?.checked_add(v_statement(s, depth + 1)?).ok_or(Fault::Overflow)?)
@@ -194,7 +194,7 @@ if s.at_int_local()? != 0i64 {
 Ok(s.int_local_start()?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.int_local_finish()?).ok_or(Fault::Overflow)?.checked_add(v_match_arm_body(s, depth + 1)?).ok_or(Fault::Overflow)?)
 } else {
 if s.at_empty_int_assignment()? != 0i64 {
-Ok(s.empty_int_assignment()?.checked_add(v_match_arm_body(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(s.empty_int_assignment_start()?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.int_assignment_finish()?).ok_or(Fault::Overflow)?.checked_add(v_match_arm_body(s, depth + 1)?).ok_or(Fault::Overflow)?)
 } else {
 if s.at_int_assignment()? != 0i64 {
 Ok(s.int_assignment_start()?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.int_assignment_finish()?).ok_or(Fault::Overflow)?.checked_add(v_match_arm_body(s, depth + 1)?).ok_or(Fault::Overflow)?)
@@ -411,7 +411,7 @@ if s.at_int_local()? != 0i64 {
 Ok(s.int_local_start()?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.int_local_finish()?).ok_or(Fault::Overflow)?.checked_add(v_if_flow_body(s, depth + 1)?).ok_or(Fault::Overflow)?)
 } else {
 if s.at_empty_int_assignment()? != 0i64 {
-Ok(s.empty_int_assignment()?.checked_add(v_if_flow_body(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(s.empty_int_assignment_start()?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.int_assignment_finish()?).ok_or(Fault::Overflow)?.checked_add(v_if_flow_body(s, depth + 1)?).ok_or(Fault::Overflow)?)
 } else {
 if s.at_int_assignment()? != 0i64 {
 Ok(s.int_assignment_start()?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.int_assignment_finish()?).ok_or(Fault::Overflow)?.checked_add(v_if_flow_body(s, depth + 1)?).ok_or(Fault::Overflow)?)
@@ -450,7 +450,7 @@ if s.at_int_local()? != 0i64 {
 Ok(s.int_local_start()?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.int_local_finish()?).ok_or(Fault::Overflow)?.checked_add(v_actions(s, depth + 1)?).ok_or(Fault::Overflow)?)
 } else {
 if s.at_empty_int_assignment()? != 0i64 {
-Ok(s.empty_int_assignment()?.checked_add(v_actions(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(s.empty_int_assignment_start()?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.int_assignment_finish()?).ok_or(Fault::Overflow)?.checked_add(v_actions(s, depth + 1)?).ok_or(Fault::Overflow)?)
 } else {
 if s.at_int_assignment()? != 0i64 {
 Ok(s.int_assignment_start()?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.int_assignment_finish()?).ok_or(Fault::Overflow)?.checked_add(v_actions(s, depth + 1)?).ok_or(Fault::Overflow)?)
