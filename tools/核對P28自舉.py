@@ -1052,6 +1052,68 @@ with TemporaryDirectory() as tmp:
                 if mode in ("build", "pack") else invoke(next_stage, mode, entry_module)
             assert result[0] == 1, (caller, mode, result)
 
+    # 無後續語句的終端 try 兩臂都離開目前函式；臂內新建的字串可以
+    # 移交並由返回或故障展開清理，但進入 try 前的外層持有者仍不得移交。
+    terminal_try_local_string_move_cases = (
+        ('fn main()->int{try{var local:str = "42"\nvar taken:str = local.move()\n'
+         'return taken.to_int()}except TypeConversationError{return 0}}', 42),
+        ('fn main()->int{try{const local:str = "四十二"\nconst taken:str = local.move()\n'
+         'return len(taken)+39}except EvaluationError{return 0}}', 42),
+        ('fn main()->int{try{var probe:int = 1/0\nreturn 0}'
+         'except EvaluationError{var local:str = "42"\nvar taken:str = local.move()\n'
+         'return taken.to_int()}}', 42),
+        ('fn consume(text:str)->int{return len(text)}\nfn main()->int{try{return 1/0}'
+         'except EvaluationError{var local:str = "A"\n'
+         'return consume(local.move())+41}}', 42),
+        ('fn main()->int{try{var local:str = "錯"\nvar taken:str = local.move()\n'
+         'return taken.to_int()}except TypeConversationError{const fallback:str = "42"\n'
+         'const answer:str = fallback.move()\nreturn answer.to_int()}}', 42),
+    )
+    for case_number, (caller, expected) in enumerate(terminal_try_local_string_move_cases):
+        entry_module.write_text("import math\n"+caller, encoding="utf-8")
+        generations = [invoke(cli, "bootstrap-project", entry_module)
+                       for cli in (seed, stage, next_stage)]
+        assert generations[0] == generations[1] == generations[2], (caller, generations)
+        code, generated, diagnostic = generations[2]
+        assert code == 0 and not diagnostic and ".clone()" not in generated, (caller, generations[2])
+        rust_source.write_text(
+            "type R=Result<i64,Fault>; enum Fault{Overflow,Limit,Conversion,Syntax(String)} struct Machine; "
+            "impl Machine{fn enter(&mut self,_:usize)->Result<(),Fault>{Ok(())}}\n"
+            + generated + "fn main(){std::process::exit(v_main(&mut Machine,0).unwrap_or(1) as i32)}",
+            encoding="utf-8")
+        subprocess.run(["rustc", "--edition=2021", rust_source, "-o", native], check=True)
+        assert invoke(native) == (expected, "", ""), caller
+        assert invoke(next_stage, "check", entry_module) == (0, "", ""), caller
+        assert invoke(next_stage, "run", entry_module) == (0, f"{expected}\n", ""), caller
+        for mode in ("build", "pack"):
+            output = root / f"terminal-try-local-string-move-{case_number}-{mode}"
+            assert invoke(next_stage, mode, entry_module, "-o", output) == (0, "", ""), caller
+            assert invoke(output) == (expected, "", ""), caller
+
+    terminal_try_local_string_move_rejections = (
+        # 保護臂與處理臂都不能消耗進入 try 前已存在的外層持有者。
+        ('fn main()->int{var text:str = "42"\ntry{var taken:str = text.move()\n'
+         'return taken.to_int()}except TypeConversationError{return 0}}'),
+        ('fn main()->int{var text:str = "42"\ntry{return 1/0}'
+         'except EvaluationError{var taken:str = text.move()\nreturn len(taken)}}'),
+        # 區域來源移後不可讀取或重複移交。
+        ('fn main()->int{try{var text:str = "42"\nvar taken:str = text.move()\n'
+         'return text.to_int()}except TypeConversationError{return 0}}'),
+        ('fn main()->int{try{var text:str = "42"\nvar first:str = text.move()\n'
+         'var second:str = text.move()\nreturn len(first)}except EvaluationError{return 0}}'),
+    )
+    for case_number, caller in enumerate(terminal_try_local_string_move_rejections):
+        entry_module.write_text("import math\n"+caller, encoding="utf-8")
+        failures = [invoke(cli, "bootstrap-project", entry_module)
+                    for cli in (seed, stage, next_stage)]
+        assert all(code == 1 and not generated and diagnostic
+                   for code, generated, diagnostic in failures), (caller, failures)
+        for mode in ("check", "run", "build", "pack"):
+            output = root / f"terminal-try-local-string-move-rejected-{case_number}-{mode}"
+            result = invoke(next_stage, mode, entry_module, "-o", output) \
+                if mode in ("build", "pack") else invoke(next_stage, mode, entry_module)
+            assert result[0] == 1, (caller, mode, result)
+
     int_local_rejections = (
         'fn main()->int{var n:int = n+1\nreturn n}',
         'fn main()->int{const n:int = 42\nn = 1\nreturn n}',
