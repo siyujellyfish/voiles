@@ -81,12 +81,18 @@ fn body()->int{
 }
 
 fn statement()->int{
-    if (host.at_int_local() != 0) {
-        return host.int_local_start() + expression() + host.int_local_finish() + statement()
+    if (host.at_empty_int_local() != 0) {
+        return host.empty_int_local() + statement()
     } else {
-        if (host.at_int_assignment() != 0) {
-            return host.int_assignment_start() + expression() + host.emit(";\n") + statement()
+        if (host.at_int_local() != 0) {
+            return host.int_local_start() + expression() + host.int_local_finish() + statement()
         } else {
+            if (host.at_empty_int_assignment() != 0) {
+                return host.empty_int_assignment() + statement()
+            } else {
+            if (host.at_int_assignment() != 0) {
+                return host.int_assignment_start() + expression() + host.int_assignment_finish() + statement()
+            } else {
             if (host.at_str_local() != 0) {
                 return host.str_local() + statement()
             } else {
@@ -128,6 +134,8 @@ fn statement()->int{
                     }
                 }
             }
+        }
+        }
         }
     }
 }
@@ -365,12 +373,18 @@ fn control()->int{
 }
 
 fn if_flow_body()->int{
-    if (host.at_int_local() != 0) {
-        return host.int_local_start() + expression() + host.int_local_finish() + if_flow_body()
+    if (host.at_empty_int_local() != 0) {
+        return host.empty_int_local() + if_flow_body()
     } else {
-        if (host.at_int_assignment() != 0) {
-            return host.int_assignment_start() + expression() + host.emit(";\n") + if_flow_body()
+        if (host.at_int_local() != 0) {
+            return host.int_local_start() + expression() + host.int_local_finish() + if_flow_body()
         } else {
+            if (host.at_empty_int_assignment() != 0) {
+                return host.empty_int_assignment() + if_flow_body()
+            } else {
+            if (host.at_int_assignment() != 0) {
+                return host.int_assignment_start() + expression() + host.int_assignment_finish() + if_flow_body()
+            } else {
             if (host.at("}") != 0) {
                 return 0
             } else {
@@ -380,6 +394,8 @@ fn if_flow_body()->int{
                     return host.str_assignment() + if_flow_body()
                 }
             }
+        }
+        }
         }
     }
 }
@@ -396,12 +412,18 @@ fn actions()->int{
     if (host.at("}") != 0) {
         return 0
     } else {
-        if (host.at_int_local() != 0) {
-            return host.int_local_start() + expression() + host.int_local_finish() + actions()
+        if (host.at_empty_int_local() != 0) {
+            return host.empty_int_local() + actions()
         } else {
-            if (host.at_int_assignment() != 0) {
-                return host.int_assignment_start() + expression() + host.emit(";\n") + actions()
+            if (host.at_int_local() != 0) {
+                return host.int_local_start() + expression() + host.int_local_finish() + actions()
             } else {
+                if (host.at_empty_int_assignment() != 0) {
+                    return host.empty_int_assignment() + actions()
+                } else {
+                if (host.at_int_assignment() != 0) {
+                    return host.int_assignment_start() + expression() + host.int_assignment_finish() + actions()
+                } else {
                 if (host.at("break") != 0) {
                     return host.expect("break") + host.emit("break;\n")
                 } else {
@@ -415,6 +437,8 @@ fn actions()->int{
                         }
                     }
                 }
+            }
+            }
             }
         }
     }
