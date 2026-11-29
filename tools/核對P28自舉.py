@@ -1114,6 +1114,81 @@ with TemporaryDirectory() as tmp:
                 if mode in ("build", "pack") else invoke(next_stage, mode, entry_module)
             assert result[0] == 1, (caller, mode, result)
 
+    # 第一批直接 str 借用只接通 const 擁有者到 const 共享別名；別名可
+    # 唯讀使用，詞彙作用域結束即歸還，來源不會被複製或轉成第二擁有者。
+    shared_string_borrow_cases = (
+        ('fn main()->int{const owner:str = "42"\n'
+         'const alias:str = owner.borrow()\nreturn alias.to_int()}', 42),
+        ('fn main()->int{const owner:str = "甲乙丙"\n'
+         'const alias:str = owner.borrow()\nreturn len(alias)+39}', 42),
+        ('fn main()->int{const owner:str = "21"\nconst first:str = owner.borrow()\n'
+         'const second:str = owner.borrow()\nreturn first.to_int()+second.to_int()}', 42),
+        ('fn read(text:str)->int{const alias:str = text.borrow()\nreturn alias.to_int()}\n'
+         'fn main()->int{return read("42")}', 42),
+        ('fn main()->int{var owner:str = "42"\n'
+         'const alias:str = owner.borrow()\nreturn alias.to_int()}', 42),
+    )
+    for case_number, (caller, expected) in enumerate(shared_string_borrow_cases):
+        entry_module.write_text("import math\n"+caller, encoding="utf-8")
+        generations = [invoke(cli, "bootstrap-project", entry_module)
+                       for cli in (seed, stage, next_stage)]
+        assert generations[0] == generations[1] == generations[2], (caller, generations)
+        code, generated, diagnostic = generations[2]
+        assert (code == 0 and not diagnostic and ".clone()" not in generated
+                and ".as_str()" in generated), (caller, generations[2])
+        rust_source.write_text(
+            "type R=Result<i64,Fault>; enum Fault{Overflow,Limit,Conversion,Syntax(String)} struct Machine; "
+            "impl Machine{fn enter(&mut self,_:usize)->Result<(),Fault>{Ok(())}}\n"
+            + generated + "fn main(){std::process::exit(v_main(&mut Machine,0).unwrap_or(1) as i32)}",
+            encoding="utf-8")
+        subprocess.run(["rustc", "--edition=2021", rust_source, "-o", native], check=True)
+        assert invoke(native) == (expected, "", ""), caller
+        assert invoke(next_stage, "check", entry_module) == (0, "", ""), caller
+        assert invoke(next_stage, "run", entry_module) == (0, f"{expected}\n", ""), caller
+        for mode in ("build", "pack"):
+            output = root / f"shared-string-borrow-{case_number}-{mode}"
+            assert invoke(next_stage, mode, entry_module, "-o", output) == (0, "", ""), caller
+            assert invoke(output) == (expected, "", ""), caller
+
+    shared_string_borrow_rejections = (
+        # 有效共享別名存活期間不能移交來源，別名本身也不是擁有者。
+        ('fn main()->int{var owner:str = "42"\nconst alias:str = owner.borrow()\n'
+         'var moved:str = owner.move()\nreturn len(alias)}'),
+        ('fn main()->int{var owner:str = "42"\nconst alias:str = owner.borrow()\n'
+         'var moved:str = alias.move()\nreturn len(moved)}'),
+        # 已移交來源不能再建立借用。
+        ('fn main()->int{var owner:str = "42"\nvar moved:str = owner.move()\n'
+         'const alias:str = owner.borrow()\nreturn len(alias)}'),
+    )
+    for case_number, caller in enumerate(shared_string_borrow_rejections):
+        entry_module.write_text("import math\n"+caller, encoding="utf-8")
+        failures = [invoke(cli, "bootstrap-project", entry_module)
+                    for cli in (seed, stage, next_stage)]
+        assert all(code == 1 and not generated and diagnostic
+                   for code, generated, diagnostic in failures), (caller, failures)
+        for mode in ("check", "run", "build", "pack"):
+            output = root / f"shared-string-borrow-rejected-{case_number}-{mode}"
+            result = invoke(next_stage, mode, entry_module, "-o", output) \
+                if mode in ("build", "pack") else invoke(next_stage, mode, entry_module)
+            assert result[0] == 1, (caller, mode, result)
+
+    # 公開語言既有的 var／var 獨占借用不因自舉第一批尚未移植而退化；
+    # 三代 bootstrap-project 保守拒絕，但正常公開命令仍須完整成功。
+    deferred_exclusive_string_borrow = (
+        'fn main()->int{var owner:str = "42"\n'
+        'var alias:str = owner.borrow()\nreturn alias.to_int()}')
+    entry_module.write_text("import math\n"+deferred_exclusive_string_borrow, encoding="utf-8")
+    failures = [invoke(cli, "bootstrap-project", entry_module)
+                for cli in (seed, stage, next_stage)]
+    assert all(code == 1 and not generated and diagnostic
+               for code, generated, diagnostic in failures), failures
+    assert invoke(next_stage, "check", entry_module) == (0, "", "")
+    assert invoke(next_stage, "run", entry_module) == (0, "42\n", "")
+    for mode in ("build", "pack"):
+        output = root / f"deferred-exclusive-string-borrow-{mode}"
+        assert invoke(next_stage, mode, entry_module, "-o", output) == (0, "", "")
+        assert invoke(output) == (42, "", "")
+
     int_local_rejections = (
         'fn main()->int{var n:int = n+1\nreturn n}',
         'fn main()->int{const n:int = 42\nn = 1\nreturn n}',
