@@ -418,8 +418,6 @@ Ok(v_call(s, depth + 1)?.checked_add(s.emit(";\n")?).ok_or(Fault::Overflow)?.che
 }
 }
 }
-}
-}
 fn v_comparison(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
 Ok(s.expect("(")?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(v_relation(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect(")")?).ok_or(Fault::Overflow)?.checked_add(s.emit(" {\n")?).ok_or(Fault::Overflow)?)
