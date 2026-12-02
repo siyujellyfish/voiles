@@ -1293,6 +1293,37 @@ with TemporaryDirectory() as tmp:
                 if mode in ("build", "pack") else invoke(next_stage, mode, entry_module)
             assert result[0] == 1, (caller, mode, result)
 
+    # 同名別名有各自的詞彙生命週期；外層別名則可透過 while 回邊再次使用。
+    branch = ('fn main()->int{var owner:str = "21"\nvar n:int = 0\n'
+              'if (1 == FLAG){const alias:str = owner.borrow()\nn = alias.to_int()\n'
+              'owner = "42"} else {const alias:str = owner.borrow()\nn = alias.to_int()}\n'
+              'return owner.to_int()}')
+    loop = ('fn main()->int{var owner:str = "20"\nconst alias:str = owner.borrow()\n'
+            'var n:int = 0\nwhile (n < 2){var before:int = alias.to_int()\n'
+            'owner = "21"\nn = n+1\nEXIT}\nreturn owner.to_int()}')
+    for program, expected in [
+        (branch.replace("FLAG", "1"), 42), (branch.replace("FLAG", "0"), 21),
+        (branch.replace("FLAG", "1").replace('owner = "42"', 'owner = "42"\nn = alias.to_int()'), None),
+        (loop.replace("EXIT", ""), None), (loop.replace("EXIT", "continue"), None),
+        (loop.replace("EXIT", "break"), 21),
+        (loop.replace("EXIT", "").replace('var before:int = alias.to_int()', 'while (n < 0){break}\nvar before:int = alias.to_int()'), None),
+    ]:
+        entry_module.write_text(program, encoding="utf-8")
+        outputs = [invoke(cli, "bootstrap-project", entry_module) for cli in (seed, stage, next_stage)]
+        assert outputs[0] == outputs[1] == outputs[2], (program, outputs)
+        code, generated, error = outputs[0]
+        if expected is None:
+            assert code == 1 and not generated and "有效借用" in error, (program, outputs[0])
+            continue
+        assert code == 0 and not error, (program, outputs[0])
+        rust_source.write_text(
+            "type R=Result<i64,Fault>; enum Fault{Overflow,Limit,Conversion} struct Machine; "
+            "impl Machine{fn enter(&mut self,_:usize)->Result<(),Fault>{Ok(())}}\n"
+            + generated + "fn main(){std::process::exit(v_main(&mut Machine,0).unwrap_or(1) as i32)}",
+            encoding="utf-8")
+        subprocess.run(["rustc", "--edition=2021", rust_source, "-o", native], check=True)
+        assert invoke(native) == (expected, "", ""), program
+
     # 原持有者只有在別名最後使用後才能覆寫；有效借用期間不得以
     # 字面值、函式結果或另一擁有者的 move 提前取代被借用的資源。
     borrowed_owner_reassignment_cases = (

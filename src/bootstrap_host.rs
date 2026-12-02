@@ -44,6 +44,11 @@ struct FunctionSignature {
     return_kind: String,
 }
 
+struct LoopScope {
+    outer: BTreeMap<String, String>,
+    back_edge: Option<usize>,
+}
+
 struct TryFlow {
     id: usize,
     uninitialized: Vec<String>,
@@ -83,6 +88,7 @@ struct Machine {
     current_structure: Option<String>,
     pending_field: Option<String>,
     locals: BTreeMap<String, String>,
+    alias_last_use: BTreeMap<String, usize>,
     pending_local: Option<(String, String)>,
     pending_int_local: Option<(String, bool)>,
     pending_int_assignment: Option<(String, bool)>,
@@ -99,7 +105,7 @@ struct Machine {
     pending_dict_set: Option<(String, Option<String>)>,
     pending_matches: Vec<(Option<MatchKind>, BTreeSet<i64>, bool, usize,
         BTreeMap<String, String>, Vec<BTreeMap<String, String>>)>,
-    while_outer_locals: Vec<BTreeMap<String, String>>,
+    while_scopes: Vec<LoopScope>,
     pending_if_scopes: Vec<(bool, BTreeMap<String, String>, Option<BTreeMap<String, String>>)>,
     pending_tries: Vec<PendingTry>,
     try_flow_sequence: usize,
@@ -657,7 +663,7 @@ impl Machine {
         if self.is_str_return()? == 0 {
             return Err(Fault::Syntax("此函式必須回傳 int".into()));
         }
-        if !self.while_outer_locals.is_empty() || !self.pending_if_scopes.is_empty() || !self.pending_matches.is_empty()
+        if !self.while_scopes.is_empty() || !self.pending_if_scopes.is_empty() || !self.pending_matches.is_empty()
             || !self.pending_tries.is_empty() || !self.pending_list_borrows.is_empty()
             || self.pending_dict_borrow.is_some() {
             return Err(Fault::Syntax("str 返回暫不支援未收斂控制流程或借用".into()));
@@ -694,11 +700,12 @@ impl Machine {
         }
     }
     fn finish_function(&mut self) -> R {
-        if !self.while_outer_locals.is_empty() { return Err(Fault::Syntax("while 邊界無效".into())); }
+        if !self.while_scopes.is_empty() { return Err(Fault::Syntax("while 邊界無效".into())); }
         if self.pending_int_local.is_some() { return Err(Fault::Syntax("未完成 int 區域宣告".into())); }
         if self.pending_int_assignment.is_some() { return Err(Fault::Syntax("未完成 int 賦值".into())); }
         self.current_function.take().ok_or_else(|| Fault::Syntax("函式邊界無效".into()))?;
         self.locals.clear();
+        self.alias_last_use.clear();
         self.pending_local = None;
         self.pending_constructor = None;
         self.constructor_fields.clear();
@@ -751,15 +758,33 @@ impl Machine {
             !matches!(next.kind, TokenKind::Symbol('}') | TokenKind::End))))
     }
     fn while_scope_start(&mut self) -> R {
-        if self.while_outer_locals.len() >= 32 {
+        if self.while_scopes.len() >= 32 {
             return Err(Fault::Syntax("while 巢狀超過安全上限".into()));
         }
-        self.while_outer_locals.push(self.locals.clone());
+        // actions 只在本層末尾接受 break／continue。巢狀迴圈的
+        // break 不會關閉本層回邊；條件內的借用讀取也屬下輪。
+        let mut depth = 0usize;
+        let mut back_edge = Some(self.cursor);
+        for i in self.cursor..self.tokens.len() {
+            match self.tokens[i].kind {
+                TokenKind::Symbol('{') => depth += 1,
+                TokenKind::Symbol('}') if depth == 1 => {
+                    if matches!(&self.tokens[i - 1].kind,
+                        TokenKind::Keyword(word) if word == "break") {
+                        back_edge = None;
+                    }
+                    break;
+                }
+                TokenKind::Symbol('}') => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+        }
+        self.while_scopes.push(LoopScope { outer: self.locals.clone(), back_edge });
         Ok(0)
     }
     fn while_scope_finish(&mut self) -> R {
-        let outer = self.while_outer_locals.pop()
-            .ok_or_else(|| Fault::Syntax("while 外層作用域缺失".into()))?;
+        let outer = self.while_scopes.pop()
+            .ok_or_else(|| Fault::Syntax("while 外層作用域缺失".into()))?.outer;
         for (name, kind) in &outer {
             if self.locals.get(name) != Some(kind) {
                 let moved_owner = matches!(kind.as_str(), "owned:str" | "const-owned:str")
@@ -915,28 +940,27 @@ impl Machine {
             kind == &borrowed && self.local_is_used_later(alias))
     }
     fn local_is_used_later(&self, name: &str) -> bool {
-        // VA15 的直線最後使用點只在目前函式範圍內生效。由目前記號
-        // 位置重建大括號深度，略過後續巢狀區塊並在函式結束時停止，
-        // 避免把下一個函式的同名區域誤認成仍存活的別名。
-        let mut depth = self.tokens[..self.cursor].iter().fold(0usize, |depth, token| {
-            match token.kind {
-                TokenKind::Symbol('{') => depth.saturating_add(1),
-                TokenKind::Symbol('}') => depth.saturating_sub(1),
-                _ => depth,
-            }
-        });
-        for token in &self.tokens[self.cursor..] {
+        self.alias_last_use.get(name).is_some_and(|&last| {
+            self.cursor <= last || self.while_scopes.iter().any(|scope|
+                scope.outer.contains_key(name) && scope.back_edge.is_some_and(|head| head <= last))
+        })
+    }
+    fn record_alias_uses(&mut self, name: &str) {
+        // 從借用宣告掃到其詞彙區塊末尾。子區塊可使用外層別名，
+        // 相鄰分支與後續函式的同名宣告則具有獨立身分。
+        let mut nested = 0usize;
+        let mut last = None;
+        for (index, token) in self.tokens.iter().enumerate().skip(self.cursor) {
             match &token.kind {
-                TokenKind::Symbol('{') => depth = depth.saturating_add(1),
-                TokenKind::Symbol('}') => {
-                    depth = depth.saturating_sub(1);
-                    if depth == 0 { return false; }
-                }
-                TokenKind::Name(candidate) if candidate == name => return true,
+                TokenKind::Symbol('{') => nested += 1,
+                TokenKind::Symbol('}') if nested == 0 => break,
+                TokenKind::Symbol('}') => nested -= 1,
+                TokenKind::Name(candidate) if candidate == name => last = Some(index),
                 _ => {}
             }
         }
-        false
+        self.alias_last_use.remove(name);
+        if let Some(index) = last { self.alias_last_use.insert(name.to_owned(), index); }
     }
     fn try_flow_handler(&mut self) -> R {
         let Some(pending) = self.pending_tries.last_mut() else {
@@ -1414,6 +1438,7 @@ impl Machine {
                     self.expect("borrow")?;
                     self.expect("(")?;
                     self.expect(")")?;
+                    self.record_alias_uses(&name);
                     if mutable {
                         if self.locals.get(&source).map(String::as_str) != Some("owned:str")
                             || self.source_is_borrowed(&source) {
@@ -2498,13 +2523,13 @@ fn compile_tokens_with_context(path: &Path, source: &Source, tokens: Vec<Token>,
         pending_parameter: None,
         module, imports: BTreeSet::new(), allowed_imports, external_functions,
         structures: BTreeMap::new(), current_structure: None, pending_field: None,
-        locals: BTreeMap::new(), pending_local: None, pending_int_local: None,
+        locals: BTreeMap::new(), alias_last_use: BTreeMap::new(), pending_local: None, pending_int_local: None,
         pending_int_assignment: None, pending_constructor: None,
         constructor_fields: BTreeSet::new(), list_items: 0, nested_rows: 0,
         nested_items: 0, dict_items: 0,
         dict_keys: BTreeSet::new(), pending_list_borrows: Vec::new(), pending_dict_borrow: None,
         pending_list_append: None, pending_dict_set: None,
-        pending_matches: Vec::new(), while_outer_locals: Vec::new(), pending_if_scopes: Vec::new(),
+        pending_matches: Vec::new(), while_scopes: Vec::new(), pending_if_scopes: Vec::new(),
         pending_tries: Vec::new(), try_flow_sequence: 0,
     };
     v_main(&mut machine, 0).map_err(|e| {
