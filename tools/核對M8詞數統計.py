@@ -51,6 +51,19 @@ with TemporaryDirectory() as temp:
             expect(run(cli, "run", source, "--", data), 0, report + f"{code}\n")
             for exe in executables:
                 expect(run(exe, data), code, report)
+        closed_pipe_error = None
+        for args in ([cli, "run", source, "--", data], *([exe, data] for exe in executables)):
+            reader, writer = os.pipe()
+            os.close(reader)
+            try:
+                result = subprocess.run(args, stdout=writer, stderr=subprocess.PIPE,
+                                        encoding="utf-8", timeout=60)
+            finally:
+                os.close(writer)
+            assert result.returncode == 1 and "main.voil:" in result.stderr, result
+            if closed_pipe_error is None:
+                closed_pipe_error = result.stderr
+            assert result.stderr == closed_pipe_error, result
         missing = root / "缺檔"
         failure = run(cli, "run", source, "--", missing)
         assert failure.returncode == 1 and not failure.stdout and "main.voil:" in failure.stderr, failure

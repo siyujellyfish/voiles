@@ -50,6 +50,7 @@ fn shape<'a>(
 
 struct Function<'a> {
     uses_text: &'a std::cell::Cell<bool>,
+    allow_await: bool,
     functions: &'a BTreeMap<String, usize>,
     locals: BTreeMap<String, usize>,
 }
@@ -150,6 +151,27 @@ impl Function<'_> {
             )),
             Value::Boolean(b) => Some(format!("node(BOOLEAN,{},site)", u8::from(*b))),
             Value::Missing => Some("node(MISSING,0,site)".into()),
+            Value::Dict(items) => {
+                let mut code = String::from("({ Node *dict=node(DICT,0,site); ");
+                for (key, value) in items {
+                    let args = match key {
+                        containers::Key::Text(t) => {
+                            format!("0,text({},{},site)", c_literal(t), t.len())
+                        }
+                        containers::Key::Index(n) => {
+                            format!("(int64_t)UINT64_C({}),NULL", *n as u64)
+                        }
+                    };
+                    writeln!(
+                        code,
+                        "set_key(dict,{args},{},site);",
+                        self.node_literal(value)?
+                    )
+                    .ok()?;
+                }
+                code.push_str("dict; })");
+                Some(code)
+            }
             Value::List(items) => {
                 let mut code = String::from("({ Node *list=node(LIST,0,site); ");
                 for item in items {
@@ -254,6 +276,13 @@ impl Function<'_> {
                     _ => return None,
                 }
             }
+            Number::GlobalInt(slot) => format!("g{slot}"),
+            Number::Byte(place, i, j) if place.alias.is_none() => format!(
+                "byte_at(g{},{},{},site)",
+                place.slot,
+                self.offset(i)?,
+                self.offset(j)?
+            ),
             Number::Member {
                 owner,
                 field,
@@ -301,12 +330,14 @@ impl Function<'_> {
                 self.number(yes)?,
                 self.number(no)?
             ),
-            Number::Call(name, false) => format!("f{}(depth+1,site)", self.functions.get(name)?),
+            Number::Call(name, awaited) if !awaited || self.allow_await => {
+                format!("f{}(depth+1,site)", self.functions.get(name)?)
+            }
             Number::ScalarCall {
                 target,
-                awaited: false,
+                awaited,
                 arguments,
-            } => {
+            } if !awaited || self.allow_await => {
                 let mut expr = String::from("({ ");
                 for (_, slot, value) in arguments {
                     writeln!(expr, "int64_t arg{slot}={};", self.number(value)?).ok()?;
@@ -329,9 +360,9 @@ impl LinkedProgram {
     }
 
     fn emit_c(&self, plan: &Program, max_steps: usize) -> Option<String> {
-        if !plan.globals.is_empty() {
-            return None;
-        }
+        let allow_await = !plan.bodies.values().flatten().any(|step| {
+            step.active_view || matches!(step.action, Action::BorrowLocal { .. } | Action::Loan(..))
+        });
         let functions = plan
             .bodies
             .keys()
@@ -348,6 +379,7 @@ impl LinkedProgram {
         for (name, body) in &plan.bodies {
             let mut f = Function {
                 uses_text: &uses_text,
+                allow_await,
                 functions: &functions,
                 locals: BTreeMap::new(),
             };
@@ -554,6 +586,10 @@ impl LinkedProgram {
                         writeln!(bodies, "return move_node(&v{});", f.locals.get(n)?)
                     }
                     Action::ReturnOptional(item) => writeln!(bodies, "return {};", f.item(item)?),
+                    Action::StoreInt(slot,n)=>writeln!(bodies,"g{slot}={};",f.number(n)?),
+                    Action::Write(place,Text::Literal(t)) if place.alias.is_none()=>writeln!(bodies,"store(&g{},text({},{},site));",place.slot,c_literal(t),t.len()),
+                    Action::Select {alias,owner,key:ContainerKey::Text(t)}=>writeln!(bodies,"{{AUTO_TEXT key=text({},{},site); put_node(&v{},select_key(v{},0,key,site));}}",c_literal(t),t.len(),f.locals.get(alias)?,f.locals.get(owner)?),
+                    Action::Select {alias,owner,key:ContainerKey::NamedText(n)}=>writeln!(bodies,"put_node(&v{},select_key(v{},0,v{},site));",f.locals.get(alias)?,f.locals.get(owner)?,f.locals.get(n)?),
                     Action::Jump(target) => writeln!(bodies, "goto L{target};"),
                     Action::Unless(test, target) => {
                         writeln!(bodies, "if(!({})) goto L{target};", f.number(test)?)
@@ -590,6 +626,25 @@ impl LinkedProgram {
             }
             writeln!(bodies, "L{}: abort();\n}}", body.len()).ok()?;
         }
+        let mut globals = String::new();
+        let mut initial = String::new();
+        let mut cleanup = String::new();
+        for (slot, declaration) in plan.globals.iter().enumerate() {
+            match &declaration.initial {
+                Initial::Integer(n) => writeln!(
+                    globals,
+                    "static int64_t g{slot}=(int64_t)UINT64_C({});",
+                    *n as u64
+                )
+                .ok()?,
+                Initial::Text(t) => {
+                    uses_text.set(true);
+                    writeln!(globals, "static Text *g{slot};").ok()?;
+                    writeln!(initial, "g{slot}=text({},{},\"\");", c_literal(t), t.len()).ok()?;
+                    writeln!(cleanup, "release(&g{slot});").ok()?;
+                }
+            }
+        }
         if uses_collections {
             uses_text.set(true);
         }
@@ -606,16 +661,17 @@ impl LinkedProgram {
             }
             writeln!(header, "}} Record{id};").ok()?;
         }
+        header.push_str(&globals);
         header.push_str(&prototypes);
         header.push_str(&bodies);
         let args = if uses_text.get() {
-            "arg_count=argc-1; arg_values=argv+1;"
+            "signal(SIGPIPE,SIG_IGN); arg_count=argc-1; arg_values=argv+1;"
         } else {
             ""
         };
         writeln!(
             header,
-            "int main(int argc,char **argv) {{ {args} return (uint8_t)f{}(0,\"\"); }}",
+            "int main(int argc,char **argv) {{ {args} {initial} int result=(uint8_t)f{}(0,\"\"); {cleanup} return result; }}",
             functions.get("main")?
         )
         .ok()?;

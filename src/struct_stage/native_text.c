@@ -1,4 +1,4 @@
-#include <errno.h>
+#include <signal.h>
 #include <inttypes.h>
 #include <string.h>
 

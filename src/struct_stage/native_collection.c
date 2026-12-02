@@ -1,8 +1,8 @@
 /* Container values are owned. A checked selection retains the selected value. */
 typedef struct Node Node;
-typedef struct { const char *name; Node *value; } Item;
+typedef struct { const char *name; Node *value; int64_t index; Text *key; } Item;
 struct Node { size_t refs, size, capacity; unsigned tag; int64_t number; Item *items; };
-enum { MISSING, INTEGER, BOOLEAN, LIST=5, RECORD };
+enum { MISSING, INTEGER, BOOLEAN, LIST=5, RECORD, DICT };
 static Node *node(unsigned tag, int64_t n, const char *site) {
     Node *v=calloc(1,sizeof *v);
     if (!v) fail(site,"運算失敗");
@@ -14,13 +14,13 @@ static Node *move_node(Node **slot) { Node *v=*slot; *slot=NULL; return v; }
 static void drop_node(Node **slot) {
     Node *v=move_node(slot);
     if (!v || --v->refs) return;
-    for (size_t i=0;i<v->size;i++) drop_node(&v->items[i].value);
+    for (size_t i=0;i<v->size;i++) { release(&v->items[i].key); drop_node(&v->items[i].value); }
     free(v->items); free(v);
 }
 #define AUTO_NODE __attribute__((cleanup(drop_node))) Node *
 static void put_node(Node **slot,Node *v) { drop_node(slot); *slot=v; }
 static int64_t add_item(Node *v,const char *name,Node *item,const char *site) {
-    if (!v || (v->tag!=LIST && v->tag!=RECORD)) fail(site,"運算失敗");
+    if (!v || (v->tag!=LIST && v->tag!=RECORD && v->tag!=DICT)) fail(site,"運算失敗");
     if (v->size==v->capacity) {
         if (v->capacity>SIZE_MAX/sizeof(Item)/2) fail(site,"運算失敗");
         v->capacity=v->capacity ? 2*v->capacity : 4;
@@ -33,7 +33,34 @@ static int64_t scalar(Node *v,const char *site) {
     if (!v || (v->tag!=INTEGER && v->tag!=BOOLEAN)) fail(site,"運算失敗");
     return v->number;
 }
+static Item *find_key(Node *v,int64_t index,Text *key) {
+    for (size_t i=0;i<v->size;i++) {
+        Item *entry=&v->items[i];
+        if (key && entry->key && key->size==entry->key->size &&
+            !memcmp(key->data,entry->key->data,key->size)) return entry;
+        if (!key && !entry->key && entry->index==index) return entry;
+    }
+    return NULL;
+}
+static int64_t set_key(Node *dict,int64_t index,Text *key,Node *value,const char *site) {
+    if (!dict || dict->tag!=DICT) fail(site,"運算失敗");
+    Item *entry=find_key(dict,index,key);
+    if (entry) { put_node(&entry->value,value); release(&key); }
+    else {
+        add_item(dict,NULL,value,site);
+        entry=&dict->items[dict->size-1];
+        entry->index=index; entry->key=key;
+    }
+    return dict->size;
+}
+static Node *select_key(Node *v,int64_t index,Text *key,const char *site) {
+    if (!v || v->tag!=DICT) fail(site,"運算失敗");
+    Item *entry=find_key(v,index,key);
+    if (!entry) fail(site,"運算失敗");
+    return keep(entry->value);
+}
 static Node *select_index(Node *v,int64_t i,const char *site) {
+    if (v && v->tag==DICT) return select_key(v,i,NULL,site);
     if (!v || v->tag!=LIST || i<0 || (uint64_t)i>=v->size) fail(site,"運算失敗");
     return keep(v->items[i].value);
 }
