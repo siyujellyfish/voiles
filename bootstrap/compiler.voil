@@ -429,7 +429,7 @@ fn control()->int{
         return while_block() + statement()
     } else {
         if (host.if_has_continuation() != 0) {
-            return condition() + host.if_scope_start() + host.expect("{") + if_flow_body() + host.expect("}") + host.expect("else") + host.if_scope_else() + host.emit("} else {\n") + host.expect("{") + if_flow_body() + host.expect("}") + host.if_scope_finish() + host.emit("}\n") + statement()
+            return condition() + host.if_flow_scope_start() + host.expect("{") + if_flow_body() + host.expect("}") + host.expect("else") + host.if_scope_else() + host.emit("} else {\n") + host.expect("{") + if_flow_body() + host.expect("}") + host.if_scope_finish() + host.emit("}\n") + statement()
         } else {
             return condition() + host.if_scope_start() + body() + host.expect("else") + host.if_scope_else() + host.emit("} else {\n") + body() + host.if_scope_finish() + host.emit("}\n")
         }
@@ -437,6 +437,18 @@ fn control()->int{
 }
 
 fn if_flow_body()->int{
+    if (host.at("return") != 0) {
+        if (host.is_str_return() != 0) {
+            return host.if_flow_return() + host.str_return_statement()
+        } else {
+            return host.if_flow_return() + host.expect("return") + host.emit("Ok(") + expression() + host.emit(")\n")
+        }
+    } else {
+        return if_flow_declarations()
+    }
+}
+
+fn if_flow_declarations()->int{
     if (host.at_empty_int_local() != 0) {
         return host.empty_int_local() + if_flow_body()
     } else {

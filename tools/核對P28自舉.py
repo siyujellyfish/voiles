@@ -2340,6 +2340,9 @@ fn main(){
             assert invoke(exe) == (42, "", ""), (case_number, mode)
 
     invalid_if_string_move_flow = (
+        (('fn main()->int{if(1==1){return 1}else{return 2}\nreturn 3}'), True),
+        (('fn main()->int{var owner:str = "42"\nif(1==1){return 1}'
+          'else{var taken:str = owner.move()}\nreturn owner.to_int()}'), True),
         # 只有一臂移交：離開 if 時舊值的清理負任不確定。
         (('fn main()->int{var item:str = "42"\n'
           'if(1==1){var taken:str = item.move()}else{var keep:int = 0}\nreturn 0}'), True),
@@ -2615,6 +2618,16 @@ fn main(){
          'var result:str = make(raw.move())\nreturn result.to_int()}\n'
          'fn make(label:str)->str{return "42"}'),
     )
+    choose = ('fn choose(label:str,flag:int)->str{var text:str = "42"\nBODY}\n'
+              'fn main()->int{var answer:str = choose("unused",FLAG)\nreturn answer.to_int()}')
+    str_return_borrow_parameter_cases += tuple(
+        choose.replace("BODY", body).replace("FLAG", str(flag)) for body, flag in [
+            ('if(flag==1){return text.move()}else{return "42"}', 1),
+            ('if(flag==1){return text.move()}else{text = "42"}\nreturn text.move()', 0),
+            ('if(flag==1){return text.move()}else{text = "0"}\nreturn text.move()', 1),
+            ('if(flag==1){text = "0"}else{return text.move()}\nreturn text.move()', 0),
+            ('if(flag==1){if(flag==1){return text.move()}else{return "0"}}else{return "0"}', 1),
+        ])
     for case_number, program in enumerate(str_return_borrow_parameter_cases):
         source.write_text("import host\n" + program, encoding="utf-8")
         generations = [invoke(cli, "bootstrap-compiler", source)
