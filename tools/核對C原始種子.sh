@@ -4,7 +4,15 @@ set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-sh "$root/tools/bootstrap-stage0.sh" "$work/seed"
+# 只交付建置所需原始碼，將受比對的舊種子留在測試端。
+mkdir -p "$work/source/tools" "$work/source/bootstrap" "$work/bin"
+cp -R "$root/bootstrap/stage0" "$work/source/bootstrap/"
+cp "$root/bootstrap/compiler.voil" "$work/source/bootstrap/"
+cp "$root/tools/bootstrap-stage0.sh" "$work/source/tools/"
+for tool in cc as ld sh cmp mktemp mkdir mv dirname rm rmdir cp; do
+    ln -s "$(command -v "$tool")" "$work/bin/$tool"
+done
+env -i PATH="$work/bin" sh "$work/source/tools/bootstrap-stage0.sh" "$work/seed"
 src=$root/bootstrap/stage0
 "$work/seed/compiler" emit-rust "$root/bootstrap/compiler.voil" > "$work/current.rs"
 cmp "$root/bootstrap/compiler_seed.inc" "$work/current.rs"
@@ -93,7 +101,7 @@ example="$root/examples/入門/基本加法.voil"
 "$work/seed/voiles" emit-rust "$example" > "$work/small.rs"
 "$work/seed/compiler" emit-rust "$example" > "$work/full.rs"
 cmp "$work/small.rs" "$work/full.rs"
-"$work/seed/voiles" pack "$example" -o "$work/intro"
+env -i PATH="$work/bin" "$work/seed/voiles" pack "$example" -o "$work/intro"
 status=0
 "$work/intro" || status=$?
 test "$status" -eq 5
