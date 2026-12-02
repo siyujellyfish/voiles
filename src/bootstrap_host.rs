@@ -723,19 +723,47 @@ impl Machine {
         }
         self.emit(&format!("v_{name}"))
     }
-    fn mark_str_return(&mut self) -> R {
-        let name = self.current_function.as_ref()
-            .ok_or_else(|| Fault::Syntax("str 返回型別不在函式中".into()))?;
-        if name == "main" {
-            return Err(Fault::Syntax("main 必須回傳 int".into()));
-        }
-        self.function_return_kinds.insert(name.clone(), "str".into());
+    fn mark_return(&mut self, kind: &str) -> R {
+        let name = self.current_function.as_ref().ok_or_else(|| Fault::Syntax("缺少函式".into()))?;
+        if name == "main" { return Err(Fault::Syntax("main 必須回傳 int".into())); }
+        self.function_return_kinds.insert(name.clone(), kind.to_owned());
         Ok(0)
     }
-    fn is_str_return(&self) -> R {
+    fn mark_str_return(&mut self) -> R { self.mark_return("str") }
+    fn mark_bool_return(&mut self) -> R { self.mark_return("bool") }
+    fn returns(&self, kind: &str) -> R {
         Ok(i64::from(self.current_function.as_ref()
-            .and_then(|name| self.function_return_kinds.get(name))
-            .is_some_and(|kind| kind == "str")))
+            .and_then(|name| self.function_return_kinds.get(name)).is_some_and(|k| k == kind)))
+    }
+    fn is_str_return(&self) -> R { self.returns("str") }
+    fn is_bool_return(&self) -> R { self.returns("bool") }
+    fn at_bool_group_or_call(&self) -> R {
+        let mut open = self.cursor;
+        if self.matched_width("(") == 0 {
+            if !self.factory_head_at(open) { return Ok(0); }
+            open += if self.tokens[open + 1].kind == TokenKind::Symbol('.') { 3 } else { 1 };
+        }
+        // 若括號後仍接數值運算或比較，交回原有整數運算式。
+        let mut depth = 0usize;
+        for (offset, token) in self.tokens[open..].iter().enumerate() {
+            match token.kind {
+                TokenKind::Symbol('(') => depth += 1,
+                TokenKind::Symbol(')') => {
+                    depth -= 1;
+                    if depth == 0 {
+                        let numeric = self.tokens.get(open + offset + 1).is_some_and(|next|
+                            matches!(next.kind, TokenKind::Symbol('+' | '-' | '*' | '/' | '<' | '>' | '=' | '!')));
+                        return Ok(i64::from(!numeric));
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(0)
+    }
+    fn bool_call(&mut self) -> R {
+        let target = self.take_factory_name()?;
+        self.typed_factory_call(&target, Some("bool"))
     }
     fn str_return_statement(&mut self) -> R {
         if self.is_str_return()? == 0 {
@@ -964,7 +992,11 @@ impl Machine {
         // 每個 try 臂以進入前的詞彙環境為基準；區塊內區域不可逃逸到 except／後續語句。
         self.pending_tries.push(PendingTry { handler: false, category: None,
             binding: None, outer_locals: self.locals.clone(), normal_locals: None, flow: None });
-        self.emit("match (|| -> R {\n")
+        if self.is_bool_return()? != 0 {
+            self.emit("match (|| -> Result<bool,Fault> {\n")
+        } else {
+            self.emit("match (|| -> R {\n")
+        }
     }
     fn try_has_continuation(&self) -> R {
         if self.matched_width("try") == 0 { return Ok(0); }
@@ -2421,7 +2453,7 @@ impl Machine {
             return Err(Fault::Syntax("預期自舉宿主函式".into()));
         };
         if self.module.is_some() { return Err(Fault::Syntax("一般模組不能使用自舉宿主".into())); }
-        if !matches!(name.as_str(), "at_simple_local" | "simple_local" | "at_bool_value" | "bool_value" | "at" | "at_end" | "at_integer" | "at_call" | "at_module_call" | "at_field" | "at_field_write" | "at_list_local" | "at_nested_list_local" | "at_nested_dict_local" | "at_dict_local" | "at_dict_borrow" | "at_len" | "at_list_append" | "at_list_pop" | "at_dict_set" | "expect" |
+        if !matches!(name.as_str(), "mark_bool_return" | "is_bool_return" | "at_bool_group_or_call" | "bool_call" | "at_simple_local" | "simple_local" | "at_bool_value" | "bool_value" | "at" | "at_end" | "at_integer" | "at_call" | "at_module_call" | "at_field" | "at_field_write" | "at_list_local" | "at_nested_list_local" | "at_nested_dict_local" | "at_dict_local" | "at_dict_borrow" | "at_len" | "at_list_append" | "at_list_pop" | "at_dict_set" | "expect" |
                     "emit" | "name" | "function" | "parameter" | "parameter_type" | "value" |
                     "finish_function" | "call" | "argument" | "finish_call" |
                     "at_typed_int_call" | "typed_int_call" |
