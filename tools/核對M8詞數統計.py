@@ -20,6 +20,15 @@ def expect(result, code, output):
 
 with TemporaryDirectory() as temp:
     root = Path(temp)
+    # 先建置測試用 CLI；由此處起攔截建置應用程式時的所有 rustc 呼叫。
+    guard = root / "toolchain"
+    guard.mkdir()
+    marker = guard / "rustc-called"
+    driver = guard / "rustc"
+    driver.write_text('#!/bin/sh\nprintf called > "$VOILES_RUSTC_MARKER"\nexit 97\n', encoding="utf-8")
+    driver.chmod(0o755)
+    os.environ["VOILES_RUSTC_MARKER"] = str(marker)
+    os.environ["PATH"] = str(guard) + os.pathsep + os.environ["PATH"]
     for name in ("main", "test"):
         source = project / (name + ".voil")
         expect(run(cli, "check", source), 0, "")
@@ -80,3 +89,4 @@ with TemporaryDirectory() as temp:
         data.write_bytes(bytes([255]))
         result = run(*isolate, "/word-count", path)
         assert (result.returncode, result.stdout) == (1, "") and "main.voil:" in result.stderr, result
+    assert not marker.exists(), "建置詞數專案時呼叫了 rustc"

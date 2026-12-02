@@ -239,6 +239,8 @@ pub(crate) struct LinkedProgram {
 
 #[path = "native.rs"]
 mod native;
+#[path = "native_c.rs"]
+mod native_c;
 #[path = "bootstrap.rs"]
 mod bootstrap;
 
