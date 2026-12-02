@@ -665,7 +665,7 @@ impl LinkedProgram {
         header.push_str(&prototypes);
         header.push_str(&bodies);
         let args = if uses_text.get() {
-            "arg_count=argc-1; arg_values=argv+1;"
+            "signal(SIGPIPE,SIG_IGN); arg_count=argc-1; arg_values=argv+1;"
         } else {
             ""
         };
