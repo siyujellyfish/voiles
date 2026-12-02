@@ -1,0 +1,195 @@
+/* Linux x86-64：以 C 原始碼建立的初始編譯器，只接受編譯器來源所需的小型文法。 */
+#include <inttypes.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct { const char *p; size_t n; } Span;
+typedef struct { Span *items; size_t count, capacity; } Names;
+static const char *file, *source, *cursor;
+static int rust, host_imported;
+static FILE *out;
+static Names functions, calls;
+
+static inline void error(const char *reason) {
+    size_t line=1, column=1;
+    for (const char *p=source; p<cursor; ++p) {
+        if (*p=='\r' || *p=='\n') {
+            if (*p=='\r' && p+1<cursor && p[1]=='\n') ++p;
+            ++line; column=1;
+        } else ++column;
+    }
+    fprintf(stderr,"%s:%zu:%zu: %s\n",file,line,column,reason);
+    exit(1);
+}
+static inline int first(char c) { return (c>='a'&&c<='z') || (c>='A'&&c<='Z') || c=='_'; }
+static inline int digit(char c) { return c>='0' && c<='9'; }
+static inline int word(char c) { return first(c) || digit(c); }
+static inline void space(void) {
+    for (;;) {
+        cursor += strspn(cursor," \t\r\n");
+        if (*cursor!='#') return;
+        cursor += strcspn(cursor,"\r\n");
+    }
+}
+static inline int take(const char *token) {
+    space();
+    size_t size=strlen(token);
+    if (strncmp(cursor,token,size) || (word(token[0]) && word(cursor[size]))) return 0;
+    cursor+=size;
+    return 1;
+}
+static inline void expect(const char *s) { if (!take(s)) error(s); }
+static inline int same(Span a,Span b) { return a.n==b.n && !memcmp(a.p,b.p,a.n); }
+static inline int is(Span a,const char *s) { return same(a,(Span){s,strlen(s)}); }
+static inline Span name(void) {
+    space();
+    if (!first(*cursor)) error("預期名稱");
+    const char *start=cursor++;
+    while (word(*cursor)) ++cursor;
+    Span result={start,(size_t)(cursor-start)};
+    static const char *const words[]={
+        "fn","const","var","share","if","else","return","true","false","struct",
+        "async","while","for","import","and","or","not","is","none","break",
+        "continue","try","except"
+    };
+    for(size_t i=0;i<sizeof words/sizeof words[0];i++)
+        if(is(result,words[i])) error("關鍵字不能作為名稱");
+    return result;
+}
+static inline int contains(const Names *names,Span n) {
+    for(size_t i=0;i<names->count;i++) if(same(names->items[i],n)) return 1;
+    return 0;
+}
+static inline void append(Names *names,Span n) {
+    if(names->count==names->capacity) {
+        if(names->capacity>SIZE_MAX/2/sizeof(Span)) error("名稱表過大");
+        size_t cap=names->capacity ? names->capacity*2 : 32;
+        Span *items=realloc(names->items,cap*sizeof *items);
+        if (!items) error("記憶體不足");
+        names->items=items; names->capacity=cap;
+    }
+    names->items[names->count++]=n;
+}
+static inline void write_span(Span s) { if(fwrite(s.p,1,s.n,out)!=s.n) error("無法寫入"); }
+
+static inline int host_arity(Span n) {
+#define HOST(symbol,arity) if(is(n,#symbol)) return arity;
+#include "host.def"
+#undef HOST
+    error("未知宿主函式");
+    return -1;
+}
+static inline void string_literal(void) {
+    space();
+    const char *start=cursor;
+    if (*cursor++!='"') { --cursor; error("需要字串"); }
+    while(*cursor && *cursor!='"') {
+        unsigned char c=(unsigned char)*cursor++;
+        if(c<32 || c>126) error("種子字串需要可列印 ASCII 或跳脫");
+        if(c=='\\') {
+            if(!*cursor || !strchr("nrt\\\"",*cursor)) error("無效字串跳脫");
+            ++cursor;
+        }
+    }
+    if(!*cursor) error("字串未結束");
+    ++cursor;
+    /* C11 的三字元組可能改寫字串；以分段輸出問號避免轉譯。 */
+    if(rust) write_span((Span){start,(size_t)(cursor-start)});
+    else {
+        for(const char *p=start;p<cursor;p++) {
+            if(*p=='?') fputc('\\',out);
+            fputc(*p,out);
+        }
+    }
+}
+static inline void atom(void) {
+    space();
+    if(digit(*cursor)) {
+        uint64_t v=0;
+        if(*cursor=='0' && digit(cursor[1])) error("種子只支援標準十進位拼字");
+        while(digit(*cursor)) {
+            unsigned d=(unsigned)(*cursor++-'0');
+            if(v>((uint64_t)INT64_MAX-d)/10) error("整數溢位");
+            v=v*10+d;
+        }
+        fprintf(out,rust ? "%" PRIu64 "i64" : "INT64_C(%" PRIu64 ")",v);
+        return;
+    }
+    Span n=name();
+    if(is(n,"host")) {
+        if(!host_imported) error("缺少 import host");
+        expect("."); n=name(); int arity=host_arity(n); expect("(");
+        fputs(rust?"s.":"s->host(s->context,\"",out); write_span(n);
+        fputs(rust?"(":"\",",out);
+        if(arity) string_literal(); else if(!rust) fputs("NULL",out);
+        expect(")"); fputs(rust?")?":")",out);
+    } else {
+        expect("("); expect(")"); append(&calls,n);
+        fputs("v_",out); write_span(n);
+        fputs(rust?"(s, depth + 1)?":"(s, depth + 1)",out);
+    }
+}
+
+static inline int at(const char *token) {
+    const char *saved=cursor;
+    int result=take(token);
+    cursor=saved;
+    return result;
+}
+static inline int at_end(void) { space(); return !*cursor; }
+static inline void import_host(void) { expect("import"); expect("host"); host_imported=1; }
+static inline void begin_function(void) {
+    expect("fn"); Span n=name();
+    if (contains(&functions,n)) error("重複函式");
+    append(&functions,n);
+    expect("("); expect(")"); expect("->"); expect("int");
+    fputs(rust?"fn v_":"static int64_t v_",out); write_span(n);
+    fputs(rust?"(s: &mut Machine, depth: usize) -> R {\ns.enter(depth)?;\n":
+              "(SeedMachine *s, unsigned depth) {\nseed_enter(s, depth);\n",out);
+}
+static inline void check_slot(const char *local) {
+    if(!local || (strcmp(local,"left") && strcmp(local,"right") && strcmp(local,"result")))
+        error("無效種子暫存名稱");
+}
+static inline void term(const char *local) {
+    check_slot(local);
+    if(!rust) fprintf(out,"int64_t %s = ",local);
+    atom(); if(!rust) fputs(";\n",out);
+}
+static inline void addition(const char *local) {
+    check_slot(local);
+    expect("+");
+    if(rust) fputs(".checked_add(",out);
+    else fprintf(out,"%s = seed_add(%s, ",local,local);
+    atom(); fputs(rust?").ok_or(Fault::Overflow)?":");\n",out);
+}
+static const char *comparison_op[192];
+static unsigned nesting;
+static inline void begin_body(void) {
+    if(nesting==192) error("種子解析巢狀過深");
+    comparison_op[nesting++]=NULL; expect("{");
+}
+static inline void end_body(void) {
+    if(!nesting) error("種子區塊邊界錯誤");
+    --nesting; expect("}");
+}
+static inline void begin_return(void) { expect("return"); if(rust) fputs("Ok(",out); }
+static inline void end_return(void) { fputs(rust?")\n":"return result;\n",out); }
+static inline void begin_if(void) { expect("if"); expect("("); if(rust) fputs("if ",out); }
+static inline void comparison(void) {
+    if(!nesting) error("比較式缺少本體");
+    const char *op;
+    if(take("!=")) op="!="; else if(take("==")) op="=="; else error("需要比較運算子");
+    comparison_op[nesting-1]=op;
+    if(rust) fprintf(out," %s ",op);
+}
+static inline void branch(void) {
+    expect(")");
+    if(!nesting || !comparison_op[nesting-1]) error("缺少比較運算子");
+    if(rust) fputs(" {\n",out);
+    else fprintf(out,"if (left %s right) {\n",comparison_op[nesting-1]);
+}
+static inline void alternative(void) {expect("else"); fputs("} else {\n",out);}
+static inline void close_block(void) { fputs("}\n",out); }

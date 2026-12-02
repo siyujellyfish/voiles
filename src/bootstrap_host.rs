@@ -2563,9 +2563,9 @@ impl Machine {
     }
 }
 
-#[cfg(not(voiles_bootstrap))]
+#[cfg(not(any(voiles_bootstrap, voiles_source_seed)))]
 include!("../bootstrap/compiler_seed.inc");
-#[cfg(voiles_bootstrap)]
+#[cfg(any(voiles_bootstrap, voiles_source_seed))]
 include!(env!("VOILES_COMPILER_RS"));
 
 pub fn compile_bootstrap_source(path: &Path) -> Result<String, String> {

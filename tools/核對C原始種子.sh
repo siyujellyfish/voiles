@@ -1,0 +1,76 @@
+#!/bin/sh
+# 所有程式及文字素材均使用 UTF-8。
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+sh "$root/tools/bootstrap-stage0.sh" "$work/seed"
+src=$root/bootstrap/stage0
+"$work/seed/compiler" emit-rust "$root/bootstrap/compiler.voil" > "$work/current.rs"
+cmp "$root/bootstrap/compiler_seed.inc" "$work/current.rs"
+cat > "$work/app.voil" <<'SOURCE'
+fn main()->int{
+    if (answer() != 0) {return 40 + answer()} else {return 1}
+}
+fn answer()->int{return 2}
+SOURCE
+"$work/seed/voiles" emit-c "$work/app.voil" > "$work/app.c"
+cc -std=c11 -O2 -Wall -Wextra -Werror -I"$src" "$work/app.c" -o "$work/app"
+status=0
+"$work/app" || status=$?
+test "$status" -eq 42
+for stage in voiles compiler; do
+    "$work/seed/$stage" emit-rust "$work/app.voil" > "$work/$stage.rs"
+    for invalid in 'fn main()->int{return missing()}' 'fn if()->int{return 0} fn main()->int{return 0}' 'fn main()->int{return 9223372036854775808}' 'fn main()->int{return 0} fn main()->int{return 1}' 'fn main()->int{return host.at_end()}' 'import host fn main()->int{return host.expect()}' ; do
+        printf '%s\n' "$invalid" > "$work/bad.voil"
+        if "$work/seed/$stage" emit-rust "$work/bad.voil" > "$work/bad.rs" 2>"$work/err"; then exit 1; fi
+        test ! -s "$work/bad.rs"
+        test -s "$work/err"
+    done
+done
+cmp "$work/voiles.rs" "$work/compiler.rs"
+# 相同輸入檔名修改來源後，兩條生成路徑均應隨之改變。
+sed 's/return 2}/return 3}/' "$work/app.voil" > "$work/changed.voil"
+"$work/seed/voiles" emit-c "$work/changed.voil" > "$work/app.c"
+cc -std=c11 -O2 -I"$src" "$work/app.c" -o "$work/app"
+status=0
+"$work/app" || status=$?
+test "$status" -eq 43
+"$work/seed/compiler" emit-rust "$work/changed.voil" > "$work/changed.rs"
+if cmp -s "$work/changed.rs" "$work/compiler.rs"; then exit 1; fi
+
+# 宿主副作用需由左至右執行；checked_add 發生溢位後的呼叫不得發生。
+cat > "$work/ordered.voil" <<'SOURCE'
+import host
+fn main()->int{
+    if(host.at("ready") != 0){
+        return host.emit("A") + host.emit("B") + host.emit("C")
+    }else{return 0}
+}
+SOURCE
+"$work/seed/voiles" emit-c "$work/ordered.voil" > "$work/ordered.c"
+cat > "$work/host.c" <<'SOURCE'
+#include "seed_runtime.h"
+#include <string.h>
+extern int64_t voiles_seed_entry(SeedMachine *);
+static int64_t host(void *ctx,const char *op,const char *arg) {
+    if(!strcmp(op,"at")) return 1;
+    if(strcmp(op,"emit")) exit(99);
+    fputs(arg, stdout);
+    return ctx && !strcmp(arg,"A") ? INT64_MAX : 1;
+}
+int main(int argc,char **argv) {
+    SeedMachine s={.context=argc>1 ? argv[1] : NULL,.host=host};
+    return (int)voiles_seed_entry(&s);
+}
+SOURCE
+cc -std=c11 -O2 -I"$src" "$work/ordered.c" "$work/host.c" -o "$work/ordered"
+status=0
+"$work/ordered" > "$work/actual" || status=$?
+test "$status" -eq 3
+test "$(cat "$work/actual")" = ABC
+status=0
+"$work/ordered" overflow > "$work/actual" 2>"$work/err" || status=$?
+test "$status" -eq 1
+test "$(cat "$work/actual")" = AB
+test -s "$work/err"
