@@ -1,0 +1,30 @@
+/* 這個驅動只提供詞彙與發射動作；語法決策由 voiles 產物執行。 */
+#include "seed_support.h"
+#include "seed_runtime.h"
+
+extern int64_t voiles_seed_entry(SeedMachine *);
+static int64_t dispatch(void *context,const char *op,const char *arg) {
+    (void)context;
+    if(!strcmp(op,"at")) return at(arg);
+    if(!strcmp(op,"at_end")) return at_end();
+    if(!strcmp(op,"seed_term")) term(arg);
+    else if(!strcmp(op,"seed_add")) addition(arg);
+    else if(!strcmp(op,"seed_import")) import_host();
+    else if(!strcmp(op,"seed_function")) begin_function();
+    else if(!strcmp(op,"seed_open")) begin_body();
+    else if(!strcmp(op,"seed_close")) end_body();
+    else if(!strcmp(op,"seed_return")) begin_return();
+    else if(!strcmp(op,"seed_return_end")) end_return();
+    else if(!strcmp(op,"seed_if")) begin_if();
+    else if(!strcmp(op,"seed_compare")) comparison();
+    else if(!strcmp(op,"seed_branch")) branch();
+    else if(!strcmp(op,"seed_else")) alternative();
+    else if(!strcmp(op,"seed_end")) close_block();
+    else error("此階段無法執行該宿主操作");
+    return 0;
+}
+static void parse_program(void) {
+    SeedMachine s={.host=dispatch};
+    if(voiles_seed_entry(&s)!=0) error("種子解析失敗");
+}
+#include "seed_driver.h"

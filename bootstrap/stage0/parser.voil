@@ -1,0 +1,46 @@
+import host
+fn main()->int{
+    if(host.at("import") != 0){
+        return host.seed_import() + declarations()
+    }else{
+        return declarations()
+    }
+}
+fn declarations()->int{
+    if(host.at_end() != 0){
+        return 0
+    }else{
+        return host.seed_function() + body() + host.seed_end() + declarations()
+    }
+}
+fn body()->int{
+    return host.seed_open() + statement() + host.seed_close()
+}
+fn statement()->int{
+    if(host.at("return") != 0){
+        return host.seed_return() + host.seed_term("result") + result_tail() + host.seed_return_end()
+    }else{
+        return host.seed_if() + host.seed_term("left") + left_tail() + host.seed_compare() + host.seed_term("right") + right_tail() + host.seed_branch() + body() + host.seed_else() + body() + host.seed_end()
+    }
+}
+fn left_tail()->int{
+    if(host.at("+") != 0){
+        return host.seed_add("left") + left_tail()
+    }else{
+        return 0
+    }
+}
+fn right_tail()->int{
+    if(host.at("+") != 0){
+        return host.seed_add("right") + right_tail()
+    }else{
+        return 0
+    }
+}
+fn result_tail()->int{
+    if(host.at("+") != 0){
+        return host.seed_add("result") + result_tail()
+    }else{
+        return 0
+    }
+}

@@ -4,7 +4,9 @@ voiles 是採明確型別、所有權與借用規則的程式語言。主線可�
 
 ## 從主線建置並執行
 
-以下命令從儲存庫根目錄執行，需要 stable Rust。bootstrap 工具會建立新的輸出目錄。
+Linux 上執行 `sh tools/bootstrap-stage0.sh target/seed-cc`，即可從原始碼與系統 `cc` 建出小型 voiles 種子。產物 `target/seed-cc/voiles` 的 `emit-c` 接受種子子集，可重新編譯 `bootstrap/stage0/parser.voil`；普通程式的 `check/run/build/pack` 由完整 CLI 提供。
+
+以下命令從儲存庫根目錄執行，完整 CLI 目前需要系統 cc 與 stable Rust。bootstrap 工具會建立新的輸出目錄。
 
 ```sh
 python3 tools/bootstrap.py target/dev-cli

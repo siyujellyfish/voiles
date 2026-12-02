@@ -1,0 +1,22 @@
+/* 僅供首代建置；後續解析器由 parser.voil 產生。 */
+#include "seed_support.h"
+
+static void sum(const char *slot) {
+    term(slot);
+    while(at("+")) addition(slot);
+}
+static void body(void) {
+    begin_body();
+    if(at("return")) {
+        begin_return(); sum("result"); end_return();
+    } else {
+        begin_if(); sum("left"); comparison(); sum("right"); branch();
+        body(); alternative(); body(); close_block();
+    }
+    end_body();
+}
+static void parse_program(void) {
+    if(at("import")) import_host();
+    while(!at_end()) { begin_function(); body(); close_block(); }
+}
+#include "seed_driver.h"
