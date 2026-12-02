@@ -94,3 +94,34 @@ verify(cli, [
     (pair + 'fn main()->int{ var s:str = "*"\nreturn both(s,s.move()) }',"reject"),
     (pair + 'fn main()->int{ var s:str = "*"\nreturn both(s,s[0]="x") }',"reject"),
 ])
+
+
+# 同一原持有者的讀取、覆寫與移交依可達路徑核對。
+branch = ('fn main()->int{var owner:str = "21"\nvar n:int = 0\n'
+          'if (1 == FLAG){const alias:str = owner.borrow()\nn = alias.to_int()\n'
+          'owner = "42"} else {const alias:str = owner.borrow()\nn = alias.to_int()}\n'
+          'return owner.to_int()}')
+loop = ('fn main()->int{var owner:str = "20"\nconst alias:str = owner.borrow()\n'
+        'var n:int = 0\nwhile (n < 2){var before:int = alias.to_int()\n'
+        'owner = "21"\nn = n+1\nEXIT}\nreturn owner.to_int()}')
+verify(cli, [
+    (branch.replace("FLAG", "1"), 42),
+    (branch.replace("FLAG", "0"), 21),
+    (branch.replace("FLAG", "1").replace('owner = "42"', 'owner = "42"\nn = alias.to_int()'), "reject"),
+    (loop.replace("EXIT", "break"), 21),
+    (loop.replace("EXIT", "continue"), "reject"),
+    (loop.replace("EXIT", ""), "reject"),
+    (local('const a:str = owner.borrow()\nif (1 == 1){return a[0][0]} else {owner = "*"\nreturn owner[0][0]}'), 231),
+    (local('var n:int = 0\nwhile (n < 2){const a:str = owner.borrow()\nn = n + len(a)}\nreturn n'), 2),
+    (local('var n:int = 0\nif (1 == 1){const a:str = owner.borrow()\nvar x:str = a.move()}\nreturn n'), "reject"),
+    ('async fn job()->int{return 42}\n' + local('const a:str = owner.borrow()\nif (1 == 1){var n:int = await job()\nreturn len(a)}\nreturn 0'), "reject"),
+])
+
+verify(cli, [
+    (local('if (1 == 1){var a:str = owner.borrow()\na[0] = "*"}\nreturn owner[0][0]'), 42),
+    (local('if (1 == 1){var a:str = owner.borrow()\nconst b:str = owner.borrow()\nreturn len(a)}\nreturn 0'), "reject"),
+    (local('if (1 == 1){const a:str = owner.borrow()\nvar b:str = owner.borrow()\nreturn len(a)}\nreturn 0'), "reject"),
+    (local('if (1 == 1){const a:str = owner.borrow()\na[0] = "*"}\nreturn 0'), "reject"),
+    (local('if (1 == 1){var a:str = owner.borrow()\na = "*"}\nreturn 0'), "reject"),
+    (local('var n:int = 0\ntry{var a:str = owner.borrow()\nn = a.to_int()} except TypeConversationError{var b:str = owner.borrow()\nb[0] = "*"}\nreturn owner[0][0]'), 42),
+])

@@ -952,6 +952,52 @@ fn verify_local_text_loans(steps:&mut [Step],source:&Source)->Result<(),Diagnost
     Ok(())
 }
 
+// 以已降階的跳轉、回邊與處理臂求每個別名的可達使用點。
+fn verify_flow_text_loans(steps: &mut [Step], source: &Source) -> Result<(), Diagnostic> {
+    let loans: Vec<_> = steps.iter().enumerate().filter_map(|(i, step)| match &step.action {
+        Action::BorrowLocal { alias, owner, kind } => Some((i, alias.clone(), owner.clone(), *kind)),
+        _ => None,
+    }).collect();
+    if loans.is_empty() { return Ok(()); }
+    let mut predecessors = vec![Vec::new(); steps.len()];
+    for (i, step) in steps.iter().enumerate() {
+        let mut edge = |target: usize| {
+            if target < steps.len() { predecessors[target].push(i); }
+        };
+        match &step.action {
+            Action::Jump(target) => edge(*target),
+            Action::Unless(_, target) => { edge(*target); edge(i + 1); }
+            Action::Return(_) | Action::ReturnText(_) | Action::ReturnObject(_)
+                | Action::ReturnOptional(_) | Action::ReturnCollection(_) => (),
+            _ => edge(i + 1),
+        }
+        for handler in &step.handlers { edge(handler.target); }
+    }
+    for (declaration, alias, owner, kind) in loans {
+        let mut pending: Vec<_> = steps.iter().enumerate().filter_map(|(i, step)|
+            step.text_access.contains(&alias).then_some(i)).collect();
+        let mut live = vec![false; steps.len()];
+        while let Some(i) = pending.pop() {
+            if i == declaration || live[i] { continue; }
+            live[i] = true;
+            pending.extend_from_slice(&predecessors[i]);
+        }
+        for (i, step) in steps.iter_mut().enumerate() {
+            if live[i] {
+                let overlaps = matches!(&step.action, Action::BorrowLocal { owner: other, kind: new, .. }
+                    if other == &owner && (kind == BorrowKind::ExclusiveWrite || *new == BorrowKind::ExclusiveWrite));
+                if overlaps || step.text_access.contains(&owner) {
+                    return Err(problem(source, step.span, "區域字串仍有有效借用"));
+                }
+                step.active_view = true;
+            } else if predecessors[i].iter().any(|&p| live[p] || p == declaration) {
+                step.expire.push(alias.clone());
+            }
+        }
+    }
+    Ok(())
+}
+
 impl Program {
     pub(crate) fn prepare(text: &str) -> Result<Self, Diagnostic> {
         let source = Source::new(text.as_bytes().to_vec());
@@ -1476,8 +1522,10 @@ impl Program {
                 return Err(StrRuntimeError::ExecutionBudgetExhausted);
             }
             for alias in &step.expire {
-                let ticket=frame.text_tickets.remove(alias).ok_or(StrRuntimeError::OutstandingResource)?;
-                frame.text_loans.release(ticket).map_err(|_|StrRuntimeError::OutstandingResource)?;
+                // 合流點可能從未建立此票據的分支進入。
+                if let Some(ticket) = frame.text_tickets.remove(alias) {
+                    frame.text_loans.release(ticket).map_err(|_|StrRuntimeError::OutstandingResource)?;
+                }
             }
             let outcome = (|| -> Result<Option<CallResult>, StrRuntimeError> {
             match &step.action {

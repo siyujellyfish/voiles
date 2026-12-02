@@ -49,6 +49,8 @@ struct Builder<'a,'b> {
     /// 仍持有字串資源的區域槽。if 兩臂各自快照後只允許所有可達路徑
     /// 都保留的持有者通過合流；while 另要求每輪出口恢復入口集合。
     texts: std::cell::RefCell<BTreeSet<String>>,
+    text_aliases: HashMap<String, Binding>,
+    text_access: std::cell::RefCell<Vec<String>>,
     views: BTreeSet<String>,
     storage: Vec<Storage>,
     borrowed: Vec<String>,
@@ -61,7 +63,8 @@ pub(super) fn lower(lower: &Lower<'_>, function: &Function, module: usize) -> Re
         scopes: vec![HashMap::new()], loops: Vec::new(), move_floor: 0,
         restored_texts: Vec::new(), uninitialized: BTreeSet::new(), next_slot: 0,
         candidate_sites: HashMap::new(), containers: Default::default(),
-        texts: Default::default(), views: BTreeSet::new(), storage: Vec::new(),
+        texts: Default::default(), text_aliases: HashMap::new(),
+        text_access: Default::default(), views: BTreeSet::new(), storage: Vec::new(),
         borrowed: Vec::new(), flags: Default::default(), narrowed: Default::default() };
     for p in &function.params {
         if stored_type(&p.ty) {
@@ -76,6 +79,7 @@ pub(super) fn lower(lower: &Lower<'_>, function: &Function, module: usize) -> Re
     if !builder.block(&function.body.statements, false)? {
         return Err(problem(lower.source,(function.start,function.end),"函式並非所有路徑皆明確返回"));
     }
+    verify_flow_text_loans(&mut builder.body, lower.source)?;
     Ok(builder.body)
 }
 
@@ -85,8 +89,13 @@ impl Builder<'_, '_> {
     }
 
     fn readable(&self, name: &str) -> Option<&Binding> {
-        self.binding(name).filter(|binding| !self.uninitialized.contains(&binding.slot)
-            && (binding.ty != "str" || self.texts.borrow().contains(&binding.slot)))
+        let binding = self.binding(name)?;
+        if self.uninitialized.contains(&binding.slot) { return None; }
+        if binding.ty != "str" { return Some(binding); }
+        let source = self.text_aliases.get(&binding.slot).unwrap_or(binding);
+        if !self.texts.borrow().contains(&source.slot) { return None; }
+        self.text_access.borrow_mut().push(binding.slot.clone());
+        Some(source)
     }
 
     // 只有仍可走到合流處的路徑會限制後面的讀取。
@@ -366,6 +375,7 @@ impl Builder<'_, '_> {
                 };
                 if binding.ty!="str" || self.views.contains(&binding.slot)
                     || !self.texts.borrow_mut().remove(&binding.slot) {return None;}
+                self.text_access.borrow_mut().push(binding.slot.clone());
                 Some(LocalText::Move(binding.slot.clone()))
             }
             TermKind::Literal("formatted")=>self.formatted(t),
@@ -528,7 +538,7 @@ impl Builder<'_, '_> {
         let (key_type, value_type) = element_type(&binding.ty)?;
         let key = if key_type == "str" {
             if let TermKind::Name(n)=&selector.kind {
-                let source=self.binding(n)?;
+                let source=self.readable(n)?;
                 if source.ty!="str" || self.views.contains(&source.slot) {return None;}
                 ContainerKey::NamedText(source.slot.clone())
             } else {
@@ -575,7 +585,7 @@ impl Builder<'_, '_> {
 
     fn step(&mut self, s:&Stmt, action:Action) -> usize {
         let at=self.body.len();
-        self.body.push(Step{text_access:vec![],expire:vec![],active_view:!self.borrowed.is_empty(),handlers:vec![],module:self.module,span:(s.start,s.end),action});
+        self.body.push(Step{text_access:self.text_access.take(),expire:vec![],active_view:!self.borrowed.is_empty(),handlers:vec![],module:self.module,span:(s.start,s.end),action});
         at
     }
     fn patch(&mut self, at:usize, to:usize) {
@@ -603,6 +613,23 @@ impl Builder<'_, '_> {
                 StmtKind::Declare(d) => {
                     if self.scopes.last().unwrap().contains_key(&d.name) { return Err(err("重複區域宣告")); }
                     if d.ty=="str" {
+                        if let Some(Term { kind: TermKind::Borrow(name), .. }) = &d.initializer {
+                            let owner = self.binding(name).filter(|b| b.ty == "str"
+                                && self.texts.borrow().contains(&b.slot))
+                                .ok_or_else(||err("字串借用需要存活的原持有者"))?;
+                            if d.mutable && !owner.mutable { return Err(err("獨占借用需要可變持有者")); }
+                            let mut view = owner.clone();
+                            view.mutable = d.mutable;
+                            let alias = format!("@{}", self.next_slot);
+                            self.next_slot += 1;
+                            self.scopes.last_mut().unwrap().insert(d.name.clone(),
+                                Binding { slot:alias.clone(), ty:d.ty.clone(), mutable:false });
+                            let owner_slot = view.slot.clone();
+                            self.text_aliases.insert(alias.clone(), view);
+                            let kind = if d.mutable { BorrowKind::ExclusiveWrite } else { BorrowKind::SharedRead };
+                            self.step(s, Action::BorrowLocal { alias, owner:owner_slot, kind });
+                            continue;
+                        }
                         let value=d.initializer.as_ref().and_then(|t|if !d.mutable && matches!(t.kind,TermKind::Literal("template")) {
                             self.formatted(t)
                         } else {self.text(t)}).ok_or_else(||err("需要可獨立持有的字串"))?;
@@ -699,6 +726,7 @@ impl Builder<'_, '_> {
                         }
                         let value=self.text(&a.expression).ok_or_else(||err("需要字串右值"))?;
                         let target=b.slot.clone();
+                        self.text_access.borrow_mut().push(target.clone());
                         self.texts.borrow_mut().insert(target.clone());
                         self.step(s,Action::StoreText{target,declaration:None,value});
                         continue;
