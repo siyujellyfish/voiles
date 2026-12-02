@@ -8,6 +8,23 @@ static int64_t dispatch(void *context,const char *op,const char *arg) {
     (void)context;
     if(!strcmp(op,"at")) return at(arg);
     if(!strcmp(op,"at_end")) return at_end();
+    static size_t bases[192];
+    static unsigned depth;
+    if(!strcmp(op,"at_int_local")) return at("var") || at("const");
+    if(!strcmp(op,"int_local_start")) {begin_local();return 0;}
+    if(!strcmp(op,"int_local_finish")) {end_local();return 0;}
+    if(!strcmp(op,"value")) {local_value(name());return 0;}
+    if(!strcmp(op,"if_scope_start")) {
+        if(depth>=192) error("種子分支過深");
+        bases[depth++]=locals.count; return 0;
+    }
+    if(!strcmp(op,"if_scope_else") || !strcmp(op,"if_scope_finish")) {
+        if(!depth) error("分支缺少作用域");
+        locals.count=bases[depth-1];
+        if(!strcmp(op,"if_scope_finish")) --depth;
+        return 0;
+    }
+    if(!strcmp(op,"finish_function")) {locals.count=0;return 0;}
     if(!strcmp(op,"at_integer")) {space(); return digit(*cursor);}
     if(!strcmp(op,"at_call")) {
         space();
@@ -46,8 +63,7 @@ static int64_t dispatch(void *context,const char *op,const char *arg) {
         if(digit(*cursor)) atom();
         else string_literal();
     } else if(!strcmp(op,"return_start")) fputs("Ok(",out);
-    else if(strcmp(op,"finish_names") && strcmp(op,"finish_function") && strcmp(op,"finish_call")
-            && strcmp(op,"if_scope_start") && strcmp(op,"if_scope_else") && strcmp(op,"if_scope_finish"))
+    else if(strcmp(op,"finish_names") && strcmp(op,"finish_call"))
         error("初始編譯器宿主尚未支援此操作");
     return 0;
 }

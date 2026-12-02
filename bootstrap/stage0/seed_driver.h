@@ -10,6 +10,10 @@ static char *load(const char *path) {
     data[size]=0; return data;
 }
 int main(int argc,char **argv) {
+#ifdef VOILES_SEED_NATIVE_BUILD
+    if(argc==5 && (!strcmp(argv[1],"build") || !strcmp(argv[1],"pack")) && !strcmp(argv[3],"-o"))
+        return native_build(argv[2],argv[4],!strcmp(argv[1],"pack"));
+#endif
     if(argc!=3 || (strcmp(argv[1],"emit-c") && strcmp(argv[1],"emit-rust"))) {
         fputs("用法：voiles-seed emit-c|emit-rust 檔案.voil\n",stderr); return 2;
     }
@@ -40,6 +44,6 @@ int main(int argc,char **argv) {
         else puts("int main(void) { SeedMachine s={0}; return (uint8_t)v_main(&s,0); }");
     }
     int failed=fflush(stdout)!=0;
-    fclose(out); free(calls.items); free(functions.items); free(data);
+    fclose(out); free(locals.items); free(calls.items); free(functions.items); free(data);
     return failed;
 }

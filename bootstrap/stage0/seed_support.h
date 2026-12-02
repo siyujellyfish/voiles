@@ -10,7 +10,9 @@ typedef struct { Span *items; size_t count, capacity; } Names;
 static const char *file, *source, *cursor;
 static int rust, host_imported;
 static FILE *out;
-static Names functions, calls;
+static Names functions, calls, locals;
+static Span pending_local;
+static size_t scope_base[192];
 
 static inline void error(const char *reason) {
     size_t line=1, column=1;
@@ -104,6 +106,37 @@ static inline void string_literal(void) {
         }
     }
 }
+static inline int starts(const char *token) {
+    const char *saved=cursor;
+    int match=take(token);
+    cursor=saved;
+    return match;
+}
+static inline void local_value(Span n) {
+    for(size_t i=0;i<locals.count;i++) {
+        if(same(locals.items[i],n)) {
+            if(rust) { fputs("v_",out); write_span(n); }
+            else fprintf(out,"local_%zu",i);
+            return;
+        }
+    }
+    error("未知或未初始化的區域名稱");
+}
+static inline void begin_local(void) {
+    int mutable=take("var");
+    if(!mutable) expect("const");
+    pending_local=name();
+    if(contains(&locals,pending_local)) error("重複區域名稱");
+    expect(":"); expect("int"); expect("=");
+    if(rust) {
+        fputs(mutable?"let mut v_":"let v_",out); write_span(pending_local); fputs(": i64 = ",out);
+    } else fprintf(out,"int64_t local_%zu; {\n",locals.count);
+}
+static inline void end_local(void) {
+    if(rust) fputs(";\n",out);
+    else fprintf(out,"local_%zu = init; }\n",locals.count);
+    append(&locals,pending_local);
+}
 static inline void atom(void) {
     space();
     if(digit(*cursor)) {
@@ -125,19 +158,15 @@ static inline void atom(void) {
         fputs(rust?"(":"\",",out);
         if(arity) string_literal(); else if(!rust) fputs("NULL",out);
         expect(")"); fputs(rust?")?":")",out);
-    } else {
+    } else if(!starts("(")) local_value(n);
+    else {
         expect("("); expect(")"); append(&calls,n);
         fputs("v_",out); write_span(n);
         fputs(rust?"(s, depth + 1)?":"(s, depth + 1)",out);
     }
 }
 
-static inline int at(const char *token) {
-    const char *saved=cursor;
-    int result=take(token);
-    cursor=saved;
-    return result;
-}
+static inline int at(const char *token) { return starts(token); }
 static inline int at_end(void) { space(); return !*cursor; }
 static inline void import_host(void) { expect("import"); expect("host"); host_imported=1; }
 static inline void begin_function(void) {
@@ -150,7 +179,7 @@ static inline void begin_function(void) {
               "(SeedMachine *s, unsigned depth) {\nseed_enter(s, depth);\n",out);
 }
 static inline void check_slot(const char *local) {
-    if(!local || (strcmp(local,"left") && strcmp(local,"right") && strcmp(local,"result")))
+    if(!local || (strcmp(local,"left") && strcmp(local,"right") && strcmp(local,"result") && strcmp(local,"init")))
         error("無效種子暫存名稱");
 }
 static inline void term(const char *local) {
@@ -169,11 +198,11 @@ static const char *comparison_op[192];
 static unsigned nesting;
 static inline void begin_body(void) {
     if(nesting==192) error("種子解析巢狀過深");
-    comparison_op[nesting++]=NULL; expect("{");
+    scope_base[nesting]=locals.count; comparison_op[nesting++]=NULL; expect("{");
 }
 static inline void end_body(void) {
     if(!nesting) error("種子區塊邊界錯誤");
-    --nesting; expect("}");
+    locals.count=scope_base[--nesting]; expect("}");
 }
 static inline void begin_return(void) { expect("return"); if(rust) fputs("Ok(",out); }
 static inline void end_return(void) { fputs(rust?")\n":"return result;\n",out); }

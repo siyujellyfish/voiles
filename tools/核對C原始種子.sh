@@ -74,3 +74,26 @@ status=0
 test "$status" -eq 1
 test "$(cat "$work/actual")" = AB
 test -s "$work/err"
+
+for mode in build pack; do
+    exe="$work/$mode 結果"
+    "$work/seed/voiles" "$mode" "$work/changed.voil" -o "$exe"
+    status=0
+    "$exe" || status=$?
+    test "$status" -eq 43
+    if "$work/seed/voiles" "$mode" "$work/app.voil" -o "$exe" 2>"$work/err"; then exit 1; fi
+    status=0
+    "$exe" || status=$?
+    test "$status" -eq 43
+    if "$work/seed/voiles" "$mode" "$work/bad.voil" -o "$work/invalid" 2>"$work/err"; then exit 1; fi
+    test ! -e "$work/invalid"
+done
+
+example="$root/examples/入門/基本加法.voil"
+"$work/seed/voiles" emit-rust "$example" > "$work/small.rs"
+"$work/seed/compiler" emit-rust "$example" > "$work/full.rs"
+cmp "$work/small.rs" "$work/full.rs"
+"$work/seed/voiles" pack "$example" -o "$work/intro"
+status=0
+"$work/intro" || status=$?
+test "$status" -eq 5

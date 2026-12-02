@@ -25,7 +25,7 @@ for generation in 1 2; do
     dir=$work/$generation
     mkdir "$dir"
     "$previous" emit-c "$src/parser.voil" > "$dir/parser.c"
-    cc -std=c11 -O2 -Wall -Wextra -Werror -I"$src" "$dir/parser.c" "$src/stage.c" -o "$dir/voiles"
+    (cd "$dir" && cc -std=c11 -O2 -Wall -Wextra -Werror -I"$src" parser.c "$src/stage.c" -o voiles)
     previous=$dir/voiles
 done
 cmp "$work/1/parser.c" "$work/2/parser.c"
@@ -35,5 +35,6 @@ cc -std=c11 -O2 -Wall -Wextra -Werror -I"$src" "$work/compiler.c" "$src/compiler
 "$work/compiler" emit-rust "$root/bootstrap/compiler.voil" > "$work/from-compiler.rs"
 "$previous" emit-rust "$root/bootstrap/compiler.voil" > "$work/from-seed.rs"
 cmp "$work/from-compiler.rs" "$work/from-seed.rs"
-mv "$work/compiler" "$out/compiler"
-mv "$work/2/voiles" "$out/voiles" || { rm -f -- "$out/compiler"; exit 1; }
+cp "$src/seed_runtime.h" "$out/seed_runtime.h"
+mv "$work/compiler" "$out/compiler" || { rm -f -- "$out/seed_runtime.h"; exit 1; }
+mv "$work/2/voiles" "$out/voiles" || { rm -f -- "$out/compiler" "$out/seed_runtime.h"; exit 1; }

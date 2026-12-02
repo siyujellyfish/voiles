@@ -7,6 +7,7 @@ static void sum(const char *slot) {
 }
 static void body(void) {
     begin_body();
+    while(at("var") || at("const")) { begin_local(); sum("init"); end_local(); }
     if(at("return")) {
         begin_return(); sum("result"); end_return();
     } else {
