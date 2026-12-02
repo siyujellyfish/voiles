@@ -13,12 +13,12 @@ pub(crate) enum ModuleError {
     Cycle { path: PathBuf, span: crate::SourceSpan, chain: Vec<PathBuf> },
 }
 
-pub(in crate::struct_stage) struct Import {
-    module: String,
-    member: Option<String>,
-    local: String,
-    start: usize,
-    end: usize,
+pub(crate) struct Import {
+    pub(crate) module: String,
+    pub(crate) member: Option<String>,
+    pub(crate) local: String,
+    pub(crate) start: usize,
+    pub(crate) end: usize,
 }
 
 fn word<const PUBLIC:bool>(parser: &LanguageParser<'_,PUBLIC>, word: &str) -> bool {
@@ -39,6 +39,17 @@ pub(in crate::struct_stage) fn parse_import<const PUBLIC:bool>(parser: &mut Lang
         (first.clone(), None, first)
     };
     Ok(Import { module, member, local, start, end: parser.tokens[parser.cursor-1].end })
+}
+
+pub(crate) fn leading_imports(source: &Source, tokens: &[Token]) -> Result<Vec<Import>, Diagnostic> {
+    let mut parser = LanguageParser::<true> { source, tokens, cursor: 0 };
+    let mut imports = Vec::new();
+    parser.lines();
+    while parser.keyword("import") {
+        imports.push(parse_import(&mut parser)?);
+        parser.lines();
+    }
+    Ok(imports)
 }
 
 /// 名稱的可見性由定義模組與宣告種類決定。

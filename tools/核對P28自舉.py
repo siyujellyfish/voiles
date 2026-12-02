@@ -2687,6 +2687,38 @@ fn main(){
         assert invoke(next_stage, mode, entry_module, "-o", output) == (0, "", "")
         assert invoke(output) == (42, "", "")
 
+    module.write_text('fn add(a:int,b:int)->int{return a+b}\nfn make()->str{return "40"}\n'
+                      'fn _hidden()->int{return 7}', encoding="utf-8")
+    imports = "import add from math as combine\nimport make from math as label\n"
+    aliased = imports + 'fn main()->int{const t:str = label()\nreturn combine(b=t.to_int(),a=2)}'
+    entry_module.write_text(aliased, encoding="utf-8")
+    outputs = [invoke(cli, "bootstrap-project", entry_module) for cli in (seed, stage, next_stage)]
+    assert outputs[0] == outputs[1] == outputs[2], outputs
+    code, generated, diagnostic = outputs[0]
+    assert code == 0 and not diagnostic and "v_math_add" in generated, outputs[0]
+    rust_source.write_text(
+        "type R=Result<i64,Fault>; enum Fault{Overflow,Conversion} struct Machine; "
+        "impl Machine{fn enter(&mut self,_:usize)->Result<(),Fault>{Ok(())}}\n"
+        + generated + "fn main(){std::process::exit(v_main(&mut Machine,0).unwrap_or(1) as i32)}",
+        encoding="utf-8")
+    subprocess.run(["rustc", "--edition=2021", rust_source, "-o", native], check=True)
+    assert invoke(native) == (42, "", "")
+    from m7_public_cases import verify
+    verify(next_stage, [(aliased, 42)], {"math.voil":module.read_text(encoding="utf-8")})
+    for program in [
+        imports + "fn main()->int{return math.add(2,40)}",
+        imports + "fn combine()->int{return 42}\nfn main()->int{return 42}",
+        imports + "import math\nimport math\nfn main()->int{return 42}",
+        "import _hidden from math as reader\nfn main()->int{return 42}",
+        "import missing from math as reader\nfn main()->int{return 42}",
+        "import add from math\nfn main()->int{return 42}",
+    ]:
+        entry_module.write_text(program, encoding="utf-8")
+        for cli in (seed, stage, next_stage):
+            code, output, error = invoke(cli, "bootstrap-project", entry_module)
+            assert code == 1 and not output and error, (program, code, output, error)
+        assert invoke(next_stage, "check", entry_module)[0] == 1, program
+
     invalid_str_return_parameters = (
         ('fn main()->int{var raw:str = "42"\n'
          'var result:str = identity(raw)\nreturn result.to_int()}\n'
