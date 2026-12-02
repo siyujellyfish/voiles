@@ -89,7 +89,8 @@ struct Machine {
     pending_parameter: Option<String>,
     module: Option<String>,
     imports: BTreeSet<String>,
-    allowed_imports: BTreeSet<String>,
+    import_headers: BTreeMap<usize, crate::struct_stage::modules::Import>,
+    imported_functions: BTreeMap<String, (String, String)>,
     external_functions: BTreeMap<(String, String), FunctionSignature>,
     structures: BTreeMap<String, Vec<(String, i64)>>,
     current_structure: Option<String>,
@@ -515,7 +516,7 @@ impl Machine {
             && self.tokens.get(self.cursor + 4).is_some_and(|t| t.kind == TokenKind::Symbol(']'))))
     }
     fn at_len(&self) -> R {
-        Ok(i64::from(self.matched_width("len") != 0
+        Ok(i64::from(!self.imported_functions.contains_key("len") && self.matched_width("len") != 0
             && self.tokens.get(self.cursor + 1).is_some_and(|t| t.kind == TokenKind::Symbol('('))
             && self.tokens.get(self.cursor + 2).is_some_and(|t| matches!(t.kind, TokenKind::Name(_)))
             && self.tokens.get(self.cursor + 3).is_some_and(|t| t.kind == TokenKind::Symbol(')'))))
@@ -565,6 +566,9 @@ impl Machine {
     }
     fn structure(&mut self) -> R {
         let name = self.take_name()?;
+        if self.imports.contains(&name) || self.imported_functions.contains_key(&name) {
+            return Err(Fault::Syntax(format!("匯入名稱已宣告 {name}")));
+        }
         if self.structures.contains_key(&name) { return Err(Fault::Syntax(format!("重複結構 {name}"))); }
         self.structures.insert(name.clone(), Vec::new());
         self.current_structure = Some(name.clone());
@@ -599,19 +603,34 @@ impl Machine {
         Ok(0)
     }
     fn module_import(&mut self) -> R {
-        let name = self.take_name()?;
         if self.module.is_none() {
-            if name != "host" { return Err(Fault::Syntax("種子來源只能匯入 host".into())); }
-        } else if !self.allowed_imports.contains(&name) {
-            return Err(Fault::Syntax(format!("未知模組 {name}")));
+            self.expect("host")?;
+            if !self.imports.insert("host".into()) { return Err(Fault::Syntax("重複匯入 host".into())); }
+            return Ok(0);
         }
-        if !self.imports.insert(name.clone()) {
-            return Err(Fault::Syntax(format!("重複匯入 {name}")));
+        let start = self.tokens[self.cursor - 1].start;
+        let header = self.import_headers.remove(&start)
+            .ok_or_else(|| Fault::Syntax("缺少已解析的匯入宣告".into()))?;
+        if self.imports.contains(&header.local) || self.imported_functions.contains_key(&header.local) {
+            return Err(Fault::Syntax(format!("重複匯入 {}", header.local)));
         }
+        if let Some(member) = header.member {
+            let key = (header.module, member);
+            if !self.external_functions.contains_key(&key) {
+                return Err(Fault::Syntax(format!("找不到可匯入的公開函式 {}.{}", key.0, key.1)));
+            }
+            self.imported_functions.insert(header.local, key);
+        } else {
+            self.imports.insert(header.local);
+        }
+        self.cursor += self.tokens[self.cursor..].partition_point(|t| t.start < header.end);
         Ok(0)
     }
     fn function(&mut self) -> R {
         let name = self.take_name()?;
+        if self.imports.contains(&name) || self.imported_functions.contains_key(&name) {
+            return Err(Fault::Syntax(format!("匯入名稱已宣告 {name}")));
+        }
         if self.functions.contains_key(&name) {
             return Err(Fault::Syntax(format!("重複函式 {name}")));
         }
@@ -1237,7 +1256,10 @@ impl Machine {
         if self.matched_width(".") != 0 {
             self.expect(".")?;
             let member = self.take_name()?;
+            if !self.imports.contains(&name) { return Err(Fault::Syntax(format!("未匯入模組 {name}"))); }
             Ok(format!("{name}.{member}"))
+        } else if let Some((module, member)) = self.imported_functions.get(&name) {
+            Ok(format!("{module}.{member}"))
         } else {
             Ok(name)
         }
@@ -2123,12 +2145,18 @@ impl Machine {
     fn call(&mut self) -> R {
         let name = self.take_name()?;
         let index = self.calls.len();
-        self.calls.push((None, name.clone(), 0, Vec::new()));
         self.call_stack.push(index);
-        self.emit_name(&name)
+        if let Some((module, member)) = self.imported_functions.get(&name) {
+            self.calls.push((Some(module.clone()), member.clone(), 0, Vec::new()));
+            self.emit(&format!("v_{module}_{member}"))
+        } else {
+            self.calls.push((None, name.clone(), 0, Vec::new()));
+            self.emit_name(&name)
+        }
     }
     fn module_call(&mut self) -> R {
         let module = self.take_name()?;
+        if !self.imports.contains(&module) { return Err(Fault::Syntax(format!("未匯入模組 {module}"))); }
         self.expect(".")?;
         let name = self.take_name()?;
         let index = self.calls.len();
@@ -2235,9 +2263,6 @@ impl Machine {
     }
     fn factory_signature(&self, name: &str) -> Result<(&Vec<String>, &Vec<String>, &String), Fault> {
         if let Some((module, member)) = name.split_once('.') {
-                if !self.imports.contains(module) {
-                    return Err(Fault::Syntax(format!("未匯入模組 {module}")));
-                }
                 let signature = self.external_functions.get(&(module.to_owned(), member.to_owned()))
                     .ok_or_else(|| Fault::Syntax(format!("未知模組函式 {name}")))?;
                 Ok((&signature.param_names, &signature.param_kinds, &signature.return_kind))
@@ -2268,9 +2293,6 @@ impl Machine {
         let mut output_patches: Vec<(usize, String)> = Vec::new();
         for (call_index, (module, name, actual, actual_kinds)) in self.calls.iter().enumerate() {
             let expected = if let Some(module) = module {
-                if !self.imports.contains(module) {
-                    return Err(Fault::Syntax(format!("未匯入模組 {module}")));
-                }
                 self.external_functions.get(&(module.clone(), name.clone()))
                     .map(|signature| signature.param_kinds.len())
             } else {
@@ -2488,12 +2510,13 @@ pub fn compile_bootstrap_project(entry: &Path) -> Result<String, String> {
         if let Some(d) = source.lexical_diagnostics().first() { return Err(format!("{}：{}", path.display(), d.message)); }
         let scanned = lexer::scan(&source);
         if let Some(d) = scanned.diagnostics.first() { return Err(format!("{}：{}", path.display(), d.message)); }
-        let imports = module_imports(&path, &scanned.tokens)?;
+        let imports = crate::struct_stage::modules::leading_imports(&source, &scanned.tokens)
+            .map_err(|d| format!("{}：{}", path.display(), d.message))?;
         for imported in &imports {
-            visit(root.join(format!("{imported}.voil")), root, visiting, done, signatures, output)?;
+            visit(root.join(format!("{}.voil", imported.module)), root, visiting, done, signatures, output)?;
         }
         let (generated, local) = compile_tokens_in_module(&path, &source, scanned.tokens,
-            module.clone(), imports.into_iter().collect(), signatures.clone())?;
+            module.clone(), imports.into_iter().map(|item| (item.start, item)).collect(), signatures.clone())?;
         output.push_str(&generated);
         for (name, signature) in local {
             if !name.starts_with('_') { signatures.insert((module.clone(), name), signature); }
@@ -2517,21 +2540,6 @@ pub fn compile_bootstrap_project(entry: &Path) -> Result<String, String> {
 fn is_module_name(name: &str) -> bool {
     name.as_bytes().first().is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-}
-
-fn module_imports(path: &Path, tokens: &[Token]) -> Result<Vec<String>, String> {
-    let filtered: Vec<_> = tokens.iter().filter(|t| !matches!(t.kind, TokenKind::Newline)).collect();
-    let mut cursor = 0;
-    let mut imports = Vec::new();
-    while filtered.get(cursor).is_some_and(|t| matches!(&t.kind, TokenKind::Keyword(k) if k == "import")) {
-        cursor += 1;
-        let Some(Token {kind: TokenKind::Name(name), ..}) = filtered.get(cursor).map(|t| *t) else {
-            return Err(format!("{}：import 後需要模組名稱", path.display()));
-        };
-        imports.push(name.clone());
-        cursor += 1;
-    }
-    Ok(imports)
 }
 
 /// 自舉時由上一代的公開 run 入口執行 scanner.voil。Rust 只從已定位的
@@ -2585,18 +2593,18 @@ pub fn compile_bootstrap_tokens(path: &Path, rows: &str) -> Result<String, Strin
 }
 
 fn compile_tokens(path: &Path, source: &Source, tokens: Vec<Token>) -> Result<String,String> {
-    compile_tokens_with_context(path, source, tokens, None, BTreeSet::new(), BTreeMap::new())
+    compile_tokens_with_context(path, source, tokens, None, BTreeMap::new(), BTreeMap::new())
         .map(|(output, _)| output)
 }
 
 fn compile_tokens_in_module(path: &Path, source: &Source, tokens: Vec<Token>, module: String,
-    imports: BTreeSet<String>, external_functions: BTreeMap<(String, String), FunctionSignature>)
+    imports: BTreeMap<usize, crate::struct_stage::modules::Import>, external_functions: BTreeMap<(String, String), FunctionSignature>)
     -> Result<(String, BTreeMap<String, FunctionSignature>), String> {
     compile_tokens_with_context(path, source, tokens, Some(module), imports, external_functions)
 }
 
 fn compile_tokens_with_context(path: &Path, source: &Source, tokens: Vec<Token>, module: Option<String>,
-    allowed_imports: BTreeSet<String>, external_functions: BTreeMap<(String, String), FunctionSignature>)
+    import_headers: BTreeMap<usize, crate::struct_stage::modules::Import>, external_functions: BTreeMap<(String, String), FunctionSignature>)
     -> Result<(String, BTreeMap<String, FunctionSignature>), String> {
     let mut machine = Machine {
         tokens: tokens.into_iter().filter(|t| !matches!(t.kind, TokenKind::Newline)).collect(),
@@ -2606,7 +2614,7 @@ fn compile_tokens_with_context(path: &Path, source: &Source, tokens: Vec<Token>,
         str_factory_calls: Vec::new(), str_factory_depth: 0, current_function: None,
         calls: Vec::new(), call_stack: Vec::new(), call_argument_uses: BTreeMap::new(),
         pending_parameter: None,
-        module, imports: BTreeSet::new(), allowed_imports, external_functions,
+        module, imports: BTreeSet::new(), import_headers, imported_functions: BTreeMap::new(), external_functions,
         structures: BTreeMap::new(), current_structure: None, pending_field: None,
         locals: BTreeMap::new(), alias_last_use: BTreeMap::new(), pending_local: None, pending_int_local: None,
         pending_int_assignment: None, pending_constructor: None,
