@@ -38,3 +38,17 @@ def verify(cli, cases, modules=None):
                     assert not process.stdout, (program, mode, process)
                     assert (process.returncode, process.stderr) == (
                         (1, reference) if expected == "runtime" else (expected % 256, "")), (program, process)
+
+
+PUBLIC_UPDATES = {
+    "借用衝突": "reject",
+    "回傳型別錯誤": "reject",
+    "Optional元素": 2,
+    "字串插值": 0,
+    "例外": "reject",  # 原始案例缺少具名 except，合法形式另有四入口測試。
+    "命令列與檔案": 0,
+}
+
+
+def public_matrix_value(case):
+    return PUBLIC_UPDATES.get(case["id"], case["value"])

@@ -77,8 +77,8 @@ fn body()->int{
 }
 
 fn statement()->int{
-    if (host.at_empty_int_local() != 0) {
-        return host.empty_int_local() + statement()
+    if (host.at_simple_local() != 0) {
+        return host.simple_local() + statement()
     } else {
         if (host.at_int_local() != 0) {
             return host.int_local_start() + expression() + host.int_local_finish() + statement()
@@ -148,8 +148,8 @@ fn try_flow_body()->int{
     if (host.at("}") != 0) {
         return 0
     } else {
-        if (host.at_empty_int_local() != 0) {
-            return host.empty_int_local() + try_flow_body()
+        if (host.at_simple_local() != 0) {
+            return host.simple_local() + try_flow_body()
         } else {
             if (host.at_int_local() != 0) {
                 return host.int_local_start() + expression() + host.int_local_finish() + try_flow_body()
@@ -220,8 +220,8 @@ fn match_arm_body()->int{
     if (host.at("}") != 0) {
         return 0
     } else {
-        if (host.at_empty_int_local() != 0) {
-            return host.empty_int_local() + match_arm_body()
+        if (host.at_simple_local() != 0) {
+            return host.simple_local() + match_arm_body()
         } else {
             if (host.at_int_local() != 0) {
                 return host.int_local_start() + expression() + host.int_local_finish() + match_arm_body()
@@ -429,10 +429,18 @@ fn control()->int{
         return while_block() + statement()
     } else {
         if (host.if_has_continuation() != 0) {
-            return condition() + host.if_flow_scope_start() + host.expect("{") + if_flow_body() + host.expect("}") + host.expect("else") + host.if_scope_else() + host.emit("} else {\n") + host.expect("{") + if_flow_body() + host.expect("}") + host.if_scope_finish() + host.emit("}\n") + statement()
+            return condition() + host.if_flow_scope_start() + host.expect("{") + if_flow_body() + host.expect("}") + if_flow_else() + host.if_scope_finish() + host.emit("}\n") + statement()
         } else {
             return condition() + host.if_scope_start() + body() + host.expect("else") + host.if_scope_else() + host.emit("} else {\n") + body() + host.if_scope_finish() + host.emit("}\n")
         }
+    }
+}
+
+fn if_flow_else()->int{
+    if (host.at("else") != 0) {
+        return host.expect("else") + host.if_scope_else() + host.emit("} else {\n") + host.expect("{") + if_flow_body() + host.expect("}")
+    } else {
+        return host.if_scope_else()
     }
 }
 
@@ -449,8 +457,8 @@ fn if_flow_body()->int{
 }
 
 fn if_flow_declarations()->int{
-    if (host.at_empty_int_local() != 0) {
-        return host.empty_int_local() + if_flow_body()
+    if (host.at_simple_local() != 0) {
+        return host.simple_local() + if_flow_body()
     } else {
         if (host.at_int_local() != 0) {
             return host.int_local_start() + expression() + host.int_local_finish() + if_flow_body()
@@ -488,8 +496,8 @@ fn actions()->int{
     if (host.at("}") != 0) {
         return 0
     } else {
-        if (host.at_empty_int_local() != 0) {
-            return host.empty_int_local() + actions()
+        if (host.at_simple_local() != 0) {
+            return host.simple_local() + actions()
         } else {
             if (host.at_int_local() != 0) {
                 return host.int_local_start() + expression() + host.int_local_finish() + actions()
@@ -529,7 +537,15 @@ fn actions()->int{
 }
 
 fn comparison()->int{
-    return host.expect("(") + expression() + relation() + expression() + host.expect(")") + host.emit(" {\n")
+    return host.expect("(") + condition_value() + host.expect(")") + host.emit(" {\n")
+}
+
+fn condition_value()->int{
+    if (host.at_bool_value() != 0) {
+        return host.bool_value()
+    } else {
+        return expression() + relation() + expression()
+    }
 }
 
 fn relation()->int{
