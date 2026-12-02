@@ -433,11 +433,15 @@ fn control()->int{
         return while_block() + statement()
     } else {
         if (host.if_has_continuation() != 0) {
-            return condition() + host.if_flow_scope_start() + host.expect("{") + if_flow_body() + host.expect("}") + if_flow_else() + host.if_scope_finish() + host.emit("}\n") + statement()
+            return continuing_if() + statement()
         } else {
             return condition() + host.if_scope_start() + body() + host.expect("else") + host.if_scope_else() + host.emit("} else {\n") + body() + host.if_scope_finish() + host.emit("}\n")
         }
     }
+}
+
+fn continuing_if()->int{
+    return condition() + host.if_flow_scope_start() + host.expect("{") + if_flow_body() + host.expect("}") + if_flow_else() + host.if_scope_finish() + host.emit("}\n")
 }
 
 fn if_flow_else()->int{
@@ -456,7 +460,11 @@ fn if_flow_body()->int{
             return host.if_flow_return() + host.expect("return") + host.emit("Ok(") + return_value() + host.emit(")\n")
         }
     } else {
-        return if_flow_declarations()
+        if (host.at("if") != 0) {
+            return continuing_if() + if_flow_body()
+        } else {
+            return if_flow_declarations()
+        }
     }
 }
 
@@ -527,7 +535,11 @@ fn actions()->int{
                             if (host.at_str_assignment() != 0) {
                                 return host.str_assignment() + actions()
                             } else {
-                                return call() + host.emit(";\n") + actions()
+                                if (host.at("if") != 0) {
+                                    return continuing_if() + actions()
+                                } else {
+                                    return call() + host.emit(";\n") + actions()
+                                }
                             }
                         }
                         }
