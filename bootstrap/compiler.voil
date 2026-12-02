@@ -48,7 +48,11 @@ fn return_type()->int{
     if (host.at("str") != 0) {
         return host.expect("str") + host.mark_str_return() + host.emit(") -> Result<String,Fault> {\ns.enter(depth)?;\n")
     } else {
-        return host.expect("int") + host.emit(") -> R {\ns.enter(depth)?;\n")
+        if (host.at("bool") != 0) {
+            return host.expect("bool") + host.mark_bool_return() + host.emit(") -> Result<bool,Fault> {\ns.enter(depth)?;\n")
+        } else {
+            return host.expect("int") + host.emit(") -> R {\ns.enter(depth)?;\n")
+        }
     }
 }
 
@@ -118,7 +122,7 @@ fn statement()->int{
                                         if (host.is_str_return() != 0) {
                                             return host.str_return_statement()
                                         } else {
-                                            return host.expect("return") + host.return_start() + expression() + host.emit(")\n")
+                                            return host.expect("return") + host.return_start() + return_value() + host.emit(")\n")
                                         }
                                     } else {
                                             return control()
@@ -449,7 +453,7 @@ fn if_flow_body()->int{
         if (host.is_str_return() != 0) {
             return host.if_flow_return() + host.str_return_statement()
         } else {
-            return host.if_flow_return() + host.expect("return") + host.emit("Ok(") + expression() + host.emit(")\n")
+            return host.if_flow_return() + host.expect("return") + host.emit("Ok(") + return_value() + host.emit(")\n")
         }
     } else {
         return if_flow_declarations()
@@ -536,15 +540,59 @@ fn actions()->int{
     }
 }
 
+fn return_value()->int{
+    if (host.is_bool_return() != 0) {
+        return condition_value()
+    } else {
+        return expression()
+    }
+}
+
 fn comparison()->int{
     return host.expect("(") + condition_value() + host.expect(")") + host.emit(" {\n")
 }
 
 fn condition_value()->int{
-    if (host.at_bool_value() != 0) {
-        return host.bool_value()
+    return conjunction() + more_disjunctions()
+}
+
+fn more_disjunctions()->int{
+    if (host.at("or") != 0) {
+        return host.expect("or") + host.emit(" || ") + conjunction() + more_disjunctions()
     } else {
-        return expression() + relation() + expression()
+        return 0
+    }
+}
+
+fn conjunction()->int{
+    return boolean_operand() + more_conjunctions()
+}
+
+fn more_conjunctions()->int{
+    if (host.at("and") != 0) {
+        return host.expect("and") + host.emit(" && ") + boolean_operand() + more_conjunctions()
+    } else {
+        return 0
+    }
+}
+
+fn boolean_operand()->int{
+    if (host.at("not") != 0) {
+        return host.expect("not") + host.emit("!(") + boolean_operand() + host.emit(")")
+    } else {
+        if (host.at_bool_value() != 0) {
+            return host.bool_value()
+        } else {
+            if (host.at_bool_group_or_call() != 0) {
+                if (host.at("(") != 0) {
+                    return host.expect("(") + host.emit("(") + condition_value() + host.expect(")") + host.emit(")")
+                } else {
+                    return host.bool_call()
+                }
+            } else {
+                return expression() + relation() + expression()
+            }
+        }
     }
 }
 

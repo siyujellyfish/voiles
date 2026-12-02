@@ -2271,7 +2271,16 @@ fn main(){
          'else{const local:str = "B"}\n'
          'return text.to_int()\n}'),
     )
-    for case_number, program in enumerate(if_string_flow_cases):
+    separator = (repo / "examples/詞數統計/words.voil").read_text(
+        encoding="utf-8").split("\nfn count", 1)[0]
+    predicate_cases = (
+        separator + "\nfn main()->int{if(separator(32) and not separator(33)){return 42}else{return 0}}",
+        "fn main()->int{if(probe()){return 42}else{return 0}}\n"
+        "fn probe()->bool{return false and 1/0 == 0 or true or 1/0 == 0}",
+        "fn probe()->bool{try{return (2+1) == 1/0}except EvaluationError{return true}}\n"
+        "fn main()->int{if(probe()){return 42}else{return 0}}",
+    )
+    for case_number, program in enumerate(if_string_flow_cases + predicate_cases):
         source.write_text("import host\n" + program, encoding="utf-8")
         generations = [invoke(cli, "bootstrap-compiler", source)
                        for cli in (seed, stage, next_stage)]
@@ -2296,6 +2305,20 @@ fn main(){
             built = invoke(next_stage, mode, public, "-o", exe)
             assert built == (0, "", ""), (case_number, mode, built)
             assert invoke(exe) == (42, "", ""), (case_number, mode)
+
+    invalid_predicates = (
+        "fn main()->bool{return true}",
+        "fn wrong()->bool{return 7}\nfn main()->int{return 0}",
+        "fn wrong()->int{return 7}\nfn main()->int{if(wrong()){return 42}else{return 0}}",
+        "fn ok()->bool{return true}\nfn main()->int{return ok()}",
+    )
+    for program in invalid_predicates:
+        public.write_text(program, encoding="utf-8")
+        assert invoke(next_stage, "check", public)[0] == 1, program
+        source.write_text("import host\n" + program, encoding="utf-8")
+        for cli in (seed, stage, next_stage):
+            code, generated, error = invoke(cli, "bootstrap-compiler", source)
+            assert code == 1 and not generated and error, (program, code, generated, error)
 
     # if 內的明確 str 移交只在每條可達分支都於合流前
     # 重建來源所有權時開放；生成的 Rust 不 clone，也不留下條件式清理。
