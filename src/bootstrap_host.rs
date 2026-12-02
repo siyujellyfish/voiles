@@ -145,6 +145,58 @@ impl Machine {
     fn at(&self, text: &str) -> R { Ok(i64::from(self.matched_width(text) != 0)) }
     fn at_end(&self) -> R { Ok(i64::from(matches!(self.token(), TokenKind::End))) }
     fn at_integer(&self) -> R { Ok(i64::from(matches!(self.token(), TokenKind::Integer(_)))) }
+    fn at_bool_binding(&self) -> R {
+        let declaration = (self.matched_width("var") != 0 || self.matched_width("const") != 0)
+            && self.tokens.get(self.cursor + 3).is_some_and(|t|
+                matches!(&t.kind, TokenKind::Name(n) | TokenKind::Keyword(n) if n == "bool"));
+        let assignment = self.at_bool_value()? != 0 && self.tokens.get(self.cursor + 1)
+            .is_some_and(|t| t.kind == TokenKind::Symbol('='));
+        Ok(i64::from(declaration || assignment))
+    }
+    fn at_bool_value(&self) -> R {
+        Ok(i64::from(self.matched_width("true") != 0 || self.matched_width("false") != 0 ||
+            matches!(self.token(), TokenKind::Name(name) if matches!(
+                self.locals.get(name).map(String::as_str), Some("const:bool" | "var:bool")))))
+    }
+    fn bool_value(&mut self) -> R {
+        if self.at_bool_value()? == 0 { return Err(Fault::Syntax("需要已初始化的 bool 值".into())); }
+        for word in ["true", "false"] {
+            if self.matched_width(word) != 0 { self.expect(word)?; return self.emit(word); }
+        }
+        let name = self.take_name()?;
+        self.emit(&format!("v_{name}"))
+    }
+    fn bool_binding(&mut self) -> R {
+        let mutable = self.matched_width("var") != 0;
+        let declaration = mutable || self.matched_width("const") != 0;
+        if declaration { self.expect(if mutable { "var" } else { "const" })?; }
+        let name = self.take_name()?;
+        if declaration {
+            let parameter = self.current_function.as_ref().and_then(|f| self.functions.get(f))
+                .is_some_and(|params| params.contains(&name));
+            if parameter || self.locals.contains_key(&name) {
+                return Err(Fault::Syntax(format!("重複區域名稱 {name}")));
+            }
+            self.expect(":")?;
+            self.expect("bool")?;
+            self.emit(if mutable { "let mut " } else { "let " })?;
+        } else if self.locals.get(&name).map(String::as_str) != Some("var:bool") {
+            return Err(Fault::Syntax(format!("{name} 不是可變 bool")));
+        }
+        self.expect("=")?;
+        self.emit(&format!("v_{name} = "))?;
+        self.bool_value()?;
+        if declaration {
+            self.locals.insert(name, if mutable { "var:bool".into() } else { "const:bool".into() });
+        }
+        self.emit(";\n")
+    }
+    fn at_simple_local(&self) -> R {
+        Ok(i64::from(self.at_bool_binding()? != 0 || self.at_empty_int_local()? != 0))
+    }
+    fn simple_local(&mut self) -> R {
+        if self.at_bool_binding()? != 0 { self.bool_binding() } else { self.empty_int_local() }
+    }
     fn at_int_local(&self) -> R {
         Ok(i64::from((self.matched_width("var") != 0 || self.matched_width("const") != 0)
             && self.tokens.get(self.cursor + 1).is_some_and(|t| matches!(t.kind, TokenKind::Name(_)))
@@ -756,7 +808,7 @@ impl Machine {
         let Some(then_end) = matching_end(start) else { return Ok(0); };
         let Some(else_token) = self.tokens.get(then_end + 1) else { return Ok(0); };
         if !matches!(&else_token.kind, TokenKind::Keyword(s) | TokenKind::Name(s) if s == "else") {
-            return Ok(0);
+            return Ok(i64::from(!matches!(else_token.kind, TokenKind::Symbol('}') | TokenKind::End)));
         }
         if !self.tokens.get(then_end + 2).is_some_and(|t| t.kind == TokenKind::Symbol('{')) {
             return Ok(0);
@@ -2347,7 +2399,7 @@ impl Machine {
             return Err(Fault::Syntax("預期自舉宿主函式".into()));
         };
         if self.module.is_some() { return Err(Fault::Syntax("一般模組不能使用自舉宿主".into())); }
-        if !matches!(name.as_str(), "at" | "at_end" | "at_integer" | "at_call" | "at_module_call" | "at_field" | "at_field_write" | "at_list_local" | "at_nested_list_local" | "at_nested_dict_local" | "at_dict_local" | "at_dict_borrow" | "at_len" | "at_list_append" | "at_list_pop" | "at_dict_set" | "expect" |
+        if !matches!(name.as_str(), "at_simple_local" | "simple_local" | "at_bool_value" | "bool_value" | "at" | "at_end" | "at_integer" | "at_call" | "at_module_call" | "at_field" | "at_field_write" | "at_list_local" | "at_nested_list_local" | "at_nested_dict_local" | "at_dict_local" | "at_dict_borrow" | "at_len" | "at_list_append" | "at_list_pop" | "at_dict_set" | "expect" |
                     "emit" | "name" | "function" | "parameter" | "parameter_type" | "value" |
                     "finish_function" | "call" | "argument" | "finish_call" |
                     "at_typed_int_call" | "typed_int_call" |

@@ -3,6 +3,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from bootstrap import build
+from p29_public_matrix import verify_public_matrix
 
 seed = Path(sys.argv[1]).resolve(strict=True)
 with TemporaryDirectory() as tmp:
@@ -33,6 +34,8 @@ with TemporaryDirectory() as tmp:
     def invoke(cli, *args):
         p = subprocess.run([cli, *args], capture_output=True, encoding="utf-8", timeout=30)
         return p.returncode, p.stdout, p.stderr
+
+    verify_public_matrix((seed, stage, next_stage), root)
 
     # 修改編譯器自身的一個合法發射動作，必須反映在兩代的輸出。
     compiler = repo / "bootstrap/compiler.voil"
@@ -2247,6 +2250,9 @@ fn main(){
     # 路徑一致覆寫。公開 Checker 尚拒絕分支內的外層持有者 move，
     # 所以不把未公開核准的移交冒充已支援的自舉路徑。
     if_string_flow_cases = (
+        ('fn main()->int{var flag:bool = true\nvar n:int = 0\n'
+         'while(flag){n = n+42\nflag = false}\n'
+         'if(flag){n = 1}else{const other:bool = flag}\nreturn n}'),
         ('fn main()->int{\nvar text:str = "0"\n'
          'if(1==1){text = "42"}else{text = "0"}\n'
          'return text.to_int()\n}'),
@@ -2340,6 +2346,10 @@ fn main(){
             assert invoke(exe) == (42, "", ""), (case_number, mode)
 
     invalid_if_string_move_flow = (
+        ('fn main()->int{const b:bool = true\nb = false\nreturn 0}', True),
+        ('fn main()->int{var b:bool = b\nreturn 0}', True),
+        ('fn main()->int{var b:bool = 1\nreturn 0}', True),
+        ('fn main()->int{const b:bool = true\nreturn b}', True),
         (('fn main()->int{if(1==1){return 1}else{return 2}\nreturn 3}'), True),
         (('fn main()->int{var owner:str = "42"\nif(1==1){return 1}'
           'else{var taken:str = owner.move()}\nreturn owner.to_int()}'), True),

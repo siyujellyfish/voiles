@@ -76,8 +76,8 @@ Ok(s.expect("{")?.checked_add(v_statement(s, depth + 1)?).ok_or(Fault::Overflow)
 }
 fn v_statement(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
-if s.at_empty_int_local()? != 0i64 {
-Ok(s.empty_int_local()?.checked_add(v_statement(s, depth + 1)?).ok_or(Fault::Overflow)?)
+if s.at_simple_local()? != 0i64 {
+Ok(s.simple_local()?.checked_add(v_statement(s, depth + 1)?).ok_or(Fault::Overflow)?)
 } else {
 if s.at_int_local()? != 0i64 {
 Ok(s.int_local_start()?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.int_local_finish()?).ok_or(Fault::Overflow)?.checked_add(v_statement(s, depth + 1)?).ok_or(Fault::Overflow)?)
@@ -147,8 +147,8 @@ s.enter(depth)?;
 if s.at("}")? != 0i64 {
 Ok(0i64)
 } else {
-if s.at_empty_int_local()? != 0i64 {
-Ok(s.empty_int_local()?.checked_add(v_try_flow_body(s, depth + 1)?).ok_or(Fault::Overflow)?)
+if s.at_simple_local()? != 0i64 {
+Ok(s.simple_local()?.checked_add(v_try_flow_body(s, depth + 1)?).ok_or(Fault::Overflow)?)
 } else {
 if s.at_int_local()? != 0i64 {
 Ok(s.int_local_start()?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.int_local_finish()?).ok_or(Fault::Overflow)?.checked_add(v_try_flow_body(s, depth + 1)?).ok_or(Fault::Overflow)?)
@@ -219,8 +219,8 @@ s.enter(depth)?;
 if s.at("}")? != 0i64 {
 Ok(0i64)
 } else {
-if s.at_empty_int_local()? != 0i64 {
-Ok(s.empty_int_local()?.checked_add(v_match_arm_body(s, depth + 1)?).ok_or(Fault::Overflow)?)
+if s.at_simple_local()? != 0i64 {
+Ok(s.simple_local()?.checked_add(v_match_arm_body(s, depth + 1)?).ok_or(Fault::Overflow)?)
 } else {
 if s.at_int_local()? != 0i64 {
 Ok(s.int_local_start()?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.int_local_finish()?).ok_or(Fault::Overflow)?.checked_add(v_match_arm_body(s, depth + 1)?).ok_or(Fault::Overflow)?)
@@ -428,10 +428,18 @@ if s.at("while")? != 0i64 {
 Ok(v_while_block(s, depth + 1)?.checked_add(v_statement(s, depth + 1)?).ok_or(Fault::Overflow)?)
 } else {
 if s.if_has_continuation()? != 0i64 {
-Ok(v_condition(s, depth + 1)?.checked_add(s.if_flow_scope_start()?).ok_or(Fault::Overflow)?.checked_add(s.expect("{")?).ok_or(Fault::Overflow)?.checked_add(v_if_flow_body(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("}")?).ok_or(Fault::Overflow)?.checked_add(s.expect("else")?).ok_or(Fault::Overflow)?.checked_add(s.if_scope_else()?).ok_or(Fault::Overflow)?.checked_add(s.emit("} else {\n")?).ok_or(Fault::Overflow)?.checked_add(s.expect("{")?).ok_or(Fault::Overflow)?.checked_add(v_if_flow_body(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("}")?).ok_or(Fault::Overflow)?.checked_add(s.if_scope_finish()?).ok_or(Fault::Overflow)?.checked_add(s.emit("}\n")?).ok_or(Fault::Overflow)?.checked_add(v_statement(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(v_condition(s, depth + 1)?.checked_add(s.if_flow_scope_start()?).ok_or(Fault::Overflow)?.checked_add(s.expect("{")?).ok_or(Fault::Overflow)?.checked_add(v_if_flow_body(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("}")?).ok_or(Fault::Overflow)?.checked_add(v_if_flow_else(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.if_scope_finish()?).ok_or(Fault::Overflow)?.checked_add(s.emit("}\n")?).ok_or(Fault::Overflow)?.checked_add(v_statement(s, depth + 1)?).ok_or(Fault::Overflow)?)
 } else {
 Ok(v_condition(s, depth + 1)?.checked_add(s.if_scope_start()?).ok_or(Fault::Overflow)?.checked_add(v_body(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("else")?).ok_or(Fault::Overflow)?.checked_add(s.if_scope_else()?).ok_or(Fault::Overflow)?.checked_add(s.emit("} else {\n")?).ok_or(Fault::Overflow)?.checked_add(v_body(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.if_scope_finish()?).ok_or(Fault::Overflow)?.checked_add(s.emit("}\n")?).ok_or(Fault::Overflow)?)
 }
+}
+}
+fn v_if_flow_else(s: &mut Machine, depth: usize) -> R {
+s.enter(depth)?;
+if s.at("else")? != 0i64 {
+Ok(s.expect("else")?.checked_add(s.if_scope_else()?).ok_or(Fault::Overflow)?.checked_add(s.emit("} else {\n")?).ok_or(Fault::Overflow)?.checked_add(s.expect("{")?).ok_or(Fault::Overflow)?.checked_add(v_if_flow_body(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("}")?).ok_or(Fault::Overflow)?)
+} else {
+Ok(s.if_scope_else()?)
 }
 }
 fn v_if_flow_body(s: &mut Machine, depth: usize) -> R {
@@ -448,8 +456,8 @@ Ok(v_if_flow_declarations(s, depth + 1)?)
 }
 fn v_if_flow_declarations(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
-if s.at_empty_int_local()? != 0i64 {
-Ok(s.empty_int_local()?.checked_add(v_if_flow_body(s, depth + 1)?).ok_or(Fault::Overflow)?)
+if s.at_simple_local()? != 0i64 {
+Ok(s.simple_local()?.checked_add(v_if_flow_body(s, depth + 1)?).ok_or(Fault::Overflow)?)
 } else {
 if s.at_int_local()? != 0i64 {
 Ok(s.int_local_start()?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.int_local_finish()?).ok_or(Fault::Overflow)?.checked_add(v_if_flow_body(s, depth + 1)?).ok_or(Fault::Overflow)?)
@@ -487,8 +495,8 @@ s.enter(depth)?;
 if s.at("}")? != 0i64 {
 Ok(0i64)
 } else {
-if s.at_empty_int_local()? != 0i64 {
-Ok(s.empty_int_local()?.checked_add(v_actions(s, depth + 1)?).ok_or(Fault::Overflow)?)
+if s.at_simple_local()? != 0i64 {
+Ok(s.simple_local()?.checked_add(v_actions(s, depth + 1)?).ok_or(Fault::Overflow)?)
 } else {
 if s.at_int_local()? != 0i64 {
 Ok(s.int_local_start()?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.int_local_finish()?).ok_or(Fault::Overflow)?.checked_add(v_actions(s, depth + 1)?).ok_or(Fault::Overflow)?)
@@ -528,7 +536,15 @@ Ok(v_call(s, depth + 1)?.checked_add(s.emit(";\n")?).ok_or(Fault::Overflow)?.che
 }
 fn v_comparison(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
-Ok(s.expect("(")?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(v_relation(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect(")")?).ok_or(Fault::Overflow)?.checked_add(s.emit(" {\n")?).ok_or(Fault::Overflow)?)
+Ok(s.expect("(")?.checked_add(v_condition_value(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect(")")?).ok_or(Fault::Overflow)?.checked_add(s.emit(" {\n")?).ok_or(Fault::Overflow)?)
+}
+fn v_condition_value(s: &mut Machine, depth: usize) -> R {
+s.enter(depth)?;
+if s.at_bool_value()? != 0i64 {
+Ok(s.bool_value()?)
+} else {
+Ok(v_expression(s, depth + 1)?.checked_add(v_relation(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?)
+}
 }
 fn v_relation(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
