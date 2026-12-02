@@ -44,6 +44,13 @@ struct FunctionSignature {
     return_kind: String,
 }
 
+struct IfScope {
+    outer: BTreeMap<String, String>,
+    then_exit: Option<(BTreeMap<String, String>, bool)>,
+    continuing: bool,
+    returned: bool,
+}
+
 struct LoopScope {
     outer: BTreeMap<String, String>,
     back_edge: Option<usize>,
@@ -106,7 +113,7 @@ struct Machine {
     pending_matches: Vec<(Option<MatchKind>, BTreeSet<i64>, bool, usize,
         BTreeMap<String, String>, Vec<BTreeMap<String, String>>)>,
     while_scopes: Vec<LoopScope>,
-    pending_if_scopes: Vec<(bool, BTreeMap<String, String>, Option<BTreeMap<String, String>>)>,
+    pending_if_scopes: Vec<IfScope>,
     pending_tries: Vec<PendingTry>,
     try_flow_sequence: usize,
 }
@@ -663,11 +670,12 @@ impl Machine {
         if self.is_str_return()? == 0 {
             return Err(Fault::Syntax("此函式必須回傳 int".into()));
         }
-        if !self.while_scopes.is_empty() || !self.pending_if_scopes.is_empty() || !self.pending_matches.is_empty()
+        if !self.while_scopes.is_empty() || !self.pending_matches.is_empty()
             || !self.pending_tries.is_empty() || !self.pending_list_borrows.is_empty()
             || self.pending_dict_borrow.is_some() {
             return Err(Fault::Syntax("str 返回暫不支援未收斂控制流程或借用".into()));
         }
+        if let Some(scope) = self.pending_if_scopes.last_mut() { scope.returned = true; }
         self.expect("return")?;
         match self.token() {
             TokenKind::StringLiteral(value) => {
@@ -803,28 +811,53 @@ impl Machine {
         self.locals = outer;
         Ok(0)
     }
-    fn if_scope_start(&mut self) -> R {
-        // 保存外層與兩個互斥臂的獨立擁有權狀態。
-        self.pending_if_scopes.push((false, self.locals.clone(), None));
+    fn begin_if_scope(&mut self, continuing: bool) -> R {
+        self.pending_if_scopes.push(IfScope {
+            outer: self.locals.clone(), then_exit: None, returned: false, continuing,
+        });
         Ok(0)
     }
+    fn if_scope_start(&mut self) -> R { self.begin_if_scope(false) }
+    fn if_flow_scope_start(&mut self) -> R { self.begin_if_scope(true) }
+    fn if_flow_return(&mut self) -> R {
+        let scope = self.pending_if_scopes.last_mut()
+            .ok_or_else(|| Fault::Syntax("提前返回缺少所在分支".into()))?;
+        scope.returned = true;
+        self.emit("return ")
+    }
     fn if_scope_else(&mut self) -> R {
-        let completed_then = self.locals.clone();
-        let Some((switched, outer_locals, then_locals)) = self.pending_if_scopes.last_mut() else {
-            return Err(Fault::Syntax("if 分支邊界無效".into()));
-        };
-        if *switched { return Err(Fault::Syntax("if 分支重複切換".into())); }
-        *switched = true;
-        *then_locals = Some(completed_then);
-        self.locals = outer_locals.clone();
+        let scope = self.pending_if_scopes.last_mut()
+            .ok_or_else(|| Fault::Syntax("if 分支邊界無效".into()))?;
+        if scope.then_exit.is_some() { return Err(Fault::Syntax("if 分支重複切換".into())); }
+        scope.then_exit = Some((std::mem::replace(&mut self.locals, scope.outer.clone()), scope.returned));
+        scope.returned = false;
         Ok(0)
     }
     fn if_scope_finish(&mut self) -> R {
-        let Some((switched, outer_locals, completed_then)) = self.pending_if_scopes.pop() else {
-            return Err(Fault::Syntax("if 分支邊界無效".into()));
-        };
-        if !switched { return Err(Fault::Syntax("if 缺少 else 分支".into())); }
-        let completed_then = completed_then.ok_or_else(|| Fault::Syntax("if true 分支狀態缺失".into()))?;
+        let scope = self.pending_if_scopes.pop()
+            .ok_or_else(|| Fault::Syntax("if 分支邊界無效".into()))?;
+        let (completed_then, then_returned) = scope.then_exit
+            .ok_or_else(|| Fault::Syntax("if 缺少 else 分支".into()))?;
+        let outer_locals = scope.outer;
+        if then_returned && scope.returned {
+            // 兩臂皆已返回，內層持有者無須傳到不存在的合流點。
+            if scope.continuing { return Err(Fault::Syntax("兩臂已返回，之後的語句不可達".into())); }
+            self.locals = outer_locals;
+            if let Some(parent) = self.pending_if_scopes.last_mut() { parent.returned = true; }
+            return Ok(0);
+        }
+        if then_returned || scope.returned {
+            let mut surviving = if then_returned { std::mem::take(&mut self.locals) } else { completed_then };
+            surviving.retain(|name, _| outer_locals.contains_key(name));
+            for (name, kind) in &outer_locals {
+                if matches!(kind.as_str(), "owned:str" | "const-owned:str")
+                    && surviving.get(name).is_some_and(|new| new.starts_with("moved:")) {
+                    return Err(Fault::Syntax(format!("if 續行分支的 {name} 移交後必須重新初始化")));
+                }
+            }
+            self.locals = surviving;
+            return Ok(0);
+        }
         let completed_else = self.locals.clone();
         let mut merged = outer_locals.clone();
         for (name, original_kind) in &outer_locals {
@@ -2330,7 +2363,7 @@ impl Machine {
                     "list_alias" | "finish_list_borrow" | "dict_owner" | "dict_selector" |
                     "dict_alias" | "finish_dict_borrow" | "dict_set" | "dict_set_key" |
                     "finish_dict_set" | "return_start" | "while_scope_start" | "while_scope_finish" | "if_scope_start" | "if_scope_else" |
-                    "if_scope_finish" | "if_has_continuation" | "try_start" | "try_handler" |
+                    "if_flow_scope_start" | "if_flow_return" | "if_scope_finish" | "if_has_continuation" | "try_start" | "try_handler" |
                     "try_has_continuation" | "try_flow_start" | "try_flow_handler" |
                     "exception_category" | "exception_binding" | "finish_try" | "finish_try_flow" |
                     "unsupported_try_flow" |
