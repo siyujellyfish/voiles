@@ -48,7 +48,15 @@ static inline Span name(void) {
     if (!first(*cursor)) error("預期名稱");
     const char *start=cursor++;
     while (word(*cursor)) ++cursor;
-    return (Span){start,(size_t)(cursor-start)};
+    Span result={start,(size_t)(cursor-start)};
+    static const char *const words[]={
+        "fn","const","var","share","if","else","return","true","false","struct",
+        "async","while","for","import","and","or","not","is","none","break",
+        "continue","try","except"
+    };
+    for(size_t i=0;i<sizeof words/sizeof words[0];i++)
+        if(is(result,words[i])) error("關鍵字不能作為名稱");
+    return result;
 }
 static inline int contains(const Names *names,Span n) {
     for(size_t i=0;i<names->count;i++) if(same(names->items[i],n)) return 1;
