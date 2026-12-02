@@ -107,3 +107,38 @@ with TemporaryDirectory() as tmp:
     no_host = subprocess.run([cli, "pack", main, "-o", base / "no-host"], capture_output=True,
                              encoding="utf-8", env={**os.environ, "PATH": str(clean_root)})
     assert no_host.returncode and "無法啟動 cc" in no_host.stderr and not (base / "no-host").exists(), no_host
+
+    digits = Path(__file__).resolve().parents[1] / "bootstrap/digits.voil"
+    guarded = base / "guarded"
+    guarded.mkdir()
+    trap = guarded / "rustc"
+    trap.write_text("#!/bin/sh\nexit 97\n", encoding="utf-8")
+    trap.chmod(0o755)
+    exe = base / "digits"
+    result = subprocess.run([cli, "pack", digits, "-o", exe], capture_output=True,
+                            encoding="utf-8", env={**os.environ, "PATH": str(guarded) + os.pathsep + os.environ["PATH"]})
+    assert result.returncode == 0 and run(exe).returncode == 42, result
+
+    # 使用同一個原生程式讀取全部官方向量，每個字素後寫入固定界線。
+    main.write_text('fn main()->int{const path:str = arg(0)\n'
+                    'const text:str = read_utf8(path)\nvar i:int = 0\n'
+                    'while(i < len(text)){const cluster:str = text[i]\n'
+                    'stdout(cluster)\nstdout("|")\ni = i + 1}\nreturn 0}', encoding="utf-8")
+    probe = base / "clusters"
+    result = subprocess.run([cli, "pack", main, "-o", probe], capture_output=True,
+                            encoding="utf-8", env={**os.environ, "PATH": str(guarded) + os.pathsep + os.environ["PATH"]})
+    assert result.returncode == 0, result
+    fixture = digits.parents[1] / "tests/fixtures/GraphemeBreakTest-15.1.txt"
+    data = base / "vector.txt"
+    count = 0
+    for line in fixture.read_text(encoding="utf-8").splitlines():
+        tokens = line.split("#", 1)[0].split()
+        if not tokens:
+            continue
+        clusters = "".join("|" if t == "÷" else "" if t == "×" else chr(int(t, 16)) for t in tokens)
+        value = "".join(chr(int(t, 16)) for t in tokens if t not in ("÷", "×"))
+        data.write_bytes(value.encode("utf-8"))
+        result = subprocess.run([probe, data], capture_output=True, timeout=10)
+        assert (result.returncode, result.stdout, result.stderr) == (0, clusters[1:].encode("utf-8"), b""), line
+        count += 1
+    assert count == 1187, count
