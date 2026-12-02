@@ -88,6 +88,7 @@ struct Machine {
     call_argument_uses: BTreeMap<(usize, usize), CallArgumentUse>,
     pending_parameter: Option<String>,
     module: Option<String>,
+    uses_text_indices: bool,
     imports: BTreeSet<String>,
     import_headers: BTreeMap<usize, crate::struct_stage::modules::Import>,
     imported_functions: BTreeMap<String, (String, String)>,
@@ -711,6 +712,10 @@ impl Machine {
         }
     }
     fn value(&mut self) -> R {
+        if self.at_text_index() { return self.text_byte(); }
+        self.integer_name()
+    }
+    fn integer_name(&mut self) -> R {
         let name = self.take_name()?;
         let parameter_kind = self.current_function.as_ref().and_then(|function| {
             self.functions.get(function)?.iter().position(|candidate| candidate == &name)
@@ -1366,6 +1371,10 @@ impl Machine {
             self.emit(")")?;
             return Ok(FactoryArgumentKind::Int);
         }
+        if self.at_text_index() {
+            self.text_byte()?;
+            return Ok(FactoryArgumentKind::Int);
+        }
         if self.at_conversion()? != 0 {
             self.conversion()?;
             return Ok(FactoryArgumentKind::Int);
@@ -1951,22 +1960,51 @@ impl Machine {
         self.nested_items = 0;
         self.emit("]")
     }
+    fn readable_text(&self, name: &str) -> Result<bool, Fault> {
+        let kind = self.locals.get(name).map(String::as_str).unwrap_or("");
+        if matches!(kind, "const-owned:str" | "owned:str") && self.source_is_borrowed(name) {
+            return Err(Fault::Syntax(format!("{name} 仍被借用，不能直接讀取原持有者")));
+        }
+        Ok(matches!(kind, "const-owned:str" | "owned:str" | "borrowed:param:str" | "error:str")
+            || kind.starts_with("borrowed:const:str:") || kind.starts_with("borrowed:var:str:"))
+    }
+    fn text_runtime(&mut self) -> String {
+        self.uses_text_indices = true;
+        format!("__voiles_text_{}", self.module.as_deref().unwrap_or("unit"))
+    }
+    fn at_text_index(&self) -> bool {
+        matches!(self.token(), TokenKind::Name(_)) && self.tokens.get(self.cursor + 1)
+            .is_some_and(|token| token.kind == TokenKind::Symbol('['))
+    }
+    fn text_offset(&mut self) -> R {
+        self.expect("[")?;
+        if matches!(self.token(), TokenKind::Name(_)) {
+            self.integer_name()?;
+        } else {
+            if self.matched_width("-") != 0 { self.expect("-")?; self.emit("-")?; }
+            if self.at_integer()? == 0 { return Err(Fault::Syntax("字串索引需要整數".into())); }
+            self.literal()?;
+        }
+        self.expect("]")
+    }
+    fn text_byte(&mut self) -> R {
+        let name = self.take_name()?;
+        if !self.readable_text(&name)? { return Err(Fault::Syntax(format!("{name} 不是可讀字串"))); }
+        let runtime = self.text_runtime();
+        self.emit(&format!("{runtime}::byte(&v_{name},"))?;
+        self.text_offset()?;
+        self.emit(",")?;
+        self.text_offset()?;
+        self.emit(").ok_or(Fault::Overflow)?")
+    }
     fn list_len(&mut self) -> R {
         self.expect("len")?;
         self.expect("(")?;
         let name = self.take_name()?;
         self.expect(")")?;
-        let owner = matches!(self.locals.get(&name).map(String::as_str),
-            Some("const-owned:str" | "owned:str"));
-        if self.locals.get(&name).is_some_and(|kind| matches!(kind.as_str(),
-            "const-owned:str" | "owned:str" | "borrowed:param:str" | "error:str")
-            || kind.starts_with("borrowed:const:str:")
-            || kind.starts_with("borrowed:var:str:")) {
-            if owner && self.source_is_borrowed(&name) {
-                return Err(Fault::Syntax(format!(
-                    "{name} 仍被借用，不能直接讀取原持有者")));
-            }
-            return self.emit(&format!("(v_{name}.chars().count() as i64)"));
+        if self.readable_text(&name)? {
+            let runtime = self.text_runtime();
+            return self.emit(&format!("{runtime}::len(&v_{name})"));
         }
         if !matches!(self.locals.get(&name).map(String::as_str),
             Some("list:int" | "borrow:list:int" | "list:list:int" | "dict:str:int" | "dict:str:list:int")) {
@@ -2646,7 +2684,7 @@ fn compile_tokens_with_context(path: &Path, source: &Source, tokens: Vec<Token>,
         str_factory_calls: Vec::new(), str_factory_depth: 0, current_function: None,
         calls: Vec::new(), call_stack: Vec::new(), call_argument_uses: BTreeMap::new(),
         pending_parameter: None,
-        module, imports: BTreeSet::new(), import_headers, imported_functions: BTreeMap::new(), external_functions,
+        uses_text_indices: false, module, imports: BTreeSet::new(), import_headers, imported_functions: BTreeMap::new(), external_functions,
         structures: BTreeMap::new(), current_structure: None, pending_field: None,
         locals: BTreeMap::new(), alias_last_use: BTreeMap::new(), pending_local: None, pending_int_local: None,
         pending_int_assignment: None, pending_constructor: None,
@@ -2675,5 +2713,13 @@ fn compile_tokens_with_context(path: &Path, source: &Source, tokens: Vec<Token>,
                 .cloned().expect("declared function result registered"),
         })
     }).collect();
+    if machine.uses_text_indices {
+        let runtime = machine.text_runtime();
+        machine.output.push_str(&format!("mod {runtime} {{\n"));
+        machine.output.push_str(include_str!("grapheme_data.rs"));
+        machine.output.push_str(include_str!("grapheme_boundaries.rs"));
+        machine.output.push_str("pub(super) fn len(s:&str)->i64 { (boundaries(s).len()-1) as i64 }\n");
+        machine.output.push_str("pub(super) fn byte(s:&str,i:i64,j:i64)->Option<i64> { let bytes=s.get(indexed_range(&boundaries(s),i)?)?.as_bytes(); Some(i64::from(bytes[offset(j,bytes.len())?])) }\n}\n");
+    }
     Ok((machine.output, signatures))
 }

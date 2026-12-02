@@ -67,6 +67,18 @@ with TemporaryDirectory() as tmp:
     # 自舉解析器真正載入相依模組、解析限定呼叫並產生可連結的模組身分名稱。
     rust_source = root / "expression.rs"
     native = root / "expression"
+    word_tests = repo / "examples/詞數統計/test.voil"
+    word_outputs = [invoke(cli, "bootstrap-project", word_tests) for cli in (seed, stage, next_stage)]
+    code, generated, error = word_outputs[0]
+    assert code == 0 and not error and all(item == word_outputs[0] for item in word_outputs), error
+    rust_source.write_text(
+        "type R=Result<i64,Fault>; enum Fault{Overflow} struct Machine; "
+        "impl Machine{fn enter(&mut self,_:usize)->Result<(),Fault>{Ok(())}}\n"
+        + generated + "fn main(){std::process::exit(v_main(&mut Machine,0).unwrap_or(1) as i32)}",
+        encoding="utf-8")
+    subprocess.run(["rustc", "--edition=2021", rust_source, "-o", native], check=True)
+    assert invoke(native) == (0, "", "")
+    assert invoke(next_stage, "run", word_tests) == (0, "0\n", "")
     project = root / "project"
     project.mkdir()
     module = project / "math.voil"
@@ -2280,7 +2292,19 @@ fn main(){
         "fn probe()->bool{try{return (2+1) == 1/0}except EvaluationError{return true}}\n"
         "fn main()->int{if(probe()){return 42}else{return 0}}",
     )
-    for case_number, program in enumerate(if_string_flow_cases + predicate_cases):
+    nested_loop_cases = (
+        'fn main()->int{const text:str = "é🧑‍💻"\n'
+        'if(len(text) == 2 and text[-2][-1] == 129){return 42}else{return 0}}',
+        'fn main()->int{const text:str = ""\ntry{return text[0][0]}'
+        'except EvaluationError{if(len(text) == 0){return 42}else{return 0}}}',
+
+        "fn main()->int{var i:int = 0\nvar n:int = 0\n"
+        "while(i < 3){if(i == 1){n = n+40}else{if(i != 9){n = n+1}}\ni = i+1}\nreturn n}",
+        "fn main()->int{var i:int = 0\nvar n:int = 0\n"
+        "while(i < 2){if(i == 0){const value:int = 40\nn = n+value}"
+        "else{const value:int = 2\nn = n+value}\ni = i+1}\nreturn n}",
+    )
+    for case_number, program in enumerate(if_string_flow_cases + predicate_cases + nested_loop_cases):
         source.write_text("import host\n" + program, encoding="utf-8")
         generations = [invoke(cli, "bootstrap-compiler", source)
                        for cli in (seed, stage, next_stage)]
@@ -4080,7 +4104,7 @@ fn main(){
     assert generated_messages[0] == generated_messages[1] == generated_messages[2]
     code, generated, error = generated_messages[2]
     assert (code == 0 and not error and 'let v_msg: &\'static str = "運算失敗"' in generated
-            and "v_msg.chars().count() as i64" in generated)
+            and "::len(&v_msg)" in generated)
     rust_source.write_text(
         "type R=Result<i64,Fault>; enum Fault{Overflow,Syntax(String)} struct Machine; "
         "impl Machine{fn enter(&mut self,_:usize)->Result<(),Fault>{Ok(())}}\n"

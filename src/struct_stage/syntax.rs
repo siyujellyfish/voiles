@@ -521,7 +521,7 @@ impl<const PUBLIC:bool> LanguageParser<'_,PUBLIC> {
                     let saved = self.cursor;
                     let grapheme = self.string_offset()?;
                     let byte = if self.symbol('[') { Some(self.string_offset()?) } else { None };
-                    if self.symbol('=') {
+                    if self.symbol('=') && !crate::syntax_shared::symbol(self.tokens, self.cursor + 1, '=') {
                         if byte.is_some() { return Err(self.syntax("第二層 UTF-8 位元組只能讀取")); }
                         self.cursor += 1;
                         let Some(rhs) = GraphemeReplacement::from_token(&self.tok().kind) else {
