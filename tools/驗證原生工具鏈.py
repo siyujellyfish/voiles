@@ -106,4 +106,4 @@ with TemporaryDirectory() as tmp:
     assert len(leftovers) == 1 and leftovers[0].is_dir(), leftovers
     no_host = subprocess.run([cli, "pack", main, "-o", base / "no-host"], capture_output=True,
                              encoding="utf-8", env={**os.environ, "PATH": str(clean_root)})
-    assert no_host.returncode and "rustc" in no_host.stderr and not (base / "no-host").exists(), no_host
+    assert no_host.returncode and "無法啟動 cc" in no_host.stderr and not (base / "no-host").exists(), no_host

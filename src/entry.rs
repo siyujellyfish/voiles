@@ -18,6 +18,10 @@ impl EntryProgram {
         self.0.bootstrap_digits().map_err(module_error)
     }
 
+    pub fn native_c_source(&self) -> Result<Option<String>, String> {
+        self.0.native_c_source().map_err(module_error)
+    }
+
     pub fn native_source(&self) -> Result<String, String> {
         self.0.native_source().map_err(module_error)
     }

@@ -33,18 +33,24 @@ pub(super) fn build(input: &Path, output: &Path, standalone: bool) -> Result<(),
     if input.extension().and_then(|s| s.to_str()) != Some("voil") {
         return Err("入口必須使用 .voil 副檔名".into());
     }
-    let rust = EntryProgram::prepare(input)?.native_source()?;
+    let program = EntryProgram::prepare(input)?;
     let parent = output.parent().unwrap_or(Path::new("."));
     let stage = Staging::create(parent).map_err(|e| format!("無法建立建置目錄：{e}"))?;
-    let source = stage.0.join("program.rs");
     let binary = stage.0.join("program");
-    fs::write(&source, rust.as_bytes()).map_err(|e| e.to_string())?;
-    let mut compiler = Command::new("rustc");
-    compiler.args(["--edition=2021", "--target", "x86_64-unknown-linux-gnu"]);
-    if standalone {
-        compiler.args(["-C", "target-feature=+crt-static", "-C", "strip=symbols"]);
-    }
-    let status = compiler.arg(&source).arg("-o").arg(&binary).status().map_err(|e| format!("無法啟動 rustc：{e}"))?;
+    let (driver, mut compiler, source, code) = if let Some(code) = program.native_c_source()? {
+        let mut cc = Command::new("cc");
+        cc.args(["-std=gnu11", "-fno-strict-aliasing"]);
+        if standalone { cc.args(["-static", "-s"]); }
+        ("cc", cc, stage.0.join("program.c"), code)
+    } else {
+        let mut rust = Command::new("rustc");
+        rust.args(["--edition=2021", "--target", "x86_64-unknown-linux-gnu"]);
+        if standalone { rust.args(["-C", "target-feature=+crt-static", "-C", "strip=symbols"]); }
+        ("rustc", rust, stage.0.join("program.rs"), program.native_source()?)
+    };
+    fs::write(&source, code.as_bytes()).map_err(|e| e.to_string())?;
+    let status = compiler.arg(&source).arg("-o").arg(&binary).status()
+        .map_err(|e| format!("無法啟動 {driver}：{e}"))?;
     if !status.success() { return Err(format!("原生建置失敗（{status}）")); }
     fs::hard_link(&binary, output).map_err(|e| format!("無法建立輸出 {}：{e}", output.display()))
 }
