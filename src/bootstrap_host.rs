@@ -85,6 +85,7 @@ struct Machine {
     current_function: Option<String>,
     calls: Vec<(Option<String>, String, usize, Vec<String>)>,
     call_stack: Vec<usize>,
+    argument_loans: Vec<BTreeSet<String>>,
     call_argument_uses: BTreeMap<(usize, usize), CallArgumentUse>,
     pending_parameter: Option<String>,
     module: Option<String>,
@@ -1065,7 +1066,8 @@ impl Machine {
         // 遇到故障，仍須禁止。巢狀 try 也不能藉內層處理臂穿透
         // 任一外層保護臂。終端 try 的兩臂都離開目前函式，故只允許
         // 臂內新建且不逃逸的來源；進入 try 前已有的來源仍維持守門。
-        self.source_is_borrowed(source) || self.pending_tries.iter().any(|pending|
+        self.argument_loans.iter().any(|frame| frame.contains(source))
+            || self.source_is_borrowed(source) || self.pending_tries.iter().any(|pending|
             pending.outer_locals.contains_key(source)
                 && (!pending.handler || pending.flow.is_none()))
     }
@@ -1310,7 +1312,9 @@ impl Machine {
             return Err(Fault::Syntax("str 返回函式巢狀呼叫超過 32 層".into()));
         }
         self.str_factory_depth += 1;
+        self.argument_loans.push(BTreeSet::new());
         let result = self.typed_factory_call_inner(function, return_kind);
+        self.argument_loans.pop();
         self.str_factory_depth -= 1;
         result
     }
@@ -1473,15 +1477,18 @@ impl Machine {
                             }
                             self.cursor += 1;
                             self.emit(&format!("&v_{source}"))?;
+                            self.record_argument_loan(&source)?;
                             Ok(FactoryArgumentKind::StrBorrow)
                         } else if matches!(local_kind, Some("borrowed:param:str"))
                             || local_kind.is_some_and(|kind| kind.starts_with("borrowed:const:str:")) {
                             self.cursor += 1;
                             self.emit(&format!("v_{source}"))?;
+                            self.record_argument_loan(&source)?;
                             Ok(FactoryArgumentKind::StrBorrow)
                         } else if local_kind.is_some_and(|kind| kind.starts_with("borrowed:var:str:")) {
                             self.cursor += 1;
                             self.emit(&format!("&*v_{source}"))?;
+                            self.record_argument_loan(&source)?;
                             Ok(FactoryArgumentKind::StrBorrow)
                         } else {
                             self.value()?;
@@ -2216,6 +2223,7 @@ impl Machine {
         let name = self.take_name()?;
         let index = self.calls.len();
         self.call_stack.push(index);
+        self.argument_loans.push(BTreeSet::new());
         if let Some((module, member)) = self.imported_functions.get(&name) {
             self.calls.push((Some(module.clone()), member.clone(), 0, Vec::new()));
             self.emit(&format!("v_{module}_{member}"))
@@ -2232,6 +2240,7 @@ impl Machine {
         let index = self.calls.len();
         self.calls.push((Some(module.clone()), name.clone(), 0, Vec::new()));
         self.call_stack.push(index);
+        self.argument_loans.push(BTreeSet::new());
         self.emit(&format!("v_{module}_{name}"))
     }
     fn argument(&mut self) -> R {
@@ -2250,6 +2259,14 @@ impl Machine {
             && self.tokens.get(self.cursor + 1).is_some_and(|token|
                 matches!(token.kind, TokenKind::Symbol(',') | TokenKind::Symbol(')')))))
     }
+    fn record_argument_loan(&mut self, name: &str) -> R {
+        let kind = self.locals.get(name).map(String::as_str).unwrap_or("");
+        let owner = kind.strip_prefix("borrowed:const:str:")
+            .or_else(|| kind.strip_prefix("borrowed:var:str:")).unwrap_or(name);
+        self.argument_loans.last_mut().ok_or_else(|| Fault::Syntax("實參缺少呼叫範圍".into()))?
+            .insert(owner.to_owned());
+        Ok(0)
+    }
     fn str_borrow_argument(&mut self) -> R {
         let index = self.call_stack.last().copied()
             .ok_or_else(|| Fault::Syntax("字串借用實參不在呼叫中".into()))?;
@@ -2257,6 +2274,7 @@ impl Machine {
         if self.source_is_borrowed(&name) {
             return Err(Fault::Syntax(format!("{name} 仍有有效借用，不能直接作函式實參")));
         }
+        self.record_argument_loan(&name)?;
         let start = self.output.len() + 2;
         self.emit(&format!(", v_{name}"))?;
         let end = self.output.len();
@@ -2328,6 +2346,7 @@ impl Machine {
         Ok(0)
     }
     fn finish_call(&mut self) -> R {
+        self.argument_loans.pop();
         self.call_stack.pop().ok_or_else(|| Fault::Syntax("呼叫邊界無效".into()))?;
         Ok(0)
     }
@@ -2682,7 +2701,7 @@ fn compile_tokens_with_context(path: &Path, source: &Source, tokens: Vec<Token>,
         function_param_kinds: BTreeMap::new(),
         function_param_modes: BTreeMap::new(), function_return_kinds: BTreeMap::new(),
         str_factory_calls: Vec::new(), str_factory_depth: 0, current_function: None,
-        calls: Vec::new(), call_stack: Vec::new(), call_argument_uses: BTreeMap::new(),
+        calls: Vec::new(), call_stack: Vec::new(), argument_loans: Vec::new(), call_argument_uses: BTreeMap::new(),
         pending_parameter: None,
         uses_text_indices: false, module, imports: BTreeSet::new(), import_headers, imported_functions: BTreeMap::new(), external_functions,
         structures: BTreeMap::new(), current_structure: None, pending_field: None,

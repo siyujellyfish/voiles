@@ -2331,6 +2331,11 @@ fn main(){
             assert invoke(exe) == (42, "", ""), (case_number, mode)
 
     invalid_predicates = (
+        'fn both(a:str,b:str)->int{return a[0][0]+b[0][0]}\n'
+        'fn main()->int{var s:str = "*"\nreturn both(s,s.move())}',
+        'fn both(a:str,b:str)->int{return a[0][0]+b[0][0]}\n'
+        'fn main()->int{var s:str = "*"\nreturn both(a=s,b=s.move())}',
+
         "fn main()->bool{return true}",
         "fn wrong()->bool{return 7}\nfn main()->int{return 0}",
         "fn wrong()->int{return 7}\nfn main()->int{if(wrong()){return 42}else{return 0}}",
