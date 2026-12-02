@@ -113,6 +113,11 @@ static size_t offset(int64_t index, size_t n, const char *site) {
     fail(site,"運算失敗");
     return 0;
 }
+static Text *grapheme(Text *s, int64_t i, const char *site) {
+    boundaries(s,site);
+    size_t k=offset(i,s->count,site), start=s->starts[k];
+    return text(s->data+start,s->starts[k+1]-start,site);
+}
 static int64_t byte_at(Text *s, int64_t i, int64_t j, const char *site) {
     boundaries(s,site);
     size_t k = offset(i,s->count,site), start = s->starts[k];
