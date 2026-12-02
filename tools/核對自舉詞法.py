@@ -27,6 +27,8 @@ with TemporaryDirectory() as directory:
         exe = output / mode
         run(cli, mode, entry, "-o", exe)
         programs.append(exe)
+    scanner = output / "bootstrap-scanner"
+    run(cli, "bootstrap-build", entry, "-o", scanner)
     corpus = [root / "bootstrap/compiler.voil"]
     for index, data in enumerate((b"", b"fn abc()->int{ return 42 }",
                                  'a\r\n(\nb\r)\r甲'.encode("utf-8"),
@@ -43,6 +45,7 @@ with TemporaryDirectory() as directory:
             arguments.append("--compact")
         command = "bootstrap-run" if path == corpus[0] else "run"
         assert run(cli, command, entry, "--", *arguments) == expected + b"0\n", path
+        assert run(scanner, *arguments) == expected, path
         if path != corpus[0]:
             for exe in programs:
                 assert run(exe, *arguments) == expected, (exe, path)

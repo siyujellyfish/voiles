@@ -26,7 +26,7 @@ impl Drop for Staging {
     fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
 }
 
-pub(super) fn build(input: &Path, output: &Path, standalone: bool) -> Result<(), String> {
+pub(super) fn build(input: &Path, output: &Path, standalone: bool, bootstrap_budget: bool) -> Result<(), String> {
     if !cfg!(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")) {
         return Err("原生建置目前支援 Linux x86-64 GNU".into());
     }
@@ -37,12 +37,13 @@ pub(super) fn build(input: &Path, output: &Path, standalone: bool) -> Result<(),
     let parent = output.parent().unwrap_or(Path::new("."));
     let stage = Staging::create(parent).map_err(|e| format!("無法建立建置目錄：{e}"))?;
     let binary = stage.0.join("program");
-    let (driver, mut compiler, source, code) = if let Some(code) = program.native_c_source()? {
+    let (driver, mut compiler, source, code) = if let Some(code) = program.native_c_source(bootstrap_budget)? {
         let mut cc = Command::new("cc");
         cc.args(["-std=gnu11", "-fno-strict-aliasing"]);
         if standalone { cc.args(["-static", "-s"]); }
         ("cc", cc, stage.0.join("program.c"), code)
     } else {
+        if bootstrap_budget { return Err("自舉元件使用尚未移植的原生操作".into()); }
         let mut rust = Command::new("rustc");
         rust.args(["--edition=2021", "--target", "x86_64-unknown-linux-gnu"]);
         if standalone { rust.args(["-C", "target-feature=+crt-static", "-C", "strip=symbols"]); }

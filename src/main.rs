@@ -51,6 +51,7 @@ fn main() -> ExitCode {
                 Err(error) => { eprintln!("{error}"); return ExitCode::FAILURE; }
             }
         }
+        Some("--bootstrap-abi") if args.len()==1 => println!("native-scanner-v1"),
         Some("--help") if args.len() == 1 => println!("{HELP}"),
         Some("--version") if args.len() == 1 => println!("voiles {}", include_str!("../VERSION").trim()),
         Some("test") if args.len() <= 2 => {
@@ -87,8 +88,8 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         }
-        Some(command @ ("build" | "pack")) if args.len() == 4 && args[2] == "-o" => {
-            if let Err(error) = native_build::build(Path::new(&args[1]), Path::new(&args[3]), command == "pack") {
+        Some(command @ ("build" | "pack" | "bootstrap-build")) if args.len() == 4 && args[2] == "-o" => {
+            if let Err(error) = native_build::build(Path::new(&args[1]), Path::new(&args[3]), command == "pack", command == "bootstrap-build") {
                 eprintln!("{error}");
                 return ExitCode::FAILURE;
             }
