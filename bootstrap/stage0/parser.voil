@@ -14,7 +14,7 @@ fn declarations()->int{
     }
 }
 fn body()->int{
-    return host.seed_open() + statement() + host.seed_close()
+    return host.seed_open() + bindings() + statement() + host.seed_close()
 }
 fn statement()->int{
     if(host.at("return") != 0){
@@ -43,4 +43,22 @@ fn result_tail()->int{
     }else{
         return 0
     }
+}
+
+fn bindings()->int{
+    if(host.at("var") != 0){
+        return binding() + bindings()
+    }else{
+        if(host.at("const") != 0){
+            return binding() + bindings()
+        }else{return 0}
+    }
+}
+fn binding()->int{
+    return host.seed_local() + host.seed_term("init") + init_tail() + host.seed_local_end()
+}
+fn init_tail()->int{
+    if(host.at("+") != 0){
+        return host.seed_add("init") + init_tail()
+    }else{return 0}
 }

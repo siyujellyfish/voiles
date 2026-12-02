@@ -1,5 +1,7 @@
 /* 這個驅動只提供詞彙與發射動作；語法決策由 voiles 產物執行。 */
+#define _XOPEN_SOURCE 700
 #include "seed_support.h"
+#include "native_build.h"
 #include "seed_runtime.h"
 
 extern int64_t voiles_seed_entry(SeedMachine *);
@@ -8,6 +10,8 @@ static int64_t dispatch(void *context,const char *op,const char *arg) {
     if(!strcmp(op,"at")) return at(arg);
     if(!strcmp(op,"at_end")) return at_end();
     if(!strcmp(op,"seed_term")) term(arg);
+    else if(!strcmp(op,"seed_local")) begin_local();
+    else if(!strcmp(op,"seed_local_end")) end_local();
     else if(!strcmp(op,"seed_add")) addition(arg);
     else if(!strcmp(op,"seed_import")) import_host();
     else if(!strcmp(op,"seed_function")) begin_function();
