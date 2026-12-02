@@ -1,0 +1,61 @@
+/* Container values are owned. A checked selection retains the selected value. */
+typedef struct Node Node;
+typedef struct { const char *name; Node *value; } Item;
+struct Node { size_t refs, size, capacity; unsigned tag; int64_t number; Item *items; };
+enum { MISSING, INTEGER, BOOLEAN, LIST=5, RECORD };
+static Node *node(unsigned tag, int64_t n, const char *site) {
+    Node *v=calloc(1,sizeof *v);
+    if (!v) fail(site,"運算失敗");
+    v->refs=1; v->tag=tag; v->number=n;
+    return v;
+}
+static Node *keep(Node *v) { if (v) ++v->refs; return v; }
+static Node *move_node(Node **slot) { Node *v=*slot; *slot=NULL; return v; }
+static void drop_node(Node **slot) {
+    Node *v=move_node(slot);
+    if (!v || --v->refs) return;
+    for (size_t i=0;i<v->size;i++) drop_node(&v->items[i].value);
+    free(v->items); free(v);
+}
+#define AUTO_NODE __attribute__((cleanup(drop_node))) Node *
+static void put_node(Node **slot,Node *v) { drop_node(slot); *slot=v; }
+static int64_t add_item(Node *v,const char *name,Node *item,const char *site) {
+    if (!v || (v->tag!=LIST && v->tag!=RECORD)) fail(site,"運算失敗");
+    if (v->size==v->capacity) {
+        if (v->capacity>SIZE_MAX/sizeof(Item)/2) fail(site,"運算失敗");
+        v->capacity=v->capacity ? 2*v->capacity : 4;
+        v->items=resize(v->items,v->capacity*sizeof(Item),site);
+    }
+    v->items[v->size++]=(Item){name,item};
+    return (int64_t)v->size;
+}
+static int64_t scalar(Node *v,const char *site) {
+    if (!v || (v->tag!=INTEGER && v->tag!=BOOLEAN)) fail(site,"運算失敗");
+    return v->number;
+}
+static Node *select_index(Node *v,int64_t i,const char *site) {
+    if (!v || v->tag!=LIST || i<0 || (uint64_t)i>=v->size) fail(site,"運算失敗");
+    return keep(v->items[i].value);
+}
+static int64_t field_number(Node *v,const char *name,const char *site) {
+    if (v && v->tag==RECORD) for(size_t i=0;i<v->size;i++)
+        if (!strcmp(v->items[i].name,name)) return scalar(v->items[i].value,site);
+    fail(site,"運算失敗"); return 0;
+}
+static int64_t pop_number(Node *v,const char *site) {
+    if (!v || v->tag!=LIST || !v->size) fail(site,"運算失敗");
+    Node **slot=&v->items[--v->size].value;
+    int64_t n=scalar(*slot,site);
+    drop_node(slot); return n;
+}
+static Node *read_byte_list(Text *path,const char *site) {
+    if (memchr(path->data,0,path->size)) fail(site,"運算失敗");
+    FILE *f=fopen((const char *)path->data,"rb");
+    if (!f) fail(site,"運算失敗");
+    Node *v=node(LIST,0,site);
+    unsigned char bytes[8192]; size_t n;
+    while ((n=fread(bytes,1,sizeof bytes,f))>0)
+        for (size_t i=0;i<n;i++) add_item(v,NULL,node(INTEGER,bytes[i],site),site);
+    if (ferror(f)) fail(site,"運算失敗");
+    fclose(f); return v;
+}

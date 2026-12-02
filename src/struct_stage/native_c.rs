@@ -122,7 +122,7 @@ impl Function<'_> {
         Some(match (call.name.as_str(), call.args.as_slice()) {
             ("argc", []) => "((int64_t)arg_count)".into(),
             ("arg", [StandardArg::Int(n)]) => format!("argument({},site)", self.number(n)?),
-            (name @ ("read_utf8" | "stdout" | "stderr"), [arg]) => {
+            (name @ ("read_utf8" | "read_bytes" | "stdout" | "stderr"), [arg]) => {
                 let source = match arg {
                     StandardArg::Read(n) => format!("retain(v{})", self.locals.get(n)?),
                     StandardArg::Text(t) => self.text(t)?,
@@ -130,6 +130,8 @@ impl Function<'_> {
                 };
                 let op = if name == "read_utf8" {
                     "read_text(tmp,site)".into()
+                } else if name == "read_bytes" {
+                    "read_byte_list(tmp,site)".into()
                 } else {
                     format!("print_text({name},tmp,site)")
                 };
@@ -139,8 +141,119 @@ impl Function<'_> {
         })
     }
 
+    fn node_literal(&self, value: &containers::Value) -> Option<String> {
+        use containers::Value;
+        match value {
+            Value::Integer(n) => Some(format!(
+                "node(INTEGER,(int64_t)UINT64_C({}),site)",
+                *n as u64
+            )),
+            Value::Boolean(b) => Some(format!("node(BOOLEAN,{},site)", u8::from(*b))),
+            Value::Missing => Some("node(MISSING,0,site)".into()),
+            Value::List(items) => {
+                let mut code = String::from("({ Node *list=node(LIST,0,site); ");
+                for item in items {
+                    writeln!(
+                        code,
+                        "add_item(list,NULL,{},site);",
+                        self.node_literal(item)?
+                    )
+                    .ok()?;
+                }
+                code.push_str("list; })");
+                Some(code)
+            }
+            _ => None,
+        }
+    }
+
+    fn item(&self, value: &ContainerItem) -> Option<String> {
+        match value {
+            ContainerItem::Literal(v) => self.node_literal(v),
+            ContainerItem::Scalar(n, b) => Some(format!(
+                "node({},{},site)",
+                if *b { "BOOLEAN" } else { "INTEGER" },
+                self.number(n)?
+            )),
+            ContainerItem::Record(fields) => {
+                let mut code = String::from("({ Node *record=node(RECORD,0,site); ");
+                for (field, value) in fields {
+                    writeln!(
+                        code,
+                        "add_item(record,{},{},site);",
+                        c_literal(field),
+                        self.item(value)?
+                    )
+                    .ok()?;
+                }
+                code.push_str("record; })");
+                Some(code)
+            }
+            _ => None,
+        }
+    }
+
+    fn collection_call(&self, call: &CollectionCall) -> Option<String> {
+        let mut code = String::from("({ ");
+        for (_, slot, arg) in &call.arguments {
+            match arg {
+                CollectionArgument::Scalar(n) => {
+                    writeln!(code, "int64_t arg{slot}={};", self.number(n)?).ok()?
+                }
+                CollectionArgument::Optional(item) => {
+                    writeln!(code, "AUTO_NODE arg{slot}={};", self.item(item)?).ok()?
+                }
+                CollectionArgument::Move(_) => {}
+            }
+        }
+        for (_, slot, arg) in &call.arguments {
+            if let CollectionArgument::Move(n) = arg {
+                writeln!(
+                    code,
+                    "AUTO_NODE arg{slot}=move_node(&v{});",
+                    self.locals.get(n)?
+                )
+                .ok()?;
+            }
+        }
+        write!(code, "f{}(depth+1,site", self.functions.get(&call.target)?).ok()?;
+        for slot in 0..call.arguments.len() {
+            write!(code, ",arg{slot}").ok()?;
+        }
+        code.push_str("); })");
+        Some(code)
+    }
+
+    fn collection(&self, init: &ContainerInit) -> Option<String> {
+        match init {
+            ContainerInit::Literal(v) => self.node_literal(&v.runtime()?),
+            ContainerInit::Optional(v) => self.item(v),
+            ContainerInit::Move(n) => Some(format!("move_node(&v{})", self.locals.get(n)?)),
+            ContainerInit::Call(c) => self.collection_call(c),
+            ContainerInit::ReadBytes(call) => self.standard(call),
+        }
+    }
+
     fn number(&self, n: &Number) -> Option<String> {
         Some(match n {
+            Number::FromCollection(c) => self.collection_call(c)?,
+            Number::Container(name, read) => {
+                let id = self.locals.get(name)?;
+                match read {
+                    ContainerRead::Scalar => format!("scalar(v{id},site)"),
+                    ContainerRead::Tag => format!("((int64_t)v{id}->tag)"),
+                    ContainerRead::Length => format!("((int64_t)v{id}->size)"),
+                    ContainerRead::Field(f) => format!("field_number(v{id},{},site)", c_literal(f)),
+                }
+            }
+            Number::Edit(name, edit) => {
+                let id = self.locals.get(name)?;
+                match edit.as_ref() {
+                    Edit::Append(item) => format!("add_item(v{id},NULL,{},site)", self.item(item)?),
+                    Edit::Pop => format!("pop_number(v{id},site)"),
+                    _ => return None,
+                }
+            }
             Number::Member {
                 owner,
                 field,
@@ -211,11 +324,11 @@ impl Function<'_> {
 }
 
 impl LinkedProgram {
-    pub(crate) fn native_c_source(&self) -> Result<Option<String>, ModuleError> {
-        Ok(self.emit_c(self.checked_plan()?))
+    pub(crate) fn native_c_source(&self, max_steps: usize) -> Result<Option<String>, ModuleError> {
+        Ok(self.emit_c(self.checked_plan()?, max_steps))
     }
 
-    fn emit_c(&self, plan: &Program) -> Option<String> {
+    fn emit_c(&self, plan: &Program, max_steps: usize) -> Option<String> {
         if !plan.globals.is_empty() {
             return None;
         }
@@ -229,6 +342,7 @@ impl LinkedProgram {
         let mut header = String::from(include_str!("native_scalar.c"));
         let mut shapes = BTreeMap::new();
         let uses_text = std::cell::Cell::new(false);
+        let mut uses_collections = false;
         let mut prototypes = String::new();
         let mut bodies = String::new();
         for (name, body) in &plan.bodies {
@@ -249,12 +363,17 @@ impl LinkedProgram {
                     uses_text.set(true);
                     "Text *"
                 }
+                ty if stored_type(ty) => {
+                    uses_collections = true;
+                    "Node *"
+                }
                 _ => return None,
             };
             let mut decl = format!(
                 "static {ret} f{}(unsigned depth,const char *site",
                 functions.get(name)?
             );
+            let mut nodes = BTreeSet::new();
             let mut records = BTreeMap::new();
             let mut text_slots = BTreeSet::new();
             for p in &signature.params {
@@ -265,6 +384,11 @@ impl LinkedProgram {
                         uses_text.set(true);
                         text_slots.insert(id);
                         write!(decl, ",Text *p{id}").ok()?;
+                    }
+                    ty if stored_type(ty) => {
+                        uses_collections = true;
+                        nodes.insert(id);
+                        write!(decl, ",Node *p{id}").ok()?;
                     }
                     name => {
                         let (_, definition) = self.graph.resolve_struct(first.module, name)?;
@@ -298,6 +422,10 @@ impl LinkedProgram {
                     Action::Bind(n, _) => {
                         f.local(n);
                     }
+                    Action::Select { alias: name, .. } | Action::Container(name, _) => {
+                        uses_collections = true;
+                        nodes.insert(f.local(name));
+                    }
                     Action::Construct(name, fields, _) => {
                         if fields
                             .iter()
@@ -316,7 +444,14 @@ impl LinkedProgram {
                 }
             }
             for id in 0..f.locals.len() {
-                if text_slots.contains(&id) {
+                if nodes.contains(&id) {
+                    let init = if id < parameters {
+                        format!("keep(p{id})")
+                    } else {
+                        "NULL".into()
+                    };
+                    writeln!(bodies, "AUTO_NODE v{id}={init};").ok()?;
+                } else if text_slots.contains(&id) {
                     let init = if id < parameters {
                         format!("retain(p{id})")
                     } else {
@@ -332,7 +467,7 @@ impl LinkedProgram {
                 }
             }
             for (index, step) in body.iter().enumerate() {
-                if !step.handlers.is_empty() || step.active_view || !step.expire.is_empty() {
+                if !step.handlers.is_empty() || !step.expire.is_empty() {
                     return None;
                 }
                 let unit = &self.graph.units[step.module];
@@ -346,7 +481,7 @@ impl LinkedProgram {
                 writeln!(
                     bodies,
                     "L{index}: site={site}; if(++steps > {}) fail(site,\"執行步數已耗盡\");",
-                    budget.max_steps
+                    max_steps
                 )
                 .ok()?;
                 match &step.action {
@@ -398,6 +533,27 @@ impl LinkedProgram {
                             field_id(field)
                         )
                     }
+                    Action::Select {
+                        alias,
+                        owner,
+                        key: ContainerKey::Index(index),
+                    } => writeln!(
+                        bodies,
+                        "put_node(&v{},select_index(v{},{},site));",
+                        f.locals.get(alias)?,
+                        f.locals.get(owner)?,
+                        f.number(index)?
+                    ),
+                    Action::Container(n, init) => writeln!(
+                        bodies,
+                        "put_node(&v{},{});",
+                        f.locals.get(n)?,
+                        f.collection(init)?
+                    ),
+                    Action::ReturnCollection(n) => {
+                        writeln!(bodies, "return move_node(&v{});", f.locals.get(n)?)
+                    }
+                    Action::ReturnOptional(item) => writeln!(bodies, "return {};", f.item(item)?),
                     Action::Jump(target) => writeln!(bodies, "goto L{target};"),
                     Action::Unless(test, target) => {
                         writeln!(bodies, "if(!({})) goto L{target};", f.number(test)?)
@@ -416,10 +572,15 @@ impl LinkedProgram {
                     ),
                     Action::DropStorage(slots) => {
                         for slot in slots.iter().rev() {
-                            let Storage::Text(n) = slot else {
-                                return None;
-                            };
-                            writeln!(bodies, "release(&v{});", f.locals.get(n)?).ok()?;
+                            match slot {
+                                Storage::Text(n) => {
+                                    writeln!(bodies, "release(&v{});", f.locals.get(n)?)
+                                }
+                                Storage::Container(n) => {
+                                    writeln!(bodies, "drop_node(&v{});", f.locals.get(n)?)
+                                }
+                            }
+                            .ok()?;
                         }
                         continue;
                     }
@@ -429,8 +590,14 @@ impl LinkedProgram {
             }
             writeln!(bodies, "L{}: abort();\n}}", body.len()).ok()?;
         }
+        if uses_collections {
+            uses_text.set(true);
+        }
         if uses_text.get() {
             header.push_str(&unicode::runtime());
+        }
+        if uses_collections {
+            header.push_str(include_str!("native_collection.c"));
         }
         for (fields, id) in shapes {
             header.push_str("typedef struct { ");

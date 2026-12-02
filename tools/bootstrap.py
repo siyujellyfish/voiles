@@ -38,13 +38,24 @@ def compile_stage(output, previous, standalone):
     if previous:
         compiler_source = output / "compiler.rs"
         compiler_input = ROOT / "bootstrap/compiler.voil"
-        rows = subprocess.check_output([previous, "bootstrap-run", ROOT / "bootstrap/lexer/main.voil",
-                                        "--", compiler_input, "--compact"], cwd=ROOT, encoding="utf-8")
-        stream, status = rows.rsplit("\n", 2)[:2]
-        if status != "0":
-            raise ValueError("自舉掃描器未成功返回")
+        scanner_input = ROOT / "bootstrap/lexer/main.voil"
         token_file = output / "compiler.tokens"
-        token_file.write_text(stream + "\n", encoding="utf-8")
+        abi = subprocess.run([previous, "--bootstrap-abi"], capture_output=True, encoding="utf-8")
+        if abi.returncode == 0 and abi.stdout.strip() == "native-scanner-v1":
+            scanner = output / "scanner"
+            subprocess.run([previous, "bootstrap-build", scanner_input, "-o", scanner],
+                           cwd=ROOT, check=True)
+            with token_file.open("w", encoding="utf-8") as tokens:
+                subprocess.run([scanner, compiler_input, "--compact"], cwd=ROOT, stdout=tokens, check=True)
+        elif abi.returncode == 2:
+            rows = subprocess.check_output([previous, "bootstrap-run", scanner_input,
+                                            "--", compiler_input, "--compact"], cwd=ROOT, encoding="utf-8")
+            stream, status = rows.rsplit("\n", 2)[:2]
+            if status != "0":
+                raise ValueError("自舉掃描器未成功返回")
+            token_file.write_text(stream + "\n", encoding="utf-8")
+        else:
+            raise ValueError(f"無法辨識前一代的自舉 ABI：{abi.stdout} {abi.stderr}")
         compiled = subprocess.check_output([previous, "bootstrap-compiler", compiler_input,
                                             "--tokens", token_file],
                                             cwd=ROOT, encoding="utf-8")
