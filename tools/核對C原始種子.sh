@@ -149,3 +149,10 @@ SOURCE
     test "$status" -eq "$expected"
     rm "$work/order"
 done
+
+printf '%s\n' 'fn main()->int{if(not false and true or false){return 7}else{return 3}}' > "$work/bool.voil"
+"$work/seed/compiler" emit-rust "$work/bool.voil" > "$work/bool.rs"
+grep -Fq 'if !(false) && true || false {' "$work/bool.rs"
+printf '%s\n' 'fn main()->int{if(trueValue){return 7}else{return 3}}' > "$work/bool.voil"
+if "$work/seed/compiler" emit-rust "$work/bool.voil" > "$work/bool.rs" 2>"$work/err"; then exit 1; fi
+test ! -s "$work/bool.rs"

@@ -10,6 +10,12 @@ static int64_t dispatch(void *context,const char *op,const char *arg) {
     if(!strcmp(op,"at_end")) return at_end();
     static size_t bases[192];
     static unsigned depth;
+    if(!strcmp(op,"at_bool_value")) return at("true") || at("false");
+    if(!strcmp(op,"bool_value")) {
+        if(take("true")) fputs("true",out);
+        else {expect("false"); fputs("false",out);}
+        return 0;
+    }
     if(!strcmp(op,"at_int_local")) return at("var") || at("const");
     if(!strcmp(op,"int_local_start")) {begin_local();return 0;}
     if(!strcmp(op,"int_local_finish")) {end_local();return 0;}
