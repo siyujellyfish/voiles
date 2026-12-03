@@ -156,3 +156,44 @@ grep -Fq 'if !(false) && true || false {' "$work/bool.rs"
 printf '%s\n' 'fn main()->int{if(trueValue){return 7}else{return 3}}' > "$work/bool.voil"
 if "$work/seed/compiler" emit-rust "$work/bool.voil" > "$work/bool.rs" 2>"$work/err"; then exit 1; fi
 test ! -s "$work/bool.rs"
+
+cat > "$work/bool.voil" <<'SOURCE'
+fn main()->int{
+    const initial:bool = true
+    var flag:bool = false
+    flag = initial
+    if(flag){const branch:bool = flag return 7}else{const branch:bool = false return 3}
+}
+SOURCE
+"$work/seed/compiler" emit-rust "$work/bool.voil" > "$work/bool.rs"
+grep -Fq 'let mut v_flag = false;' "$work/bool.rs"
+grep -Fq 'v_flag = v_initial;' "$work/bool.rs"
+for body in 'const b:bool=true b=false return 1' 'var b:bool=b return 1' 'var b:bool=true const b:int=2 return b' 'var b:int=2 const b:bool=true return 0' 'var b:bool=true return b' 'var b:int=2 var x:bool=b return 0' 'if(true){var b:bool=true return 0}else{if(b){return 1}else{return 2}}'; do
+    printf 'fn main()->int{%s}\n' "$body" > "$work/bool.voil"
+    if "$work/seed/compiler" emit-rust "$work/bool.voil" > "$work/bool.rs" 2>"$work/err"; then exit 1; fi
+    test ! -s "$work/bool.rs"
+done
+
+cat > "$work/bool.voil" <<'SOURCE'
+fn main()->int{var flag:bool=true if(flag and predicate()){return 7}else{return 3}}
+fn predicate()->bool{return not false and count() > 1}
+fn count()->int{return 2}
+SOURCE
+"$work/seed/compiler" emit-rust "$work/bool.voil" > "$work/generated.rs"
+if command -v rustc >/dev/null; then
+    cat > "$work/runner.rs" <<'RUST'
+struct Machine;
+#[derive(Debug)] enum Fault { Overflow }
+type R=Result<i64,Fault>;
+impl Machine {fn enter(&mut self,_:usize)->Result<(),Fault>{Ok(())}}
+include!("generated.rs");
+fn main(){assert_eq!(v_main(&mut Machine,0).unwrap(),7);}
+RUST
+    rustc "$work/runner.rs" -o "$work/runner"
+    "$work/runner"
+fi
+for program in 'fn main()->bool{return true}' 'fn main()->int{return b()} fn b()->bool{return true}' 'fn main()->int{if(n()){return 0}else{return 1}} fn n()->int{return 1}' 'fn main()->int{if(missing()){return 0}else{return 1}}'; do
+    printf '%s\n' "$program" > "$work/bool.voil"
+    if "$work/seed/compiler" emit-rust "$work/bool.voil" > "$work/bool.rs" 2>"$work/err"; then exit 1; fi
+    test ! -s "$work/bool.rs"
+done
