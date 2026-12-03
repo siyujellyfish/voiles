@@ -24,21 +24,21 @@ fn statement()->int{
     }
 }
 fn left_tail()->int{
-    if(host.at("+") != 0){
+    if(host.at("+") + host.at("-") != 0){
         return host.seed_add("left") + left_tail()
     }else{
         return 0
     }
 }
 fn right_tail()->int{
-    if(host.at("+") != 0){
+    if(host.at("+") + host.at("-") != 0){
         return host.seed_add("right") + right_tail()
     }else{
         return 0
     }
 }
 fn result_tail()->int{
-    if(host.at("+") != 0){
+    if(host.at("+") + host.at("-") != 0){
         return host.seed_add("result") + result_tail()
     }else{
         return 0
@@ -58,7 +58,7 @@ fn binding()->int{
     return host.seed_local() + host.seed_term("init") + init_tail() + host.seed_local_end()
 }
 fn init_tail()->int{
-    if(host.at("+") != 0){
+    if(host.at("+") + host.at("-") != 0){
         return host.seed_add("init") + init_tail()
     }else{return 0}
 }
