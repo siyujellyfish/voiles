@@ -126,3 +126,33 @@ status=0
 "$work/underflow" 2>"$work/err" || status=$?
 test "$status" -eq 1
 grep -q '整數溢位' "$work/err"
+
+for op in '<' '<=' '>' '>='; do
+    case "$op" in
+        '<') expected=1 ;;
+        '<=') expected=3 ;;
+        '>') expected=4 ;;
+        '>=') expected=6 ;;
+    esac
+    cat > "$work/order.voil" <<SOURCE
+fn main()->int{return smaller() + equal() + greater()}
+fn smaller()->int{if(0 - 1 $op 0){return 1}else{return 0}}
+fn equal()->int{if(0 $op 0){return 2}else{return 0}}
+fn greater()->int{if(1 $op 0){return 4}else{return 0}}
+SOURCE
+    "$work/seed/compiler" emit-rust "$work/order.voil" > "$work/compiler.rs"
+    "$work/seed/voiles" emit-rust "$work/order.voil" > "$work/small.rs"
+    cmp "$work/compiler.rs" "$work/small.rs"
+    "$work/seed/voiles" build "$work/order.voil" -o "$work/order"
+    status=0
+    "$work/order" || status=$?
+    test "$status" -eq "$expected"
+    rm "$work/order"
+done
+
+printf '%s\n' 'fn main()->int{if(not false and true or false){return 7}else{return 3}}' > "$work/bool.voil"
+"$work/seed/compiler" emit-rust "$work/bool.voil" > "$work/bool.rs"
+grep -Fq 'if !(false) && true || false {' "$work/bool.rs"
+printf '%s\n' 'fn main()->int{if(trueValue){return 7}else{return 3}}' > "$work/bool.voil"
+if "$work/seed/compiler" emit-rust "$work/bool.voil" > "$work/bool.rs" 2>"$work/err"; then exit 1; fi
+test ! -s "$work/bool.rs"

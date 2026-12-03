@@ -210,10 +210,15 @@ static inline void end_return(void) { fputs(rust?")\n":"return result;\n",out); 
 static inline void begin_if(void) { expect("if"); expect("("); if(rust) fputs("if ",out); }
 static inline void comparison(void) {
     if(!nesting) error("比較式缺少本體");
-    const char *op;
-    if(take("!=")) op="!="; else if(take("==")) op="=="; else error("需要比較運算子");
-    comparison_op[nesting-1]=op;
-    if(rust) fprintf(out," %s ",op);
+    static const char *const operators[]={"!=","==","<=",">=","<",">"};
+    for(size_t i=0;i<sizeof operators/sizeof operators[0];i++) {
+        if(take(operators[i])) {
+            comparison_op[nesting-1]=operators[i];
+            if(rust) fprintf(out," %s ",operators[i]);
+            return;
+        }
+    }
+    error("需要比較運算子");
 }
 static inline void branch(void) {
     expect(")");
