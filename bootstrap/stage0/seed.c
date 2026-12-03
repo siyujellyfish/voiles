@@ -3,7 +3,7 @@
 
 static void sum(const char *slot) {
     term(slot);
-    while(at("+")) addition(slot);
+    while(at("+") || at("-")) additive_term(slot);
 }
 static void body(void) {
     begin_body();

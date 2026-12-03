@@ -187,11 +187,12 @@ static inline void term(const char *local) {
     if(!rust) fprintf(out,"int64_t %s = ",local);
     atom(); if(!rust) fputs(";\n",out);
 }
-static inline void addition(const char *local) {
+static inline void additive_term(const char *local) {
     check_slot(local);
-    expect("+");
-    if(rust) fputs(".checked_add(",out);
-    else fprintf(out,"%s = seed_add(%s, ",local,local);
+    int subtract=at("-");
+    expect(subtract ? "-" : "+");
+    if(rust) fputs(subtract ? ".checked_sub(" : ".checked_add(",out);
+    else fprintf(out,"%s = seed_%s(%s, ",local,subtract ? "sub" : "add",local);
     atom(); fputs(rust?").ok_or(Fault::Overflow)?":");\n",out);
 }
 static const char *comparison_op[192];

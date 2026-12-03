@@ -27,4 +27,13 @@ static inline int64_t seed_add(int64_t left, int64_t right) {
     return left + right;
 }
 
+static inline int64_t seed_sub(int64_t left, int64_t right) {
+    if ((right > 0 && left < INT64_MIN + right) ||
+        (right < 0 && left > INT64_MAX + right)) {
+        fputs("自舉編譯整數溢位\n", stderr);
+        exit(1);
+    }
+    return left - right;
+}
+
 #endif

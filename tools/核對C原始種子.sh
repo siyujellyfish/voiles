@@ -105,3 +105,24 @@ env -i PATH="$work/bin" "$work/seed/voiles" pack "$example" -o "$work/intro"
 status=0
 "$work/intro" || status=$?
 test "$status" -eq 5
+
+# 加減同級左結合，涵蓋初始化、比較兩側及返回式。
+cat > "$work/sub.voil" <<'SOURCE'
+fn main()->int{
+    const n:int = 10 - 4 - 2
+    if(n - 1 == 4 - 1){return 50 - n + 1}else{return 0}
+}
+SOURCE
+"$work/seed/compiler" emit-rust "$work/sub.voil" > "$work/compiler.rs"
+"$work/seed/voiles" emit-rust "$work/sub.voil" > "$work/small.rs"
+cmp "$work/compiler.rs" "$work/small.rs"
+"$work/seed/voiles" build "$work/sub.voil" -o "$work/sub"
+status=0
+"$work/sub" || status=$?
+test "$status" -eq 47
+printf '%s\n' 'fn main()->int{return 0 - 9223372036854775807 - 1 - 1}' > "$work/sub.voil"
+"$work/seed/voiles" build "$work/sub.voil" -o "$work/underflow"
+status=0
+"$work/underflow" 2>"$work/err" || status=$?
+test "$status" -eq 1
+grep -q '整數溢位' "$work/err"
