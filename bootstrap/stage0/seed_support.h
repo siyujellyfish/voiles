@@ -12,7 +12,7 @@ static int rust, host_imported;
 static FILE *out;
 static Names functions, calls, locals;
 static Span pending_local;
-static size_t scope_base[192];
+static struct { size_t ints, vars, constants; } scope_base[192];
 
 static inline void error(const char *reason) {
     size_t line=1, column=1;
@@ -112,6 +112,55 @@ static inline int starts(const char *token) {
     cursor=saved;
     return match;
 }
+static Names bool_vars, bool_consts;
+static inline Span peek_word(void) {
+    const char *saved=cursor;
+    space();
+    const char *start=cursor;
+    if(first(*cursor)) while(word(*cursor)) ++cursor;
+    Span result={start,(size_t)(cursor-start)};
+    cursor=saved;
+    return result;
+}
+static inline int bool_name(Span n) {
+    return contains(&bool_vars,n) || contains(&bool_consts,n);
+}
+static inline int at_bool_binding(void) {
+    const char *saved=cursor;
+    int found;
+    if(take("var") || take("const")) {
+        (void)name();
+        found=take(":") && starts("bool");
+    } else {
+        found=bool_name(peek_word());
+        if(found) { (void)name(); found=starts("=") && !starts("=="); }
+    }
+    cursor=saved;
+    return found;
+}
+static inline void emit_bool_value(void) {
+    if(take("true")) fputs(rust ? "true" : "1",out);
+    else if(take("false")) fputs(rust ? "false" : "0",out);
+    else {
+        Span n=name();
+        if(!bool_name(n)) error("需要已初始化的 bool 值");
+        fputs(rust ? "v_" : "b_",out); write_span(n);
+    }
+}
+static inline void bool_binding(void) {
+    int mutable=take("var");
+    int declaration=mutable || take("const");
+    Span n=name();
+    if(declaration) {
+        if(bool_name(n) || contains(&locals,n)) error("重複區域名稱");
+        expect(":"); expect("bool");
+        fputs(rust ? (mutable ? "let mut " : "let ") : "_Bool ",out);
+    } else if(!contains(&bool_vars,n)) error("需要可變 bool");
+    expect("="); fputs(rust ? "v_" : "b_",out); write_span(n); fputs(" = ",out);
+    emit_bool_value(); fputs(";\n",out);
+    if(declaration) append(mutable ? &bool_vars : &bool_consts,n);
+}
+
 static inline void local_value(Span n) {
     for(size_t i=0;i<locals.count;i++) {
         if(same(locals.items[i],n)) {
@@ -126,7 +175,7 @@ static inline void begin_local(void) {
     int mutable=take("var");
     if(!mutable) expect("const");
     pending_local=name();
-    if(contains(&locals,pending_local)) error("重複區域名稱");
+    if(bool_name(pending_local) || contains(&locals,pending_local)) error("重複區域名稱");
     expect(":"); expect("int"); expect("=");
     if(rust) {
         fputs(mutable?"let mut v_":"let v_",out); write_span(pending_local); fputs(": i64 = ",out);
@@ -169,13 +218,19 @@ static inline void atom(void) {
 static inline int at(const char *token) { return starts(token); }
 static inline int at_end(void) { space(); return !*cursor; }
 static inline void import_host(void) { expect("import"); expect("host"); host_imported=1; }
+static Names seed_bool_functions, seed_bool_calls;
+static int seed_returns_bool;
 static inline void begin_function(void) {
     expect("fn"); Span n=name();
     if (contains(&functions,n)) error("重複函式");
     append(&functions,n);
-    expect("("); expect(")"); expect("->"); expect("int");
+    expect("("); expect(")"); expect("->"); seed_returns_bool=take("bool");
+    if(seed_returns_bool) {
+        if(is(n,"main")) error("main 必須返回 int");
+        append(&seed_bool_functions,n);
+    } else expect("int");
     fputs(rust?"fn v_":"static int64_t v_",out); write_span(n);
-    fputs(rust?"(s: &mut Machine, depth: usize) -> R {\ns.enter(depth)?;\n":
+    fputs(rust ? (seed_returns_bool ? "(s: &mut Machine, depth: usize) -> Result<bool,Fault> {\ns.enter(depth)?;\n" : "(s: &mut Machine, depth: usize) -> R {\ns.enter(depth)?;\n") :
               "(SeedMachine *s, unsigned depth) {\nseed_enter(s, depth);\n",out);
 }
 static inline void check_slot(const char *local) {
@@ -199,15 +254,54 @@ static const char *comparison_op[192];
 static unsigned nesting;
 static inline void begin_body(void) {
     if(nesting==192) error("種子解析巢狀過深");
-    scope_base[nesting]=locals.count; comparison_op[nesting++]=NULL; expect("{");
+    scope_base[nesting].ints=locals.count; scope_base[nesting].vars=bool_vars.count;
+    scope_base[nesting].constants=bool_consts.count; comparison_op[nesting++]=NULL; expect("{");
 }
 static inline void end_body(void) {
     if(!nesting) error("種子區塊邊界錯誤");
-    locals.count=scope_base[--nesting]; expect("}");
+    --nesting; locals.count=scope_base[nesting].ints; bool_vars.count=scope_base[nesting].vars;
+    bool_consts.count=scope_base[nesting].constants; expect("}");
 }
 static inline void begin_return(void) { expect("return"); if(rust) fputs("Ok(",out); }
 static inline void end_return(void) { fputs(rust?")\n":"return result;\n",out); }
 static inline void begin_if(void) { expect("if"); expect("("); if(rust) fputs("if ",out); }
+static inline int at_boolean_condition(void) {
+    Span n=peek_word();
+    if(at("not") || at("true") || at("false") || bool_name(n)) return 1;
+    if(!n.n) return 0;
+    const char *saved=cursor;
+    cursor=n.p+n.n;
+    int standalone=take("(") && take(")") && (at(")") || at("and") || at("or"));
+    cursor=saved;
+    return standalone;
+}
+static inline void boolean_operand(void) {
+    if(at("true") || at("false") || bool_name(peek_word())) {emit_bool_value(); return;}
+    Span n=name(); expect("("); expect(")"); append(&seed_bool_calls,n);
+    fputs(rust ? "{\nv_" : "v_",out); write_span(n);
+    fputs(rust ? "(s, depth + 1)?\n}" : "(s, depth + 1)",out);
+}
+static inline void boolean_expression(void) {
+    for(;;) {
+        size_t negations=0;
+        while(take("not")) { ++negations; fputs("!(",out); }
+        boolean_operand();
+        for(size_t i=0;i<negations;i++) fputc(')',out);
+        if(take("and")) fputs(" && ",out);
+        else if(take("or")) fputs(" || ",out);
+        else return;
+    }
+}
+static inline void boolean_result(void) {
+    if(!rust) fputs("int64_t result = ",out);
+    boolean_expression();
+    if(!rust) fputs(";\n",out);
+}
+static inline void boolean_branch(void) {
+    if(!rust) fputs("if (",out);
+    boolean_expression(); expect(")");
+    fputs(rust ? " {\n" : ") {\n",out);
+}
 static inline void comparison(void) {
     if(!nesting) error("比較式缺少本體");
     static const char *const operators[]={"!=","==","<=",">=","<",">"};

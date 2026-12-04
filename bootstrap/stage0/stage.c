@@ -9,7 +9,13 @@ static int64_t dispatch(void *context,const char *op,const char *arg) {
     (void)context;
     if(!strcmp(op,"at")) return at(arg);
     if(!strcmp(op,"at_end")) return at_end();
-    if(!strcmp(op,"seed_term")) term(arg);
+    if(!strcmp(op,"is_bool_return")) return seed_returns_bool;
+    if(!strcmp(op,"at_simple_local")) return at_bool_binding();
+    if(!strcmp(op,"at_bool_value")) return at_boolean_condition();
+    if(!strcmp(op,"simple_local")) bool_binding();
+    else if(!strcmp(op,"seed_bool_result")) boolean_result();
+    else if(!strcmp(op,"seed_bool_branch")) boolean_branch();
+    else if(!strcmp(op,"seed_term")) term(arg);
     else if(!strcmp(op,"seed_local")) begin_local();
     else if(!strcmp(op,"seed_local_end")) end_local();
     else if(!strcmp(op,"seed_add")) additive_term(arg);

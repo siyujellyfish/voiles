@@ -24,6 +24,11 @@ int main(int argc,char **argv) {
 #endif
     out=tmpfile(); if(!out) {perror("tmpfile");return 1;}
     parse_program();
+    for(size_t i=0;i<seed_bool_calls.count;i++)
+        if(!contains(&seed_bool_functions,seed_bool_calls.items[i])) error("呼叫需要 bool 返回函式");
+    for(size_t i=0;i<calls.count;i++)
+        if(contains(&seed_bool_functions,calls.items[i])) error("呼叫需要 int 返回函式");
+    free(seed_bool_calls.items); free(seed_bool_functions.items);
     if(!contains(&functions,(Span){"main",4})) error("缺少 main");
     for(size_t i=0;i<calls.count;i++)
         if(!contains(&functions,calls.items[i])) error("呼叫未宣告函式");
@@ -44,6 +49,6 @@ int main(int argc,char **argv) {
         else puts("int main(void) { SeedMachine s={0}; return (uint8_t)v_main(&s,0); }");
     }
     int failed=fflush(stdout)!=0;
-    fclose(out); free(locals.items); free(calls.items); free(functions.items); free(data);
+    fclose(out); free(bool_vars.items); free(bool_consts.items); free(locals.items); free(calls.items); free(functions.items); free(data);
     return failed;
 }
