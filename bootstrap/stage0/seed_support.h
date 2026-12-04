@@ -265,13 +265,39 @@ static inline void end_body(void) {
 static inline void begin_return(void) { expect("return"); if(rust) fputs("Ok(",out); }
 static inline void end_return(void) { fputs(rust?")\n":"return result;\n",out); }
 static inline void begin_if(void) { expect("if"); expect("("); if(rust) fputs("if ",out); }
+static inline int at_boolean_group(void) {
+    if(!at("(")) return 0;
+    const char *saved=cursor;
+    expect("(");
+    size_t depth=1;
+    while(depth) {
+        space();
+        if(!*cursor) error("缺少條件右括號");
+        if(*cursor=='"') {
+            ++cursor;
+            while(*cursor && *cursor!='"') {
+                if(*cursor=='\\' && cursor[1]) ++cursor;
+                ++cursor;
+            }
+            if(!*cursor) error("字串尚未結束");
+        } else if(*cursor=='(') ++depth;
+        else if(*cursor==')') --depth;
+        ++cursor;
+    }
+    space();
+    int boolean=!strchr("+-*/<>!=",*cursor);
+    cursor=saved;
+    return boolean;
+}
 static inline int at_boolean_condition(void) {
     Span n=peek_word();
-    if(at("not") || at("true") || at("false") || bool_name(n)) return 1;
+    if(at_boolean_group() || at("not") || at("true") || at("false") || bool_name(n)) return 1;
     if(!n.n) return 0;
     const char *saved=cursor;
     cursor=n.p+n.n;
-    int standalone=take("(") && take(")") && (at(")") || at("and") || at("or"));
+    int standalone=take("(") && take(")");
+    space();
+    standalone=standalone && !strchr("+-*/<>!=",*cursor);
     cursor=saved;
     return standalone;
 }
@@ -280,27 +306,6 @@ static inline void boolean_operand(void) {
     Span n=name(); expect("("); expect(")"); append(&seed_bool_calls,n);
     fputs(rust ? "{\nv_" : "v_",out); write_span(n);
     fputs(rust ? "(s, depth + 1)?\n}" : "(s, depth + 1)",out);
-}
-static inline void boolean_expression(void) {
-    for(;;) {
-        size_t negations=0;
-        while(take("not")) { ++negations; fputs("!(",out); }
-        boolean_operand();
-        for(size_t i=0;i<negations;i++) fputc(')',out);
-        if(take("and")) fputs(" && ",out);
-        else if(take("or")) fputs(" || ",out);
-        else return;
-    }
-}
-static inline void boolean_result(void) {
-    if(!rust) fputs("int64_t result = ",out);
-    boolean_expression();
-    if(!rust) fputs(";\n",out);
-}
-static inline void boolean_branch(void) {
-    if(!rust) fputs("if (",out);
-    boolean_expression(); expect(")");
-    fputs(rust ? " {\n" : ") {\n",out);
 }
 static inline void comparison(void) {
     if(!nesting) error("比較式缺少本體");
@@ -314,9 +319,66 @@ static inline void comparison(void) {
     }
     error("需要比較運算子");
 }
+static inline void boolean_expression(void);
+static unsigned condition_depth;
+static inline void condition_operand(void) {
+    size_t negations=0;
+    while(take("not")) { ++negations; if(rust) fputs("!(",out); }
+    if(at_boolean_group()) {
+        if(condition_depth>=192) error("種子條件巢狀過深");
+        ++condition_depth;
+        expect("(");
+        fputs(rust ? "(" : "int grouped; {\n",out);
+        boolean_expression(); expect(")");
+        fputs(rust ? ")" : "grouped = done || part; } part = grouped;\n",out);
+        --condition_depth;
+    } else if(at_boolean_condition()) {
+        if(!rust) fputs("part = ",out);
+        boolean_operand();
+        if(!rust) fputs(";\n",out);
+    } else {
+        term("left"); while(at("+") || at("-")) additive_term("left");
+        comparison();
+        term("right"); while(at("+") || at("-")) additive_term("right");
+        if(!rust) fprintf(out,"part = left %s right;\n",comparison_op[nesting-1]);
+    }
+    if(rust) {while(negations--) fputc(')',out);}
+    else if(negations%2) fputs("part = !part;\n",out);
+}
+static inline void condition_tail(void) {
+    while(at("and") || at("or")) {
+        int conjunction=take("and");
+        if(!conjunction) expect("or");
+        if(rust) fputs(conjunction ? " && " : " || ",out);
+        else fputs(conjunction ? "if (!done && part) {\n" :
+                   "done = done || part; if (!done) {\n",out);
+        condition_operand();
+        if(!rust) fputs("}\n",out);
+    }
+}
+static inline void boolean_expression(void) {
+    if(!rust) fputs("int done=0, part; {\n",out);
+    condition_operand();
+    if(!rust) fputs("}\n",out);
+    condition_tail();
+}
+static inline void boolean_result(void) {
+    boolean_expression();
+    if(!rust) fputs("int64_t result = done || part;\n",out);
+}
+static inline void boolean_branch(void) {
+    boolean_expression(); expect(")");
+    fputs(rust ? " {\n" : "if (done || part) {\n",out);
+}
 static inline void branch(void) {
-    expect(")");
     if(!nesting || !comparison_op[nesting-1]) error("缺少比較運算子");
+    if(at("and") || at("or")) {
+        if(!rust) fprintf(out,"int done=0, part=left %s right;\n",comparison_op[nesting-1]);
+        condition_tail(); expect(")");
+        fputs(rust ? " {\n" : "if (done || part) {\n",out);
+        return;
+    }
+    expect(")");
     if(rust) fputs(" {\n",out);
     else fprintf(out,"if (left %s right) {\n",comparison_op[nesting-1]);
 }
