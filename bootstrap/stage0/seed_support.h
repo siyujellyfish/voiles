@@ -265,9 +265,33 @@ static inline void end_body(void) {
 static inline void begin_return(void) { expect("return"); if(rust) fputs("Ok(",out); }
 static inline void end_return(void) { fputs(rust?")\n":"return result;\n",out); }
 static inline void begin_if(void) { expect("if"); expect("("); if(rust) fputs("if ",out); }
+static inline int at_boolean_group(void) {
+    if(!at("(")) return 0;
+    const char *saved=cursor;
+    expect("(");
+    size_t depth=1;
+    while(depth) {
+        space();
+        if(!*cursor) error("缺少條件右括號");
+        if(*cursor=='"') {
+            ++cursor;
+            while(*cursor && *cursor!='"') {
+                if(*cursor=='\\' && cursor[1]) ++cursor;
+                ++cursor;
+            }
+            if(!*cursor) error("字串尚未結束");
+        } else if(*cursor=='(') ++depth;
+        else if(*cursor==')') --depth;
+        ++cursor;
+    }
+    space();
+    int boolean=!strchr("+-*/<>!=",*cursor);
+    cursor=saved;
+    return boolean;
+}
 static inline int at_boolean_condition(void) {
     Span n=peek_word();
-    if(at("not") || at("true") || at("false") || bool_name(n)) return 1;
+    if(at_boolean_group() || at("not") || at("true") || at("false") || bool_name(n)) return 1;
     if(!n.n) return 0;
     const char *saved=cursor;
     cursor=n.p+n.n;
@@ -295,10 +319,20 @@ static inline void comparison(void) {
     }
     error("需要比較運算子");
 }
+static inline void boolean_expression(void);
+static unsigned condition_depth;
 static inline void condition_operand(void) {
     size_t negations=0;
     while(take("not")) { ++negations; if(rust) fputs("!(",out); }
-    if(at_boolean_condition()) {
+    if(at_boolean_group()) {
+        if(condition_depth>=192) error("種子條件巢狀過深");
+        ++condition_depth;
+        expect("(");
+        fputs(rust ? "(" : "int grouped; {\n",out);
+        boolean_expression(); expect(")");
+        fputs(rust ? ")" : "grouped = done || part; } part = grouped;\n",out);
+        --condition_depth;
+    } else if(at_boolean_condition()) {
         if(!rust) fputs("part = ",out);
         boolean_operand();
         if(!rust) fputs(";\n",out);

@@ -258,3 +258,19 @@ for mode in build pack; do
     "$work/mixed-$mode" || status=$?
     test "$status" -eq 19
 done
+
+cat > "$work/grouped.voil" <<'SOURCE'
+fn main()->int{
+    if((true or bomb()) and not (1 < 2 and (false or true))){return 1}else{return 23}
+}
+fn bomb()->bool{return bomb()}
+SOURCE
+"$work/seed/compiler" emit-rust "$work/grouped.voil" > "$work/compiler.rs"
+"$work/seed/voiles" emit-rust "$work/grouped.voil" > "$work/small.rs"
+cmp "$work/compiler.rs" "$work/small.rs"
+for mode in build pack; do
+    env -i PATH="$work/bin" "$work/seed/voiles" "$mode" "$work/grouped.voil" -o "$work/grouped-$mode"
+    status=0
+    "$work/grouped-$mode" || status=$?
+    test "$status" -eq 23
+done

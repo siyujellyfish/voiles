@@ -22,6 +22,7 @@ static int64_t dispatch(void *context,const char *op,const char *arg) {
     }
     if(!strcmp(op,"is_bool_return")) return returns_bool;
     if(!strcmp(op,"at_bool_group_or_call")) {
+        if(at("(")) return at_boolean_group();
         Span n=peek_word();
         if(!n.n) return 0;
         const char *saved=cursor;
