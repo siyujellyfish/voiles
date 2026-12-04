@@ -267,11 +267,11 @@ static inline void end_return(void) { fputs(rust?")\n":"return result;\n",out); 
 static inline void begin_if(void) { expect("if"); expect("("); if(rust) fputs("if ",out); }
 static inline int at_boolean_condition(void) {
     Span n=peek_word();
-    if(at("true") || at("false") || bool_name(n)) return 1;
+    if(at("not") || at("true") || at("false") || bool_name(n)) return 1;
     if(!n.n) return 0;
     const char *saved=cursor;
     cursor=n.p+n.n;
-    int standalone=take("(") && take(")") && at(")");
+    int standalone=take("(") && take(")") && (at(")") || at("and") || at("or"));
     cursor=saved;
     return standalone;
 }
@@ -281,14 +281,25 @@ static inline void boolean_operand(void) {
     fputs(rust ? "{\nv_" : "v_",out); write_span(n);
     fputs(rust ? "(s, depth + 1)?\n}" : "(s, depth + 1)",out);
 }
+static inline void boolean_expression(void) {
+    for(;;) {
+        size_t negations=0;
+        while(take("not")) { ++negations; fputs("!(",out); }
+        boolean_operand();
+        for(size_t i=0;i<negations;i++) fputc(')',out);
+        if(take("and")) fputs(" && ",out);
+        else if(take("or")) fputs(" || ",out);
+        else return;
+    }
+}
 static inline void boolean_result(void) {
     if(!rust) fputs("int64_t result = ",out);
-    boolean_operand();
+    boolean_expression();
     if(!rust) fputs(";\n",out);
 }
 static inline void boolean_branch(void) {
     if(!rust) fputs("if (",out);
-    boolean_operand(); expect(")");
+    boolean_expression(); expect(")");
     fputs(rust ? " {\n" : ") {\n",out);
 }
 static inline void comparison(void) {

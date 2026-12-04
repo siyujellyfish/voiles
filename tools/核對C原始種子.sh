@@ -226,3 +226,18 @@ for program in 'fn main()->int{return b()} fn b()->bool{return true}' 'fn main()
     if "$work/seed/voiles" build "$work/invalid.voil" -o "$work/bad-bool"; then exit 1; fi
     test ! -e "$work/bad-bool"
 done
+
+cat > "$work/short.voil" <<'SOURCE'
+fn main()->int{if(check()){return 13}else{return 1}}
+fn check()->bool{return false and recurse() or not not true or recurse()}
+fn recurse()->bool{return recurse()}
+SOURCE
+"$work/seed/compiler" emit-rust "$work/short.voil" > "$work/compiler.rs"
+"$work/seed/voiles" emit-rust "$work/short.voil" > "$work/small.rs"
+cmp "$work/compiler.rs" "$work/small.rs"
+for mode in build pack; do
+    env -i PATH="$work/bin" "$work/seed/voiles" "$mode" "$work/short.voil" -o "$work/short-$mode"
+    status=0
+    "$work/short-$mode" || status=$?
+    test "$status" -eq 13
+done
