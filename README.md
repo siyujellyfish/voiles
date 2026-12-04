@@ -4,7 +4,7 @@ voiles 是採明確型別、所有權與借用規則的程式語言。主線可�
 
 ## 從主線建置並執行
 
-Linux 上執行 `sh tools/bootstrap-stage0.sh target/seed-cc`，即可從原始碼與系統 `cc` 建出小型 voiles 種子。產物 `target/seed-cc/voiles` 的 `emit-c` 接受種子子集，可重新編譯 `bootstrap/stage0/parser.voil`；種子子集的一般程式也可直接透過 `build` 或 `pack` 產生原生執行檔，例如 `target/seed-cc/voiles pack main.voil -o ./app`。種子支援無參數的 int 函式、十進位整數、已初始化的 int 區域宣告及讀取、加減法、整數相等與大小比較及雙臂返回；完整語言仍由下方 CLI 提供。
+Linux 上執行 `sh tools/bootstrap-stage0.sh target/seed-cc`，即可從原始碼與系統 `cc` 建出小型 voiles 種子。產物 `target/seed-cc/voiles` 的 `emit-c` 接受種子子集，可重新編譯 `bootstrap/stage0/parser.voil`；種子子集的一般程式也可直接透過 `build` 或 `pack` 產生原生執行檔，例如 `target/seed-cc/voiles pack main.voil -o ./app`。種子也支援 bool 常值與區域綁定、可變賦值、直接條件，以及無參數 bool 函式的返回與呼叫。種子支援無參數的 int 函式、十進位整數、已初始化的 int 區域宣告及讀取、加減法、整數相等與大小比較及雙臂返回；完整語言仍由下方 CLI 提供。
 
 以下命令從儲存庫根目錄執行，完整 CLI 目前需要系統 cc 與 stable Rust。bootstrap 工具會建立新的輸出目錄。
 

@@ -18,9 +18,21 @@ fn body()->int{
 }
 fn statement()->int{
     if(host.at("return") != 0){
-        return host.seed_return() + host.seed_term("result") + result_tail() + host.seed_return_end()
+        return host.seed_return() + returned_value() + host.seed_return_end()
     }else{
-        return host.seed_if() + host.seed_term("left") + left_tail() + host.seed_compare() + host.seed_term("right") + right_tail() + host.seed_branch() + body() + host.seed_else() + body() + host.seed_end()
+        return host.seed_if() + condition() + body() + host.seed_else() + body() + host.seed_end()
+    }
+}
+fn returned_value()->int{
+    if(host.is_bool_return() != 0){
+        return host.seed_bool_result()
+    }else{return host.seed_term("result") + result_tail()}
+}
+fn condition()->int{
+    if(host.at_bool_value() != 0){
+        return host.seed_bool_branch()
+    }else{
+        return host.seed_term("left") + left_tail() + host.seed_compare() + host.seed_term("right") + right_tail() + host.seed_branch()
     }
 }
 fn left_tail()->int{
@@ -46,6 +58,11 @@ fn result_tail()->int{
 }
 
 fn bindings()->int{
+    if(host.at_simple_local() != 0){
+        return host.simple_local() + bindings()
+    }else{return int_bindings()}
+}
+fn int_bindings()->int{
     if(host.at("var") != 0){
         return binding() + bindings()
     }else{

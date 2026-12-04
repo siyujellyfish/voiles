@@ -197,3 +197,32 @@ for program in 'fn main()->bool{return true}' 'fn main()->int{return b()} fn b()
     if "$work/seed/compiler" emit-rust "$work/bool.voil" > "$work/bool.rs" 2>"$work/err"; then exit 1; fi
     test ! -s "$work/bool.rs"
 done
+
+cat > "$work/native-bool.voil" <<'SOURCE'
+fn main()->int{
+    var enabled:bool=false
+    const selected:bool=true
+    enabled=selected
+    if(enabled){if(forward()){return 7}else{return 8}}else{return 3}
+}
+fn forward()->bool{return flag()}
+fn flag()->bool{return true}
+SOURCE
+"$work/seed/compiler" emit-rust "$work/native-bool.voil" > "$work/compiler.rs"
+"$work/seed/voiles" emit-rust "$work/native-bool.voil" > "$work/small.rs"
+cmp "$work/compiler.rs" "$work/small.rs"
+for mode in build pack; do
+    for value in true false; do
+        sed "s/fn flag()->bool{return true}/fn flag()->bool{return $value}/" "$work/native-bool.voil" > "$work/variant.voil"
+        exe="$work/bool-$mode-$value"
+        env -i PATH="$work/bin" "$work/seed/voiles" "$mode" "$work/variant.voil" -o "$exe"
+        status=0
+        "$exe" || status=$?
+        if [ "$value" = true ]; then test "$status" -eq 7; else test "$status" -eq 8; fi
+    done
+done
+for program in 'fn main()->int{return b()} fn b()->bool{return true}' 'fn main()->int{if(n()){return 1}else{return 0}} fn n()->int{return 1}' 'fn main()->int{const b:bool=true b=false return 0}' 'fn main()->int{if(true){const b:bool=true return 1}else{if(b){return 2}else{return 3}}}'; do
+    printf '%s\n' "$program" > "$work/invalid.voil"
+    if "$work/seed/voiles" build "$work/invalid.voil" -o "$work/bad-bool"; then exit 1; fi
+    test ! -e "$work/bad-bool"
+done

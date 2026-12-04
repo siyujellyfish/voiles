@@ -7,11 +7,18 @@ static void sum(const char *slot) {
 }
 static void body(void) {
     begin_body();
-    while(at("var") || at("const")) { begin_local(); sum("init"); end_local(); }
+    while(at_bool_binding() || at("var") || at("const")) {
+        if(at_bool_binding()) bool_binding();
+        else { begin_local(); sum("init"); end_local(); }
+    }
     if(at("return")) {
-        begin_return(); sum("result"); end_return();
+        begin_return();
+        if(seed_returns_bool) boolean_result(); else sum("result");
+        end_return();
     } else {
-        begin_if(); sum("left"); comparison(); sum("right"); branch();
+        begin_if();
+        if(at_boolean_condition()) boolean_branch();
+        else { sum("left"); comparison(); sum("right"); branch(); }
         body(); alternative(); body(); close_block();
     }
     end_body();
