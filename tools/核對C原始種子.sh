@@ -228,8 +228,8 @@ for program in 'fn main()->int{return b()} fn b()->bool{return true}' 'fn main()
 done
 
 cat > "$work/short.voil" <<'SOURCE'
-fn main()->int{var selected:bool=false and recurse() selected=check() and not selected if(selected){return 13}else{return 1}}
-fn check()->bool{return false and recurse() or not not true or recurse()}
+fn main()->int{var selected:bool=false and recurse() selected=(check() or recurse()) and not selected if((false or selected) and not ((true or recurse()) and false)){return 13}else{return 1}}
+fn check()->bool{return (false and recurse() or not not true) or recurse()}
 fn recurse()->bool{return recurse()}
 SOURCE
 "$work/seed/compiler" emit-rust "$work/short.voil" > "$work/compiler.rs"
