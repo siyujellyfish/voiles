@@ -147,6 +147,8 @@ static inline void emit_bool_value(void) {
         fputs(rust ? "v_" : "b_",out); write_span(n);
     }
 }
+static inline void boolean_expression(void);
+
 static inline void bool_binding(void) {
     int mutable=take("var");
     int declaration=mutable || take("const");
@@ -157,7 +159,7 @@ static inline void bool_binding(void) {
         fputs(rust ? (mutable ? "let mut " : "let ") : "_Bool ",out);
     } else if(!contains(&bool_vars,n)) error("需要可變 bool");
     expect("="); fputs(rust ? "v_" : "b_",out); write_span(n); fputs(" = ",out);
-    emit_bool_value(); fputs(";\n",out);
+    boolean_expression(); fputs(";\n",out);
     if(declaration) append(mutable ? &bool_vars : &bool_consts,n);
 }
 

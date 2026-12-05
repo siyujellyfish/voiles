@@ -4,7 +4,7 @@
 #define SEED_COMPILER_GRAMMAR
 extern int64_t voiles_seed_entry(SeedMachine *);
 
-static Names bool_functions, bool_calls;
+
 static int returns_bool;
 
 static int64_t dispatch(void *context,const char *op,const char *arg) {
@@ -16,7 +16,7 @@ static int64_t dispatch(void *context,const char *op,const char *arg) {
     if(!strcmp(op,"mark_bool_return")) {
         Span current=functions.items[functions.count-1];
         if(is(current,"main")) error("main 必須返回 int");
-        append(&bool_functions,current);
+        append(&seed_bool_functions,current);
         returns_bool=1;
         return 0;
     }
@@ -35,7 +35,7 @@ static int64_t dispatch(void *context,const char *op,const char *arg) {
     if(!strcmp(op,"bool_call")) {
         Span n=name();
         expect("("); expect(")");
-        append(&bool_calls,n);
+        append(&seed_bool_calls,n);
         fputs("{\nv_",out); write_span(n); fputs("(s, depth + 1)?\n}",out);
         return 0;
     }
@@ -106,11 +106,5 @@ static int64_t dispatch(void *context,const char *op,const char *arg) {
 static void parse_program(void) {
     SeedMachine s={.host=dispatch};
     if(voiles_seed_entry(&s)!=0 || !at_end()) error("編譯器來源未完成解析");
-    for(size_t i=0;i<bool_calls.count;i++)
-        if(!contains(&bool_functions,bool_calls.items[i])) error("條件呼叫需要 bool 返回函式");
-    for(size_t i=0;i<calls.count;i++)
-        if(contains(&bool_functions,calls.items[i])) error("整數呼叫需要 int 返回函式");
-    free(bool_functions.items); free(bool_calls.items);
-
 }
 #include "seed_driver.h"
