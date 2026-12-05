@@ -267,7 +267,7 @@ static inline void end_body(void) {
 static inline void begin_return(void) { expect("return"); if(rust) fputs("Ok(",out); }
 static inline void end_return(void) { fputs(rust?")\n":"return result;\n",out); }
 static inline void begin_if(void) { expect("if"); expect("("); if(rust) fputs("if ",out); }
-static inline int at_boolean_condition(void) {
+static inline int at_ungrouped_boolean_condition(void) {
     Span n=peek_word();
     if(at("not") || at("true") || at("false") || bool_name(n)) return 1;
     if(!n.n) return 0;
@@ -277,7 +277,21 @@ static inline int at_boolean_condition(void) {
     cursor=saved;
     return standalone;
 }
+static inline int at_boolean_condition(void) {
+    const char *saved=cursor;
+    while(take("(")) {}
+    int found=at_ungrouped_boolean_condition();
+    cursor=saved;
+    return found;
+}
+static size_t boolean_group_depth;
 static inline void boolean_operand(void) {
+    if(take("(")) {
+        if(++boolean_group_depth>128) error("布林括號巢狀過深");
+        fputc('(',out); boolean_expression(); expect(")"); fputc(')',out);
+        --boolean_group_depth;
+        return;
+    }
     if(at("true") || at("false") || bool_name(peek_word())) {emit_bool_value(); return;}
     Span n=name(); expect("("); expect(")"); append(&seed_bool_calls,n);
     fputs(rust ? "{\nv_" : "v_",out); write_span(n);
