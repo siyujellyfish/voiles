@@ -147,6 +147,8 @@ static inline void emit_bool_value(void) {
         fputs(rust ? "v_" : "b_",out); write_span(n);
     }
 }
+static inline void boolean_expression(void);
+
 static inline void bool_binding(void) {
     int mutable=take("var");
     int declaration=mutable || take("const");
@@ -156,8 +158,12 @@ static inline void bool_binding(void) {
         expect(":"); expect("bool");
         fputs(rust ? (mutable ? "let mut " : "let ") : "_Bool ",out);
     } else if(!contains(&bool_vars,n)) error("需要可變 bool");
-    expect("="); fputs(rust ? "v_" : "b_",out); write_span(n); fputs(" = ",out);
-    emit_bool_value(); fputs(";\n",out);
+    expect("=");
+    if(rust || declaration) { fputs(rust ? "v_" : "b_",out); write_span(n); }
+    fputs(rust ? " = " : (declaration ? "; {\n" : "{\n"),out);
+    boolean_expression();
+    if(!rust) { fputs("b_",out); write_span(n); fputs(" = done || part; }\n",out); }
+    else fputs(";\n",out);
     if(declaration) append(mutable ? &bool_vars : &bool_consts,n);
 }
 
@@ -307,17 +313,20 @@ static inline void boolean_operand(void) {
     fputs(rust ? "{\nv_" : "v_",out); write_span(n);
     fputs(rust ? "(s, depth + 1)?\n}" : "(s, depth + 1)",out);
 }
-static inline void comparison(void) {
-    if(!nesting) error("比較式缺少本體");
+static inline const char *read_comparison(void) {
     static const char *const operators[]={"!=","==","<=",">=","<",">"};
     for(size_t i=0;i<sizeof operators/sizeof operators[0];i++) {
         if(take(operators[i])) {
-            comparison_op[nesting-1]=operators[i];
             if(rust) fprintf(out," %s ",operators[i]);
-            return;
+            return operators[i];
         }
     }
     error("需要比較運算子");
+    return NULL;
+}
+static inline void comparison(void) {
+    if(!nesting) error("比較式缺少本體");
+    comparison_op[nesting-1]=read_comparison();
 }
 static inline void boolean_expression(void);
 static unsigned condition_depth;
@@ -325,7 +334,7 @@ static inline void condition_operand(void) {
     size_t negations=0;
     while(take("not")) { ++negations; if(rust) fputs("!(",out); }
     if(at_boolean_group()) {
-        if(condition_depth>=192) error("種子條件巢狀過深");
+        if(condition_depth>=128) error("種子條件巢狀過深");
         ++condition_depth;
         expect("(");
         fputs(rust ? "(" : "int grouped; {\n",out);
@@ -338,9 +347,9 @@ static inline void condition_operand(void) {
         if(!rust) fputs(";\n",out);
     } else {
         term("left"); while(at("+") || at("-")) additive_term("left");
-        comparison();
+        const char *op=read_comparison();
         term("right"); while(at("+") || at("-")) additive_term("right");
-        if(!rust) fprintf(out,"part = left %s right;\n",comparison_op[nesting-1]);
+        if(!rust) fprintf(out,"part = left %s right;\n",op);
     }
     if(rust) {while(negations--) fputc(')',out);}
     else if(negations%2) fputs("part = !part;\n",out);
