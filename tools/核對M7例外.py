@@ -59,3 +59,9 @@ verify(Path(sys.argv[1]).resolve(strict=True), [
                        'n=middle()} except TypeConversationError{return n}\nreturn 0'), 42),
     (nested_call + main('try{return middle()} except EvaluationError{return 0}'), "runtime"),
 ])
+
+verify(Path(sys.argv[1]).resolve(strict=True), [
+    ('fn read(xs:list[int])->int{with xs[0] as n{return n}}\n'
+     + main('try{var xs:list[int]=[]\nreturn read(xs.move())} '
+            'except EvaluationError{return 42}'), 42),
+])

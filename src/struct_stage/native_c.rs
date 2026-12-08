@@ -153,6 +153,9 @@ impl Function<'_> {
                 *n as u64
             )),
             Value::Boolean(b) => Some(format!("node(BOOLEAN,{},site)", u8::from(*b))),
+            Value::Decimal(n) => Some(format!("node(DECIMAL,(int64_t)UINT64_C({}),site)", *n as u64)),
+            Value::Text(t) => Some(format!("text_node(text({},{},site),site)", c_literal(t), t.len())),
+            Value::CopyFrom(n) => Some(format!("keep(v{})", self.locals.get(n)?)),
             Value::Missing => Some("node(MISSING,0,site)".into()),
             Value::Dict(items) => {
                 let mut code = String::from("({ Node *dict=node(DICT,0,site); ");
@@ -188,12 +191,12 @@ impl Function<'_> {
                 code.push_str("list; })");
                 Some(code)
             }
-            _ => None,
         }
     }
 
     fn item(&self, value: &ContainerItem) -> Option<String> {
         match value {
+            ContainerItem::Decimal(n) => Some(format!("node(DECIMAL,{},site)", self.number(n)?)),
             ContainerItem::Literal(v) => self.node_literal(v),
             ContainerItem::Scalar(n, b) => Some(format!(
                 "node({},{},site)",
@@ -201,7 +204,7 @@ impl Function<'_> {
                 self.number(n)?
             )),
             ContainerItem::Record(fields) => {
-                let mut code = String::from("({ Node *record=node(RECORD,0,site); ");
+                let mut code = String::from("({ AUTO_NODE record=node(RECORD,0,site); ");
                 for (field, value) in fields {
                     writeln!(
                         code,
@@ -211,10 +214,9 @@ impl Function<'_> {
                     )
                     .ok()?;
                 }
-                code.push_str("record; })");
+                code.push_str("move_node(&record); })");
                 Some(code)
             }
-            _ => None,
         }
     }
 
@@ -226,7 +228,7 @@ impl Function<'_> {
                     writeln!(code, "int64_t arg{slot}={};", self.number(n)?).ok()?
                 }
                 CollectionArgument::Optional(item) => {
-                    writeln!(code, "AUTO_NODE arg{slot}={};", self.item(item)?).ok()?
+                    writeln!(code, "AUTO_NODE arg{slot}=NULL; arg{slot}={};", self.item(item)?).ok()?
                 }
                 CollectionArgument::Move(_) => {}
             }
@@ -265,18 +267,28 @@ impl Function<'_> {
             Number::Container(name, read) => {
                 let id = self.locals.get(name)?;
                 match read {
-                    ContainerRead::Scalar => format!("scalar(v{id},site)"),
+                    ContainerRead::Scalar => format!("CHECK_VALUE(scalar(v{id},site))"),
                     ContainerRead::Tag => format!("((int64_t)v{id}->tag)"),
                     ContainerRead::Length => format!("((int64_t)v{id}->size)"),
-                    ContainerRead::Field(f) => format!("field_number(v{id},{},site)", c_literal(f)),
+                    ContainerRead::Field(f) => format!("CHECK_VALUE(field_number(v{id},{},site))", c_literal(f)),
                 }
             }
+            Number::ViewByte(n,i,j) => format!("CHECK_VALUE(byte_at(v{}->text,{},{},site))",
+                self.locals.get(n)?, self.offset(i)?, self.offset(j)?),
             Number::Edit(name, edit) => {
                 let id = self.locals.get(name)?;
                 match edit.as_ref() {
                     Edit::Append(item) => format!("add_item(v{id},NULL,{},site)", self.item(item)?),
-                    Edit::Pop => format!("pop_number(v{id},site)"),
-                    _ => return None,
+                    Edit::Pop => format!("CHECK_VALUE(pop_number(v{id},site))"),
+                    Edit::ReplaceOptional(item) => format!("({{ put_node(&v{id},{}); (int64_t)0; }})", self.item(item)?),
+                    Edit::Set(key, item) => {
+                        let (index, text) = match key {
+                            ContainerKey::Index(n) => (self.number(n)?, "NULL".into()),
+                            ContainerKey::Text(t) => ("0".into(), format!("text({},{},site)",c_literal(t),t.len())),
+                            ContainerKey::NamedText(n) => ("0".into(), format!("retain(v{})",self.locals.get(n)?)),
+                        };
+                        format!("({{ int64_t index={index}; AUTO_TEXT key={text}; Node *item={}; set_key(v{id},index,take(&key),item,site); }})",self.item(item)?)
+                    }
                 }
             }
             Number::GlobalInt(slot) => format!("g{slot}"),
@@ -580,7 +592,7 @@ impl LinkedProgram {
                         key: ContainerKey::Index(index),
                     } => writeln!(
                         bodies,
-                        "put_node(&v{},select_index(v{},{},site));",
+                        "put_node(&v{},CHECK_VALUE(select_index(v{},{},site)));",
                         f.locals.get(alias)?,
                         f.locals.get(owner)?,
                         f.number(index)?
@@ -597,8 +609,8 @@ impl LinkedProgram {
                     Action::ReturnOptional(item) => writeln!(bodies, "return {};", f.item(item)?),
                     Action::StoreInt(slot,n)=>writeln!(bodies,"g{slot}={};",f.number(n)?),
                     Action::Write(place,Text::Literal(t)) if place.alias.is_none()=>writeln!(bodies,"store(&g{},text({},{},site));",place.slot,c_literal(t),t.len()),
-                    Action::Select {alias,owner,key:ContainerKey::Text(t)}=>writeln!(bodies,"{{AUTO_TEXT key=text({},{},site); put_node(&v{},select_key(v{},0,key,site));}}",c_literal(t),t.len(),f.locals.get(alias)?,f.locals.get(owner)?),
-                    Action::Select {alias,owner,key:ContainerKey::NamedText(n)}=>writeln!(bodies,"put_node(&v{},select_key(v{},0,v{},site));",f.locals.get(alias)?,f.locals.get(owner)?,f.locals.get(n)?),
+                    Action::Select {alias,owner,key:ContainerKey::Text(t)}=>writeln!(bodies,"{{AUTO_TEXT key=text({},{},site); put_node(&v{},CHECK_VALUE(select_key(v{},0,key,site)));}}",c_literal(t),t.len(),f.locals.get(alias)?,f.locals.get(owner)?),
+                    Action::Select {alias,owner,key:ContainerKey::NamedText(n)}=>writeln!(bodies,"put_node(&v{},CHECK_VALUE(select_key(v{},0,v{},site)));",f.locals.get(alias)?,f.locals.get(owner)?,f.locals.get(n)?),
                     Action::Jump(target) => writeln!(bodies, "goto L{target};"),
                     Action::Unless(test, target) => {
                         writeln!(bodies, "if(!({})) goto L{target};", f.number(test)?)
@@ -646,7 +658,7 @@ impl LinkedProgram {
                     for slot in &handler.cleanup {
                         match slot {
                             Storage::Text(n) => writeln!(bodies, "release(&v{});", f.locals.get(n)?),
-                            Storage::Container(_) => return None,
+                            Storage::Container(n) => writeln!(bodies, "drop_node(&v{});", f.locals.get(n)?),
                         }.ok()?;
                     }
                     writeln!(bodies, "caught=fault_message(); fault_site=NULL; goto L{}; }}", handler.target).ok()?;
@@ -676,10 +688,6 @@ impl LinkedProgram {
         }
         if uses_collections {
             uses_text.set(true);
-        }
-        // Collection helpers still report errors directly.
-        if uses_collections && guarded {
-            return None;
         }
         if uses_text.get() {
             header.push_str(&unicode::runtime());
