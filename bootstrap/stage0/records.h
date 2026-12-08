@@ -1,0 +1,74 @@
+/* Seed record values contain initialized int fields only. Keep source spans for
+   type identity, independently of the generated C field and variable names. */
+typedef struct {
+    Span name;
+    Names fields;
+    Names defaults; /* Empty span means that the constructor must supply it. */
+} SeedRecord;
+static SeedRecord *records;
+static size_t record_count;
+static Names record_bindings, binding_types, moved_records;
+static Names parameter_types, argument_types;
+
+static SeedRecord *record_type(Span type) {
+    for(size_t i=0;i<record_count;i++) if(same(records[i].name,type)) return &records[i];
+    return NULL;
+}
+static Span local_record_type(Span declaration) {
+    for(size_t i=0;i<record_bindings.count;i++)
+        if(record_bindings.items[i].p==declaration.p) return binding_types.items[i];
+    return (Span){0};
+}
+static size_t local_index(Span n) {
+    for(size_t i=0;i<locals.count;i++) if(same(locals.items[i],n)) return i;
+    error("未知或未初始化的區域名稱"); return 0;
+}
+static void require_live_record(Span declaration) {
+    for(size_t i=0;i<moved_records.count;i++)
+        if(moved_records.items[i].p==declaration.p) error("結構已移交");
+}
+static size_t field_index(const SeedRecord *record,Span n) {
+    for(size_t i=0;i<record->fields.count;i++) if(same(record->fields.items[i],n)) return i;
+    error("未知結構欄位"); return 0;
+}
+static void seed_record(void) {
+    if(rust) error("結構種子目前只支援 C 輸出");
+    expect("struct"); Span n=name();
+    if(record_type(n) || contains(&functions,n)) error("重複結構名稱");
+    if(record_count>=SIZE_MAX/sizeof(*records)) error("結構過多");
+    SeedRecord *next=realloc(records,(record_count+1)*sizeof *records);
+    if(!next) error("記憶體不足");
+    records=next;
+    SeedRecord *r=&records[record_count++];
+    *r=(SeedRecord){.name=n};
+    expect("{");
+    while(!take("}")) {
+        int immutable=take("const");
+        if(!immutable) expect("var");
+        Span f=name();
+        if(contains(&r->fields,f)) error("重複欄位");
+        append(&r->fields,f); expect(":"); expect("int");
+        Span value={0};
+        if(take("=")) {
+            space(); value.p=cursor;
+            (void)unsigned_literal();
+            value.n=(size_t)(cursor-value.p);
+        } else if(immutable) error("const 欄位需要預設值");
+        append(&r->defaults,value);
+    }
+}
+static void emit_record_types(FILE *stream) {
+    for(size_t i=0;i<record_count;i++) {
+        fprintf(stream,"typedef struct {");
+        for(size_t j=0;j<records[i].fields.count;j++) fprintf(stream," int64_t f%zu;",j);
+        if(!records[i].fields.count) fputs(" unsigned char empty;",stream);
+        fprintf(stream," } SeedRecord%zu;\n",i);
+    }
+}
+static void release_record_types(void) {
+    for(size_t i=0;i<record_count;i++) {
+        free(records[i].fields.items); free(records[i].defaults.items);
+    }
+    free(records); free(record_bindings.items); free(binding_types.items);
+    free(moved_records.items); free(parameter_types.items); free(argument_types.items);
+}

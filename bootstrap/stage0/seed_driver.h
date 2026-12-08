@@ -9,12 +9,29 @@ static char *load(const char *path) {
     if(memchr(data,0,(size_t)size)) {fprintf(stderr,"%s: 來源含 NUL\n",path); exit(1);}
     data[size]=0; return data;
 }
+/* Export the same named two-field ABI used by the later numeric kernel. */
+static void digit_exports(void) {
+    const char *operations[]={"binary","octal","decimal","hexadecimal"};
+    for(size_t i=0;i<4;i++) {
+        Span n={operations[i],strlen(operations[i])};
+        size_t j=0;
+        while(j<unary_functions.count && !same(unary_functions.items[j],n)) ++j;
+        if(j==unary_functions.count || contains(&seed_bool_functions,n)) error("缺少整數累加函式");
+        SeedRecord *r=record_type(parameter_types.items[j]);
+        if(!r || r->fields.count!=2) error("數字核心需要兩個整數欄位");
+        size_t value=field_index(r,(Span){"value",5}), digit=field_index(r,(Span){"digit",5});
+        fprintf(out,"int64_t seed_digit_%s(int64_t value,int64_t digit) { SeedMachine s={0}; "
+                    "return v_%s(&s,0,(SeedRecord%zu){.f%zu=value,.f%zu=digit}); }\n",
+                    operations[i],operations[i],(size_t)(r-records),value,digit);
+    }
+}
 int main(int argc,char **argv) {
 #ifdef VOILES_SEED_NATIVE_BUILD
     if(argc==5 && (!strcmp(argv[1],"build") || !strcmp(argv[1],"pack")) && !strcmp(argv[3],"-o"))
         return native_build(argv[2],argv[4],!strcmp(argv[1],"pack"));
 #endif
-    if(argc!=3 || (strcmp(argv[1],"emit-c") && strcmp(argv[1],"emit-rust"))) {
+    int digits=argc==3 && !strcmp(argv[1],"emit-digits-c");
+    if(argc!=3 || (!digits && strcmp(argv[1],"emit-c") && strcmp(argv[1],"emit-rust"))) {
         fputs("用法：voiles-seed emit-c|emit-rust 檔案.voil\n",stderr); return 2;
     }
     file=argv[2]; char *data=load(file); source=cursor=data;
@@ -26,20 +43,36 @@ int main(int argc,char **argv) {
     for(size_t i=0;i<calls.count;i++)
         if(contains(&seed_bool_functions,calls.items[i])) error("呼叫需要 int 返回函式");
     free(seed_bool_calls.items); free(seed_bool_functions.items);
-    for(size_t i=0;i<unary_calls.count;i++)
-        if(!contains(&unary_functions,unary_calls.items[i])) error("實參數量不符");
+    for(size_t i=0;i<unary_calls.count;i++) {
+        size_t j=0;
+        while(j<unary_functions.count && !same(unary_functions.items[j],unary_calls.items[i])) ++j;
+        if(j==unary_functions.count) error("實參數量不符");
+        Span expected=parameter_types.items[j], actual=argument_types.items[i];
+        if(expected.n!=actual.n || (expected.n && !same(expected,actual))) error("實參型別不符");
+    }
     for(size_t i=0;i<nullary_calls.count;i++)
         if(contains(&unary_functions,nullary_calls.items[i])) error("實參數量不符");
     if(!contains(&functions,(Span){"main",4})) error("缺少 main");
     for(size_t i=0;i<calls.count;i++)
         if(!contains(&functions,calls.items[i])) error("呼叫未宣告函式");
+    if(digits) {
+        if(host_imported) error("數字核心不可依賴 host");
+        digit_exports();
+    }
     if(fflush(out) || fseek(out,0,SEEK_SET)) error("無法完成種子輸出");
     if(!rust) {
         puts("#include \"seed_runtime.h\"");
+        emit_record_types(stdout);
         for(size_t i=0;i<functions.count;i++) {
             fputs("static int64_t v_",stdout);
             fwrite(functions.items[i].p,1,functions.items[i].n,stdout);
-            puts(contains(&unary_functions,functions.items[i]) ? "(SeedMachine *, unsigned, int64_t);" : "(SeedMachine *, unsigned);");
+            fputs("(SeedMachine *, unsigned",stdout);
+            for(size_t j=0;j<unary_functions.count;j++) if(same(unary_functions.items[j],functions.items[i])) {
+                SeedRecord *r=record_type(parameter_types.items[j]);
+                if(r) printf(", SeedRecord%zu",(size_t)(r-records)); else fputs(", int64_t",stdout);
+                break;
+            }
+            puts(");");
         }
     }
     char buf[8192]; size_t n;
@@ -47,9 +80,11 @@ int main(int argc,char **argv) {
     if(ferror(out)) error("無法讀取種子產物");
     if(!rust) {
         if(host_imported) puts("int64_t voiles_seed_entry(SeedMachine *s) { return v_main(s,0); }");
+        else if(digits) puts("int64_t voiles_digits_main(SeedMachine *s) { return v_main(s,0); }");
         else puts("int main(void) { SeedMachine s={0}; return (uint8_t)v_main(&s,0); }");
     }
     int failed=fflush(stdout)!=0;
+    release_record_types();
     free(unary_functions.items); free(unary_calls.items); free(nullary_calls.items);
     fclose(out); free(bool_vars.items); free(bool_consts.items); free(locals.items); free(calls.items); free(functions.items); free(data);
     return failed;
