@@ -192,19 +192,39 @@ static inline void end_local(void) {
     else fprintf(out,"local_%zu = init; }\n",locals.count);
     append(&locals,pending_local);
 }
+static inline void integer_literal(void) {
+    space();
+    uint64_t v=0;
+    if(*cursor=='0' && digit(cursor[1])) error("種子只支援標準十進位拼字");
+    while(digit(*cursor)) {
+        unsigned d=(unsigned)(*cursor++-'0');
+        if(v>((uint64_t)INT64_MAX-d)/10) error("整數溢位");
+        v=v*10+d;
+    }
+    fprintf(out,rust ? "%" PRIu64 "i64" : "INT64_C(%" PRIu64 ")",v);
+}
+
+static Names unary_functions, unary_calls, nullary_calls, seed_bool_functions, seed_bool_calls;
+static inline void scalar_call(Span target,int boolean) {
+    append(boolean ? &seed_bool_calls : &calls,target);
+    expect("(");
+    if(boolean && rust) fputs("{\n",out);
+    fputs("v_",out); write_span(target); fputs("(s, depth + 1",out);
+    space();
+    if(take(")")) append(&nullary_calls,target);
+    else {
+        append(&unary_calls,target);
+        fputs(", ",out);
+        if(digit(*cursor)) integer_literal();
+        else local_value(name());
+        expect(")");
+    }
+    fputs(rust ? ")?" : ")",out);
+    if(boolean && rust) fputs("\n}",out);
+}
 static inline void atom(void) {
     space();
-    if(digit(*cursor)) {
-        uint64_t v=0;
-        if(*cursor=='0' && digit(cursor[1])) error("種子只支援標準十進位拼字");
-        while(digit(*cursor)) {
-            unsigned d=(unsigned)(*cursor++-'0');
-            if(v>((uint64_t)INT64_MAX-d)/10) error("整數溢位");
-            v=v*10+d;
-        }
-        fprintf(out,rust ? "%" PRIu64 "i64" : "INT64_C(%" PRIu64 ")",v);
-        return;
-    }
+    if(digit(*cursor)) { integer_literal(); return; }
     Span n=name();
     if(is(n,"host")) {
         if(!host_imported) error("缺少 import host");
@@ -214,30 +234,38 @@ static inline void atom(void) {
         if(arity) string_literal(); else if(!rust) fputs("NULL",out);
         expect(")"); fputs(rust?")?":")",out);
     } else if(!starts("(")) local_value(n);
-    else {
-        expect("("); expect(")"); append(&calls,n);
-        fputs("v_",out); write_span(n);
-        fputs(rust?"(s, depth + 1)?":"(s, depth + 1)",out);
-    }
+    else scalar_call(n,0);
 }
 
 static inline int at(const char *token) { return starts(token); }
 static inline int at_end(void) { space(); return !*cursor; }
 static inline void import_host(void) { expect("import"); expect("host"); host_imported=1; }
-static Names seed_bool_functions, seed_bool_calls;
 static int seed_returns_bool;
 static inline void begin_function(void) {
     expect("fn"); Span n=name();
     if (contains(&functions,n)) error("重複函式");
     append(&functions,n);
-    expect("("); expect(")"); expect("->"); seed_returns_bool=take("bool");
+    locals.count=0;
+    expect("(");
+    Span parameter={0};
+    if(!take(")")) {
+        if(is(n,"main")) error("main 不接受參數");
+        parameter=name(); expect(":"); expect("int"); expect(")");
+        append(&locals,parameter); append(&unary_functions,n);
+    }
+    expect("->"); seed_returns_bool=take("bool");
     if(seed_returns_bool) {
         if(is(n,"main")) error("main 必須返回 int");
         append(&seed_bool_functions,n);
     } else expect("int");
     fputs(rust?"fn v_":"static int64_t v_",out); write_span(n);
-    fputs(rust ? (seed_returns_bool ? "(s: &mut Machine, depth: usize) -> Result<bool,Fault> {\ns.enter(depth)?;\n" : "(s: &mut Machine, depth: usize) -> R {\ns.enter(depth)?;\n") :
-              "(SeedMachine *s, unsigned depth) {\nseed_enter(s, depth);\n",out);
+    fputs(rust ? "(s: &mut Machine, depth: usize" : "(SeedMachine *s, unsigned depth",out);
+    if(parameter.n) {
+        if(rust) { fputs(", v_",out); write_span(parameter); fputs(": i64",out); }
+        else fputs(", int64_t local_0",out);
+    }
+    fputs(rust ? (seed_returns_bool ? ") -> Result<bool,Fault> {\ns.enter(depth)?;\n" : ") -> R {\ns.enter(depth)?;\n")
+               : ") {\nseed_enter(s, depth);\n",out);
 }
 static inline void check_slot(const char *local) {
     if(!local || (strcmp(local,"left") && strcmp(local,"right") && strcmp(local,"result") && strcmp(local,"init")))
@@ -301,7 +329,7 @@ static inline int at_boolean_condition(void) {
     if(!n.n) return 0;
     const char *saved=cursor;
     cursor=n.p+n.n;
-    int standalone=take("(") && take(")");
+    int standalone=at_boolean_group();
     space();
     standalone=standalone && !strchr("+-*/<>!=",*cursor);
     cursor=saved;
@@ -309,9 +337,7 @@ static inline int at_boolean_condition(void) {
 }
 static inline void boolean_operand(void) {
     if(at("true") || at("false") || bool_name(peek_word())) {emit_bool_value(); return;}
-    Span n=name(); expect("("); expect(")"); append(&seed_bool_calls,n);
-    fputs(rust ? "{\nv_" : "v_",out); write_span(n);
-    fputs(rust ? "(s, depth + 1)?\n}" : "(s, depth + 1)",out);
+    scalar_call(name(),1);
 }
 static inline const char *read_comparison(void) {
     static const char *const operators[]={"!=","==","<=",">=","<",">"};

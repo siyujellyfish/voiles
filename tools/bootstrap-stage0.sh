@@ -31,7 +31,21 @@ done
 cmp "$work/1/parser.c" "$work/2/parser.c"
 cmp "$work/1/voiles" "$work/2/voiles"
 "$previous" emit-c "$root/bootstrap/compiler.voil" > "$work/compiler.c"
-cc -std=c11 -O2 -Wall -Wextra -Werror -I"$src" "$work/compiler.c" "$src/compiler_host.c" -o "$work/compiler"
+link_compiler() {
+    dir=$1
+    (cd "$dir" &&
+        cc -std=c11 -O2 -Wall -Wextra -Werror -I"$src" -Dvoiles_seed_entry=voiles_native_parser -c parser.c -o parser.o &&
+        cc -std=c11 -O2 -Wall -Wextra -Werror -I"$src" compiler.c parser.o "$src/compiler_host.c" -o compiler)
+}
+cp "$work/2/parser.c" "$work/parser.c"
+link_compiler "$work"
+mkdir "$work/rebuilt"
+"$work/compiler" emit-c "$src/parser.voil" > "$work/rebuilt/parser.c"
+"$work/compiler" emit-c "$root/bootstrap/compiler.voil" > "$work/rebuilt/compiler.c"
+cmp "$work/parser.c" "$work/rebuilt/parser.c"
+cmp "$work/compiler.c" "$work/rebuilt/compiler.c"
+link_compiler "$work/rebuilt"
+cmp "$work/compiler" "$work/rebuilt/compiler"
 "$work/compiler" emit-rust "$root/bootstrap/compiler.voil" > "$work/from-compiler.rs"
 "$previous" emit-rust "$root/bootstrap/compiler.voil" > "$work/from-seed.rs"
 cmp "$work/from-compiler.rs" "$work/from-seed.rs"
