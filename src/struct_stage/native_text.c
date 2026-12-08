@@ -106,22 +106,40 @@ static void boundaries(Text *s, const char *site) {
 }
 
 static int64_t length(Text *s, const char *site) { boundaries(s,site); return s->count; }
+static int64_t parse_int(Text *s, const char *site) {
+    size_t i = 0;
+    int negative = s->size && s->data[0] == '-';
+    if (negative || (s->size && s->data[0] == '+')) ++i;
+    if (i == s->size) return raise_fault(site, CONVERSION);
+    uint64_t magnitude = 0, limit = (uint64_t)INT64_MAX + negative;
+    for (; i < s->size; ++i) {
+        unsigned digit = (unsigned)s->data[i] - '0';
+        if (digit > 9 || magnitude > (limit - digit) / 10)
+            return raise_fault(site, CONVERSION);
+        magnitude = magnitude * 10 + digit;
+    }
+    if (!negative) return (int64_t)magnitude;
+    return magnitude == limit ? INT64_MIN : -(int64_t)magnitude;
+}
 static size_t offset(int64_t index, size_t n, const char *site) {
     uint64_t distance = 0 - (uint64_t)index;
     if (index < 0 && distance <= n) return n-distance;
     if (index >= 0 && (uint64_t)index < n) return index;
-    fail(site,"運算失敗");
-    return 0;
+    return raise_fault(site, EVALUATION);
 }
 static Text *grapheme(Text *s, int64_t i, const char *site) {
     boundaries(s,site);
-    size_t k=offset(i,s->count,site), start=s->starts[k];
+    size_t k=offset(i,s->count,site);
+    if (fault_site) return NULL;
+    size_t start=s->starts[k];
     return text(s->data+start,s->starts[k+1]-start,site);
 }
 static int64_t byte_at(Text *s, int64_t i, int64_t j, const char *site) {
     boundaries(s,site);
-    size_t k = offset(i,s->count,site), start = s->starts[k];
-    return s->data[start + offset(j,s->starts[k+1]-start,site)];
+    size_t k = offset(i,s->count,site);
+    if (fault_site) return 0;
+    size_t start = s->starts[k], n = offset(j,s->starts[k+1]-start,site);
+    return fault_site ? 0 : s->data[start+n];
 }
 static Text *argument(int64_t i, const char *site) {
     if (i<0 || i>=arg_count) fail(site,"運算失敗");

@@ -51,6 +51,7 @@ fn shape<'a>(
 struct Function<'a> {
     uses_text: &'a std::cell::Cell<bool>,
     allow_await: bool,
+    guarded: bool,
     functions: &'a BTreeMap<String, usize>,
     locals: BTreeMap<String, usize>,
 }
@@ -71,16 +72,17 @@ impl Function<'_> {
     fn text(&self, value: &LocalText) -> Option<String> {
         self.uses_text.set(true);
         Some(match value {
+            LocalText::CaughtMessage => "text(caught,strlen(caught),site)".into(),
             LocalText::Literal(s) => format!("text({},{},site)", c_literal(s), s.len()),
             LocalText::Grapheme(n, i) => format!(
-                "grapheme(v{},{},site)",
+                "CHECK_VALUE(grapheme(v{},{},site))",
                 self.locals.get(n)?,
                 self.offset(i)?
             ),
             LocalText::Move(n) => format!("take(&v{})", self.locals.get(n)?),
             LocalText::Standard(call) => self.standard(call)?,
             LocalText::Call(call) => self.invocation(call)?,
-            LocalText::Formatted(parts) => {
+            LocalText::Formatted(parts) if !self.guarded => {
                 let mut expr = String::from("({ Builder b={0}; ");
                 for part in parts {
                     match part {
@@ -103,23 +105,24 @@ impl Function<'_> {
         for (_, slot, arg) in &call.arguments {
             match arg {
                 Argument::Integer(n) => writeln!(code, "int64_t arg{slot}={};", self.number(n)?),
-                Argument::Text(t) => writeln!(code, "AUTO_TEXT arg{slot}={};", self.text(t)?),
+                Argument::Text(t) => writeln!(code, "AUTO_TEXT arg{slot}=NULL; arg{slot}={};", self.text(t)?),
                 Argument::SharedText(n) => {
                     writeln!(code, "Text *arg{slot}=v{};", self.locals.get(n)?)
                 }
             }
             .ok()?;
         }
-        write!(code, "f{}(depth+1,site", self.functions.get(&call.target)?).ok()?;
+        write!(code, "CHECK_VALUE(f{}(depth+1,site", self.functions.get(&call.target)?).ok()?;
         for slot in 0..call.arguments.len() {
             write!(code, ",arg{slot}").ok()?;
         }
-        code.push_str("); })");
+        code.push_str(")); })");
         Some(code)
     }
 
     fn standard(&self, call: &StandardCall) -> Option<String> {
         self.uses_text.set(true);
+        if self.guarded { return None; }
         Some(match (call.name.as_str(), call.args.as_slice()) {
             ("argc", []) => "((int64_t)arg_count)".into(),
             ("arg", [StandardArg::Int(n)]) => format!("argument({},site)", self.number(n)?),
@@ -238,11 +241,11 @@ impl Function<'_> {
                 .ok()?;
             }
         }
-        write!(code, "f{}(depth+1,site", self.functions.get(&call.target)?).ok()?;
+        write!(code, "CHECK_VALUE(f{}(depth+1,site", self.functions.get(&call.target)?).ok()?;
         for slot in 0..call.arguments.len() {
             write!(code, ",arg{slot}").ok()?;
         }
-        code.push_str("); })");
+        code.push_str(")); })");
         Some(code)
     }
 
@@ -278,7 +281,7 @@ impl Function<'_> {
             }
             Number::GlobalInt(slot) => format!("g{slot}"),
             Number::Byte(place, i, j) if place.alias.is_none() => format!(
-                "byte_at(g{},{},{},site)",
+                "CHECK_VALUE(byte_at(g{},{},{},site))",
                 place.slot,
                 self.offset(i)?,
                 self.offset(j)?
@@ -289,18 +292,19 @@ impl Function<'_> {
                 receiver: None,
             }
             | Number::BoolMember(owner, field) => format!(
-                "read_field(v{}.{},site)",
+                "CHECK_VALUE(read_field(v{}.{},site))",
                 self.locals.get(owner)?,
                 field_id(field)
             ),
             Number::Consume { target, from, .. } => format!(
-                "f{}(depth+1,site,v{})",
+                "CHECK_VALUE(f{}(depth+1,site,v{}))",
                 self.functions.get(target)?,
                 self.locals.get(from)?
             ),
+            Number::ParseInt(n) => format!("CHECK_VALUE(parse_int(v{},site))", self.locals.get(n)?),
             Number::TextLength(n) => format!("length(v{},site)", self.locals.get(n)?),
             Number::LocalByte(n, i, j) => format!(
-                "byte_at(v{},{},{},site)",
+                "CHECK_VALUE(byte_at(v{},{},{},site))",
                 self.locals.get(n)?,
                 self.offset(i)?,
                 self.offset(j)?
@@ -311,7 +315,7 @@ impl Function<'_> {
             Number::Local(name) => format!("v{}", self.locals.get(name)?),
             Number::Binary(a, op, b) if matches!(op, '+' | '-' | '*' | '/') => {
                 let (a, b) = (self.number(a)?, self.number(b)?);
-                format!("({{ int64_t left={a}; int64_t right={b}; arithmetic(left,'{op}',right,site); }})")
+                format!("({{ int64_t left={a}; int64_t right={b}; CHECK_VALUE(arithmetic(left,'{op}',right,site)); }})")
             }
             Number::Logic(op, a, b) => {
                 let (a, b) = (self.number(a)?, self.number(b)?);
@@ -331,7 +335,7 @@ impl Function<'_> {
                 self.number(no)?
             ),
             Number::Call(name, awaited) if !awaited || self.allow_await => {
-                format!("f{}(depth+1,site)", self.functions.get(name)?)
+                format!("CHECK_VALUE(f{}(depth+1,site))", self.functions.get(name)?)
             }
             Number::ScalarCall {
                 target,
@@ -342,11 +346,11 @@ impl Function<'_> {
                 for (_, slot, value) in arguments {
                     writeln!(expr, "int64_t arg{slot}={};", self.number(value)?).ok()?;
                 }
-                write!(expr, "f{}(depth+1,site", self.functions.get(target)?).ok()?;
+                write!(expr, "CHECK_VALUE(f{}(depth+1,site", self.functions.get(target)?).ok()?;
                 for slot in 0..arguments.len() {
                     write!(expr, ",arg{slot}").ok()?;
                 }
-                expr.push_str("); })");
+                expr.push_str(")); })");
                 expr
             }
             _ => return None,
@@ -363,6 +367,7 @@ impl LinkedProgram {
         let allow_await = !plan.bodies.values().flatten().any(|step| {
             step.active_view || matches!(step.action, Action::BorrowLocal { .. } | Action::Loan(..))
         });
+        let guarded = plan.bodies.values().flatten().any(|step| !step.handlers.is_empty());
         let functions = plan
             .bodies
             .keys()
@@ -380,6 +385,7 @@ impl LinkedProgram {
             let mut f = Function {
                 uses_text: &uses_text,
                 allow_await,
+                guarded,
                 functions: &functions,
                 locals: BTreeMap::new(),
             };
@@ -498,10 +504,13 @@ impl LinkedProgram {
                     writeln!(bodies, "int64_t v{id}=0;").ok()?;
                 }
             }
+            let mut targets = BTreeSet::new();
+            bodies.push_str("int handler = -1; const char *caught=NULL;\n");
             for (index, step) in body.iter().enumerate() {
-                if !step.handlers.is_empty() || !step.expire.is_empty() {
+                if !step.expire.is_empty() {
                     return None;
                 }
+                let target = if step.handlers.is_empty() { -1 } else { targets.insert(index); index as isize };
                 let unit = &self.graph.units[step.module];
                 let pos = unit.source.span(step.span.0, step.span.1).start;
                 let site = c_literal(&format!(
@@ -512,7 +521,7 @@ impl LinkedProgram {
                 ));
                 writeln!(
                     bodies,
-                    "L{index}: site={site}; if(++steps > {}) fail(site,\"執行步數已耗盡\");",
+                    "L{index}: handler={target}; site={site}; if(++steps > {}) fail(site,\"執行步數已耗盡\");",
                     max_steps
                 )
                 .ok()?;
@@ -624,7 +633,27 @@ impl LinkedProgram {
                 }
                 .ok()?;
             }
-            writeln!(bodies, "L{}: abort();\n}}", body.len()).ok()?;
+            writeln!(bodies, "L{}: abort();\non_error: switch(handler) {{", body.len()).ok()?;
+            for index in targets {
+                writeln!(bodies, "case {index}:").ok()?;
+                for handler in &body[index].handlers {
+                    let kind = match handler.category.as_str() {
+                        "EvaluationError" => "EVALUATION",
+                        "TypeConversationError" => "CONVERSION",
+                        _ => return None,
+                    };
+                    writeln!(bodies, "if(fault_kind=={kind}) {{").ok()?;
+                    for slot in &handler.cleanup {
+                        match slot {
+                            Storage::Text(n) => writeln!(bodies, "release(&v{});", f.locals.get(n)?),
+                            Storage::Container(_) => return None,
+                        }.ok()?;
+                    }
+                    writeln!(bodies, "caught=fault_message(); fault_site=NULL; goto L{}; }}", handler.target).ok()?;
+                }
+                bodies.push_str("break;\n");
+            }
+            bodies.push_str("} return 0;\n}\n");
         }
         let mut globals = String::new();
         let mut initial = String::new();
@@ -647,6 +676,10 @@ impl LinkedProgram {
         }
         if uses_collections {
             uses_text.set(true);
+        }
+        // Collection helpers still report errors directly.
+        if uses_collections && guarded {
+            return None;
         }
         if uses_text.get() {
             header.push_str(&unicode::runtime());
@@ -671,7 +704,7 @@ impl LinkedProgram {
         };
         writeln!(
             header,
-            "int main(int argc,char **argv) {{ {args} {initial} int result=(uint8_t)f{}(0,\"\"); {cleanup} return result; }}",
+            "int main(int argc,char **argv) {{ {args} {initial} int result=(uint8_t)f{}(0,\"\"); {cleanup} if(fault_site) fail(fault_site,fault_message()); return result; }}",
             functions.get("main")?
         )
         .ok()?;
