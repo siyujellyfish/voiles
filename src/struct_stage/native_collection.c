@@ -1,8 +1,8 @@
 /* Container values are owned. A checked selection retains the selected value. */
 typedef struct Node Node;
 typedef struct { const char *name; Node *value; int64_t index; Text *key; } Item;
-struct Node { size_t refs, size, capacity; unsigned tag; int64_t number; Item *items; };
-enum { MISSING, INTEGER, BOOLEAN, LIST=5, RECORD, DICT };
+struct Node { size_t refs, size, capacity; Text *text; unsigned tag; int64_t number; Item *items; };
+enum { MISSING, INTEGER, BOOLEAN, STRING, DECIMAL, LIST, RECORD, DICT };
 static Node *node(unsigned tag, int64_t n, const char *site) {
     Node *v=calloc(1,sizeof *v);
     if (!v) fail(site,"運算失敗");
@@ -15,7 +15,7 @@ static void drop_node(Node **slot) {
     Node *v=move_node(slot);
     if (!v || --v->refs) return;
     for (size_t i=0;i<v->size;i++) { release(&v->items[i].key); drop_node(&v->items[i].value); }
-    free(v->items); free(v);
+    release(&v->text); free(v->items); free(v);
 }
 #define AUTO_NODE __attribute__((cleanup(drop_node))) Node *
 static void put_node(Node **slot,Node *v) { drop_node(slot); *slot=v; }
@@ -29,8 +29,13 @@ static int64_t add_item(Node *v,const char *name,Node *item,const char *site) {
     v->items[v->size++]=(Item){name,item};
     return (int64_t)v->size;
 }
+static Node *text_node(Text *s, const char *site) {
+    Node *v = node(STRING,0,site);
+    v->text = s;
+    return v;
+}
 static int64_t scalar(Node *v,const char *site) {
-    if (!v || (v->tag!=INTEGER && v->tag!=BOOLEAN)) fail(site,"運算失敗");
+    if (!v || (v->tag!=INTEGER && v->tag!=BOOLEAN && v->tag!=DECIMAL)) return raise_fault(site,EVALUATION);
     return v->number;
 }
 static Item *find_key(Node *v,int64_t index,Text *key) {
@@ -54,23 +59,42 @@ static int64_t set_key(Node *dict,int64_t index,Text *key,Node *value,const char
     return dict->size;
 }
 static Node *select_key(Node *v,int64_t index,Text *key,const char *site) {
-    if (!v || v->tag!=DICT) fail(site,"運算失敗");
-    Item *entry=find_key(v,index,key);
-    if (!entry) fail(site,"運算失敗");
+    Item *entry=v && v->tag==DICT ? find_key(v,index,key) : NULL;
+    if (!entry) { raise_fault(site,EVALUATION); return NULL; }
     return keep(entry->value);
 }
 static Node *select_index(Node *v,int64_t i,const char *site) {
     if (v && v->tag==DICT) return select_key(v,i,NULL,site);
-    if (!v || v->tag!=LIST || i<0 || (uint64_t)i>=v->size) fail(site,"運算失敗");
+    if (!v || v->tag!=LIST || i<0 || (uint64_t)i>=v->size) { raise_fault(site,EVALUATION); return NULL; }
     return keep(v->items[i].value);
 }
+static Item *record_field(Node *v, const char *name) {
+    if (v && v->tag == RECORD)
+        for (size_t i=0; i<v->size; ++i)
+            if (!strcmp(v->items[i].name,name)) return &v->items[i];
+    return NULL;
+}
 static int64_t field_number(Node *v,const char *name,const char *site) {
-    if (v && v->tag==RECORD) for(size_t i=0;i<v->size;i++)
-        if (!strcmp(v->items[i].name,name)) return scalar(v->items[i].value,site);
-    fail(site,"運算失敗"); return 0;
+    Item *field=record_field(v,name);
+    return field ? scalar(field->value,site) : raise_fault(site,EVALUATION);
+}
+static int64_t field_byte(Node *v,const char *name,int64_t i,int64_t j,const char *site) {
+    Item *field=record_field(v,name);
+    return field && field->value->tag==STRING ? byte_at(field->value->text,i,j,site) : raise_fault(site,EVALUATION);
+}
+static void write_field(Node *v,const char *name,Node *value,const char *site) {
+    Item *field=record_field(v,name);
+    if (field) put_node(&field->value,value);
+    else add_item(v,name,value,site);
+}
+static Node *copy_record(Node *v,const char *site) {
+    Node *copy=node(RECORD,0,site);
+    for (size_t i=0; i<v->size; ++i)
+        add_item(copy,v->items[i].name,keep(v->items[i].value),site);
+    return copy;
 }
 static int64_t pop_number(Node *v,const char *site) {
-    if (!v || v->tag!=LIST || !v->size) fail(site,"運算失敗");
+    if (!v || v->tag!=LIST || !v->size) return raise_fault(site,EVALUATION);
     Node **slot=&v->items[--v->size].value;
     int64_t n=scalar(*slot,site);
     drop_node(slot); return n;

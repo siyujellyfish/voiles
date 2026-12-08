@@ -106,22 +106,65 @@ static void boundaries(Text *s, const char *site) {
 }
 
 static int64_t length(Text *s, const char *site) { boundaries(s,site); return s->count; }
+static int64_t parse_int(Text *s, const char *site) {
+    size_t i = 0;
+    int negative = s->size && s->data[0] == '-';
+    if (negative || (s->size && s->data[0] == '+')) ++i;
+    if (i == s->size) return raise_fault(site, CONVERSION);
+    uint64_t magnitude = 0, limit = (uint64_t)INT64_MAX + negative;
+    for (; i < s->size; ++i) {
+        unsigned digit = (unsigned)s->data[i] - '0';
+        if (digit > 9 || magnitude > (limit - digit) / 10)
+            return raise_fault(site, CONVERSION);
+        magnitude = magnitude * 10 + digit;
+    }
+    if (!negative) return (int64_t)magnitude;
+    return magnitude == limit ? INT64_MIN : -(int64_t)magnitude;
+}
 static size_t offset(int64_t index, size_t n, const char *site) {
     uint64_t distance = 0 - (uint64_t)index;
     if (index < 0 && distance <= n) return n-distance;
     if (index >= 0 && (uint64_t)index < n) return index;
-    fail(site,"運算失敗");
-    return 0;
+    return raise_fault(site, EVALUATION);
 }
 static Text *grapheme(Text *s, int64_t i, const char *site) {
     boundaries(s,site);
-    size_t k=offset(i,s->count,site), start=s->starts[k];
+    size_t k=offset(i,s->count,site);
+    if (fault_site) return NULL;
+    size_t start=s->starts[k];
     return text(s->data+start,s->starts[k+1]-start,site);
 }
 static int64_t byte_at(Text *s, int64_t i, int64_t j, const char *site) {
     boundaries(s,site);
-    size_t k = offset(i,s->count,site), start = s->starts[k];
-    return s->data[start + offset(j,s->starts[k+1]-start,site)];
+    size_t k = offset(i,s->count,site);
+    if (fault_site) return 0;
+    size_t start = s->starts[k], n = offset(j,s->starts[k+1]-start,site);
+    return fault_site ? 0 : s->data[start+n];
+}
+static Text *replace_text(Text **owner, int64_t index, Text *rhs, const char *site) {
+    Text *old = *owner;
+    boundaries(old,site);
+    boundaries(rhs,site);
+    size_t k = offset(index,old->count,site);
+    if (fault_site || rhs->count != 1) {
+        raise_fault(site,EVALUATION);
+        return NULL;
+    }
+    size_t start = old->starts[k], end = old->starts[k+1];
+    size_t kept = old->size - (end-start);
+    if (rhs->size > SIZE_MAX-kept) fail(site,"運算失敗");
+    size_t size = kept + rhs->size;
+    Text *next = text(NULL,0,site);
+    if (size > SIZE_MAX-sizeof(Text)-1) fail(site,"運算失敗");
+    next = resize(next,sizeof(Text)+size+1,site);
+    next->size = size;
+    memcpy(next->data,old->data,start);
+    memcpy(next->data+start,rhs->data,rhs->size);
+    memcpy(next->data+start+rhs->size,old->data+end,old->size-end);
+    next->data[size] = 0;
+    Text *result = retain(rhs);
+    store(owner,next);
+    return result;
 }
 static Text *argument(int64_t i, const char *site) {
     if (i<0 || i>=arg_count) fail(site,"運算失敗");
@@ -154,6 +197,7 @@ static int64_t print_text(FILE *out, Text *s,const char *site) {
     return 0;
 }
 typedef struct { char *buf; size_t size, capacity; } Builder;
+static void drop_builder(Builder *b) { free(b->buf); }
 static void append(Builder *b,const void *src,size_t n,const char *site) {
     if (n > SIZE_MAX-b->size) fail(site,"運算失敗");
     size_t need=b->size+n;
@@ -172,6 +216,33 @@ static void format_int(Builder *b,int64_t value,int hex,const char *site) {
 }
 static Text *finish(Builder *b,const char *site) {
     Text *s=text(b->buf,b->size,site);
-    free(b->buf);
     return s;
+}
+
+/* places == -1 selects the shortest plain decimal form. */
+static void format_decimal(Builder *builder,int64_t value,int places,const char *site) {
+    if (value==DEC_NAN) { append(builder,"NaN",3,site); return; }
+    if (value<0) append(builder,"-",1,site);
+    if (decimal_infinite(value)) { append(builder,"Infinity",8,site); return; }
+    int64_t mag=decimal_zero(value) ? 0 : value<0 ? -value : value;
+    uint64_t coeff=mag%DEC_RADIX;
+    int exp=mag ? (int)(mag/DEC_RADIX)-398 : 0;
+    if (places>=0 && exp < -places) {
+        coeff=(uint64_t)half_even(coeff,-places-exp,0);
+        exp=-places;
+    }
+    if (places<0) {
+        while (coeff && coeff%10==0) { coeff/=10; ++exp; }
+        places=exp<0 ? -exp : 0;
+    }
+    char digits[32];
+    int len=snprintf(digits,sizeof digits,"%" PRIu64,coeff);
+    int point=len+exp;
+    if (point<=0) append(builder,"0",1,site);
+    for (int i=0;i<point;++i) append(builder,i<len ? digits+i : "0",1,site);
+    if (places) append(builder,".",1,site);
+    for (int i=0;i<places;++i) {
+        int k=point+i;
+        append(builder,k>=0 && k<len ? digits+k : "0",1,site);
+    }
 }

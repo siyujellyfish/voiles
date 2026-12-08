@@ -29,28 +29,11 @@ mod unicode {
     }
 }
 
-// 欄位採數字識別碼；同一組具名純量欄位使用同一個 C 值佈局。
-fn field_id(name: &str) -> String {
-    let mut id = String::from("m");
-    for byte in name.bytes() {
-        write!(id, "{byte:02x}").unwrap();
-    }
-    id
-}
-
-fn shape<'a>(
-    fields: impl Iterator<Item = &'a str>,
-    shapes: &mut BTreeMap<Vec<String>, usize>,
-) -> usize {
-    let mut keys: Vec<_> = fields.map(field_id).collect();
-    keys.sort();
-    let next = shapes.len();
-    *shapes.entry(keys).or_insert(next)
-}
-
+#[derive(Clone)]
 struct Function<'a> {
     uses_text: &'a std::cell::Cell<bool>,
-    allow_await: bool,
+    guarded: bool,
+    max_steps: usize,
     functions: &'a BTreeMap<String, usize>,
     locals: BTreeMap<String, usize>,
 }
@@ -71,9 +54,10 @@ impl Function<'_> {
     fn text(&self, value: &LocalText) -> Option<String> {
         self.uses_text.set(true);
         Some(match value {
+            LocalText::CaughtMessage => "text(caught,strlen(caught),site)".into(),
             LocalText::Literal(s) => format!("text({},{},site)", c_literal(s), s.len()),
             LocalText::Grapheme(n, i) => format!(
-                "grapheme(v{},{},site)",
+                "CHECK_VALUE(grapheme(v{},{},site))",
                 self.locals.get(n)?,
                 self.offset(i)?
             ),
@@ -81,21 +65,30 @@ impl Function<'_> {
             LocalText::Standard(call) => self.standard(call)?,
             LocalText::Call(call) => self.invocation(call)?,
             LocalText::Formatted(parts) => {
-                let mut expr = String::from("({ Builder b={0}; ");
+                let mut expr = String::from("({ __attribute__((cleanup(drop_builder))) Builder b={0}; ");
                 for part in parts {
                     match part {
                         FormatPart::Literal(s) => writeln!(expr,"append(&b,{},{},site);",c_literal(s),s.len()),
                         FormatPart::Boolean(n) => writeln!(expr,"{{ int yes=({})!=0; append(&b,yes?\"true\":\"false\",yes?4:5,site); }}",self.number(n)?),
                         FormatPart::Decimal(n) | FormatPart::Hex(n) => writeln!(expr,"format_int(&b,{}, {},site);",self.number(n)?,usize::from(matches!(part,FormatPart::Hex(_)))),
                         FormatPart::Text(n) => { let id=self.locals.get(n)?; writeln!(expr,"append(&b,v{id}->data,v{id}->size,site);") }
-                        FormatPart::Float(..) => return None,
+                        FormatPart::Float(n,p) => writeln!(expr,"format_decimal(&b,{},{},site);", self.number(n)?, p.map_or(-1, |n| n as i32)),
                     }.ok()?;
                 }
                 expr.push_str("finish(&b,site); })");
                 expr
             }
-            _ => return None,
+            LocalText::Replace(change) => self.local_replace(change)?,
         })
+    }
+
+    fn local_replace(&self, change: &LocalReplacement) -> Option<String> {
+        let rhs = match &change.rhs {
+            GraphemeReplacement::Literal(s) => format!("text({},{},site)",c_literal(s),s.len()),
+            GraphemeReplacement::Named(n) => format!("retain(v{})",self.locals.get(n)?),
+        };
+        Some(format!("({{ AUTO_TEXT rhs={rhs}; CHECK_VALUE(replace_text(&v{},{},rhs,site)); }})",
+                     self.locals.get(&change.owner)?,self.offset(&change.index)?))
     }
 
     fn invocation(&self, call: &TextInvocation) -> Option<String> {
@@ -103,23 +96,24 @@ impl Function<'_> {
         for (_, slot, arg) in &call.arguments {
             match arg {
                 Argument::Integer(n) => writeln!(code, "int64_t arg{slot}={};", self.number(n)?),
-                Argument::Text(t) => writeln!(code, "AUTO_TEXT arg{slot}={};", self.text(t)?),
+                Argument::Text(t) => writeln!(code, "AUTO_TEXT arg{slot}=NULL; arg{slot}={};", self.text(t)?),
                 Argument::SharedText(n) => {
                     writeln!(code, "Text *arg{slot}=v{};", self.locals.get(n)?)
                 }
             }
             .ok()?;
         }
-        write!(code, "f{}(depth+1,site", self.functions.get(&call.target)?).ok()?;
+        write!(code, "CHECK_VALUE(f{}(depth+1,site", self.functions.get(&call.target)?).ok()?;
         for slot in 0..call.arguments.len() {
             write!(code, ",arg{slot}").ok()?;
         }
-        code.push_str("); })");
+        code.push_str(")); })");
         Some(code)
     }
 
     fn standard(&self, call: &StandardCall) -> Option<String> {
         self.uses_text.set(true);
+        if self.guarded { return None; }
         Some(match (call.name.as_str(), call.args.as_slice()) {
             ("argc", []) => "((int64_t)arg_count)".into(),
             ("arg", [StandardArg::Int(n)]) => format!("argument({},site)", self.number(n)?),
@@ -150,6 +144,9 @@ impl Function<'_> {
                 *n as u64
             )),
             Value::Boolean(b) => Some(format!("node(BOOLEAN,{},site)", u8::from(*b))),
+            Value::Decimal(n) => Some(format!("node(DECIMAL,(int64_t)UINT64_C({}),site)", *n as u64)),
+            Value::Text(t) => Some(format!("text_node(text({},{},site),site)", c_literal(t), t.len())),
+            Value::CopyFrom(n) => Some(format!("keep(v{})", self.locals.get(n)?)),
             Value::Missing => Some("node(MISSING,0,site)".into()),
             Value::Dict(items) => {
                 let mut code = String::from("({ Node *dict=node(DICT,0,site); ");
@@ -185,12 +182,12 @@ impl Function<'_> {
                 code.push_str("list; })");
                 Some(code)
             }
-            _ => None,
         }
     }
 
     fn item(&self, value: &ContainerItem) -> Option<String> {
         match value {
+            ContainerItem::Decimal(n) => Some(format!("node(DECIMAL,{},site)", self.number(n)?)),
             ContainerItem::Literal(v) => self.node_literal(v),
             ContainerItem::Scalar(n, b) => Some(format!(
                 "node({},{},site)",
@@ -198,7 +195,7 @@ impl Function<'_> {
                 self.number(n)?
             )),
             ContainerItem::Record(fields) => {
-                let mut code = String::from("({ Node *record=node(RECORD,0,site); ");
+                let mut code = String::from("({ AUTO_NODE record=node(RECORD,0,site); ");
                 for (field, value) in fields {
                     writeln!(
                         code,
@@ -208,10 +205,9 @@ impl Function<'_> {
                     )
                     .ok()?;
                 }
-                code.push_str("record; })");
+                code.push_str("move_node(&record); })");
                 Some(code)
             }
-            _ => None,
         }
     }
 
@@ -223,7 +219,7 @@ impl Function<'_> {
                     writeln!(code, "int64_t arg{slot}={};", self.number(n)?).ok()?
                 }
                 CollectionArgument::Optional(item) => {
-                    writeln!(code, "AUTO_NODE arg{slot}={};", self.item(item)?).ok()?
+                    writeln!(code, "AUTO_NODE arg{slot}=NULL; arg{slot}={};", self.item(item)?).ok()?
                 }
                 CollectionArgument::Move(_) => {}
             }
@@ -238,11 +234,11 @@ impl Function<'_> {
                 .ok()?;
             }
         }
-        write!(code, "f{}(depth+1,site", self.functions.get(&call.target)?).ok()?;
+        write!(code, "CHECK_VALUE(f{}(depth+1,site", self.functions.get(&call.target)?).ok()?;
         for slot in 0..call.arguments.len() {
             write!(code, ",arg{slot}").ok()?;
         }
-        code.push_str("); })");
+        code.push_str(")); })");
         Some(code)
     }
 
@@ -256,51 +252,97 @@ impl Function<'_> {
         }
     }
 
+    fn member(&self, value: &MemberValue) -> Option<String> {
+        Some(match value {
+            MemberValue::Text(s) => format!("text_node(text({},{},site),site)",c_literal(s),s.len()),
+            MemberValue::Integer(n) => format!("node(INTEGER,{},site)", self.number(n)?),
+            MemberValue::Boolean(n) => format!("node(BOOLEAN,{},site)", self.number(n)?),
+        })
+    }
+
+    fn method(&self, call: &MethodCall) -> Option<String> {
+        let mut inner=self.clone();
+        let owner=self.locals.get(&call.owner)?;
+        let mut code=String::from("({ ");
+        for (i, (_,n)) in call.arguments.iter().enumerate() {
+            writeln!(code,"int64_t actual{i}={};",self.number(n)?).ok()?;
+        }
+        for (i,(name,_)) in call.arguments.iter().enumerate() {
+            writeln!(code,"int64_t v{}=actual{i};",inner.local(name)).ok()?;
+        }
+        let depth_limit=crate::execution::ExecutionBudget::default().max_call_frames;
+        writeln!(code,"if(depth+1>={depth_limit}) fail(site,\"執行步數已耗盡\"); int64_t result=0;").ok()?;
+        for step in &call.steps {
+            writeln!(code,"{{ const char *site={}; if(++steps>{}) fail(site,\"執行步數已耗盡\"); result={};",
+                     c_literal(&step.site),self.max_steps,inner.number(&step.value)?).ok()?;
+            if let Some(field)=&step.write {
+                let tag=if step.boolean {"BOOLEAN"} else {"INTEGER"};
+                writeln!(code,"write_field(v{owner},{},node({tag},result,site),site);",c_literal(field)).ok()?;
+            }
+            code.push('}');
+        }
+        code.push_str("result; })");
+        Some(code)
+    }
+
     fn number(&self, n: &Number) -> Option<String> {
         Some(match n {
             Number::FromCollection(c) => self.collection_call(c)?,
             Number::Container(name, read) => {
                 let id = self.locals.get(name)?;
                 match read {
-                    ContainerRead::Scalar => format!("scalar(v{id},site)"),
+                    ContainerRead::Scalar => format!("CHECK_VALUE(scalar(v{id},site))"),
                     ContainerRead::Tag => format!("((int64_t)v{id}->tag)"),
                     ContainerRead::Length => format!("((int64_t)v{id}->size)"),
-                    ContainerRead::Field(f) => format!("field_number(v{id},{},site)", c_literal(f)),
+                    ContainerRead::Field(f) => format!("CHECK_VALUE(field_number(v{id},{},site))", c_literal(f)),
                 }
             }
+            Number::ViewByte(n,i,j) => format!("CHECK_VALUE(byte_at(v{}->text,{},{},site))",
+                self.locals.get(n)?, self.offset(i)?, self.offset(j)?),
             Number::Edit(name, edit) => {
                 let id = self.locals.get(name)?;
                 match edit.as_ref() {
                     Edit::Append(item) => format!("add_item(v{id},NULL,{},site)", self.item(item)?),
-                    Edit::Pop => format!("pop_number(v{id},site)"),
-                    _ => return None,
+                    Edit::Pop => format!("CHECK_VALUE(pop_number(v{id},site))"),
+                    Edit::ReplaceOptional(item) => format!("({{ put_node(&v{id},{}); (int64_t)0; }})", self.item(item)?),
+                    Edit::Set(key, item) => {
+                        let (index, text) = match key {
+                            ContainerKey::Index(n) => (self.number(n)?, "NULL".into()),
+                            ContainerKey::Text(t) => ("0".into(), format!("text({},{},site)",c_literal(t),t.len())),
+                            ContainerKey::NamedText(n) => ("0".into(), format!("retain(v{})",self.locals.get(n)?)),
+                        };
+                        format!("({{ int64_t index={index}; AUTO_TEXT key={text}; Node *item={}; set_key(v{id},index,take(&key),item,site); }})",self.item(item)?)
+                    }
                 }
             }
             Number::GlobalInt(slot) => format!("g{slot}"),
-            Number::Byte(place, i, j) if place.alias.is_none() => format!(
-                "byte_at(g{},{},{},site)",
+            Number::Byte(place, i, j) => format!(
+                "CHECK_VALUE(byte_at(g{},{},{},site))",
                 place.slot,
                 self.offset(i)?,
                 self.offset(j)?
             ),
+            Number::Method(call) => self.method(call)?,
+            Number::MemberByte(n,field,i,j) => format!("CHECK_VALUE(field_byte(v{},{},{},{},site))",self.locals.get(n)?,c_literal(field),self.offset(i)?,self.offset(j)?),
             Number::Member {
                 owner,
                 field,
-                receiver: None,
+                receiver: _,
             }
             | Number::BoolMember(owner, field) => format!(
-                "read_field(v{}.{},site)",
+                "CHECK_VALUE(field_number(v{},{},site))",
                 self.locals.get(owner)?,
-                field_id(field)
+                c_literal(field)
             ),
             Number::Consume { target, from, .. } => format!(
-                "f{}(depth+1,site,v{})",
+                "CHECK_VALUE(f{}(depth+1,site,v{}))",
                 self.functions.get(target)?,
                 self.locals.get(from)?
             ),
+            Number::ParseInt(n) => format!("CHECK_VALUE(parse_int(v{},site))", self.locals.get(n)?),
             Number::TextLength(n) => format!("length(v{},site)", self.locals.get(n)?),
             Number::LocalByte(n, i, j) => format!(
-                "byte_at(v{},{},{},site)",
+                "CHECK_VALUE(byte_at(v{},{},{},site))",
                 self.locals.get(n)?,
                 self.offset(i)?,
                 self.offset(j)?
@@ -309,15 +351,18 @@ impl Function<'_> {
             Number::TextCall(call) => self.invocation(call)?,
             Number::Constant(n) => format!("((int64_t)UINT64_C({}))", *n as u64),
             Number::Local(name) => format!("v{}", self.locals.get(name)?),
-            Number::Binary(a, op, b) if matches!(op, '+' | '-' | '*' | '/') => {
+            Number::Binary(a, op, b) if matches!(op, '+' | '-' | '*' | '/' | '÷' | '%' | '^') => {
                 let (a, b) = (self.number(a)?, self.number(b)?);
-                format!("({{ int64_t left={a}; int64_t right={b}; arithmetic(left,'{op}',right,site); }})")
+                let op = if *op == '÷' { 'F' } else { *op };
+                format!("({{ int64_t left={a}; int64_t right={b}; CHECK_VALUE(arithmetic(left,'{op}',right,site)); }})")
             }
+            Number::Decimal(a,op,b) => format!("({{ int64_t left={}; int64_t right={}; CHECK_VALUE(decimal_math(left,'{op}',right,site)); }})",self.number(a)?,self.number(b)?),
             Number::Logic(op, a, b) => {
                 let (a, b) = (self.number(a)?, self.number(b)?);
                 let op = match *op {
                     "and" => return Some(format!("(({a}) && ({b}))")),
                     "or" => return Some(format!("(({a}) || ({b}))")),
+                    "decimal!=" => return Some(format!("({{ int64_t left={a}; int64_t right={b}; decimal_unequal(left,right); }})")),
                     "lt" => "<",
                     value @ ("==" | "!=" | "<" | "<=" | ">" | ">=") => value,
                     _ => return None,
@@ -330,23 +375,23 @@ impl Function<'_> {
                 self.number(yes)?,
                 self.number(no)?
             ),
-            Number::Call(name, awaited) if !awaited || self.allow_await => {
-                format!("f{}(depth+1,site)", self.functions.get(name)?)
+            Number::Call(name, _) => {
+                format!("CHECK_VALUE(f{}(depth+1,site))", self.functions.get(name)?)
             }
             Number::ScalarCall {
                 target,
-                awaited,
+                awaited: _,
                 arguments,
-            } if !awaited || self.allow_await => {
+            } => {
                 let mut expr = String::from("({ ");
                 for (_, slot, value) in arguments {
                     writeln!(expr, "int64_t arg{slot}={};", self.number(value)?).ok()?;
                 }
-                write!(expr, "f{}(depth+1,site", self.functions.get(target)?).ok()?;
+                write!(expr, "CHECK_VALUE(f{}(depth+1,site", self.functions.get(target)?).ok()?;
                 for slot in 0..arguments.len() {
                     write!(expr, ",arg{slot}").ok()?;
                 }
-                expr.push_str("); })");
+                expr.push_str(")); })");
                 expr
             }
             _ => return None,
@@ -360,9 +405,7 @@ impl LinkedProgram {
     }
 
     fn emit_c(&self, plan: &Program, max_steps: usize) -> Option<String> {
-        let allow_await = !plan.bodies.values().flatten().any(|step| {
-            step.active_view || matches!(step.action, Action::BorrowLocal { .. } | Action::Loan(..))
-        });
+        let guarded = plan.bodies.values().flatten().any(|step| !step.handlers.is_empty());
         let functions = plan
             .bodies
             .keys()
@@ -371,7 +414,7 @@ impl LinkedProgram {
             .collect();
         let budget = crate::execution::ExecutionBudget::default();
         let mut header = String::from(include_str!("native_scalar.c"));
-        let mut shapes = BTreeMap::new();
+        header.push_str(include_str!("native_decimal.c"));
         let uses_text = std::cell::Cell::new(false);
         let mut uses_collections = false;
         let mut prototypes = String::new();
@@ -379,7 +422,8 @@ impl LinkedProgram {
         for (name, body) in &plan.bodies {
             let mut f = Function {
                 uses_text: &uses_text,
-                allow_await,
+                guarded,
+                max_steps,
                 functions: &functions,
                 locals: BTreeMap::new(),
             };
@@ -390,12 +434,12 @@ impl LinkedProgram {
                 .iter()
                 .find(|p| p.name == local_name)?;
             let ret = match signature.result_ty.as_str() {
-                "int" | "bool" => "int64_t",
+                "int" | "bool" | "float" | "none" => "int64_t",
                 "str" => {
                     uses_text.set(true);
                     "Text *"
                 }
-                ty if stored_type(ty) => {
+                ty if stored_type(ty) || self.graph.resolve_struct(first.module,ty).is_some() => {
                     uses_collections = true;
                     "Node *"
                 }
@@ -406,38 +450,22 @@ impl LinkedProgram {
                 functions.get(name)?
             );
             let mut nodes = BTreeSet::new();
-            let mut records = BTreeMap::new();
             let mut text_slots = BTreeSet::new();
             for p in &signature.params {
                 let id = f.local(&p.name);
                 match p.ty.as_str() {
-                    "int" | "bool" => write!(decl, ",int64_t v{id}").ok()?,
+                    "int" | "bool" | "float" => write!(decl, ",int64_t v{id}").ok()?,
                     "str" => {
                         uses_text.set(true);
                         text_slots.insert(id);
                         write!(decl, ",Text *p{id}").ok()?;
                     }
-                    ty if stored_type(ty) => {
+                    ty if stored_type(ty) || self.graph.resolve_struct(first.module,ty).is_some() => {
                         uses_collections = true;
                         nodes.insert(id);
                         write!(decl, ",Node *p{id}").ok()?;
                     }
-                    name => {
-                        let (_, definition) = self.graph.resolve_struct(first.module, name)?;
-                        if !definition
-                            .fields
-                            .iter()
-                            .all(|p| matches!(p.ty.as_str(), "int" | "bool"))
-                        {
-                            return None;
-                        }
-                        let record = shape(
-                            definition.fields.iter().map(|p| p.name.as_str()),
-                            &mut shapes,
-                        );
-                        records.insert(id, record);
-                        write!(decl, ",Record{record} v{id}").ok()?;
-                    }
+                    _ => return None,
                 }
             }
             let parameters = f.locals.len();
@@ -458,15 +486,10 @@ impl LinkedProgram {
                         uses_collections = true;
                         nodes.insert(f.local(name));
                     }
-                    Action::Construct(name, fields, _) => {
-                        if fields
-                            .iter()
-                            .any(|field| field.kind == crate::mixed_struct_runtime::ScalarKind::Str)
-                        {
-                            return None;
-                        }
-                        let record = shape(fields.iter().map(|p| p.name.as_str()), &mut shapes);
-                        records.insert(f.local(name), record);
+                    Action::Construct(name,..) | Action::ReceiveObject {owner:name,..}
+                    | Action::RelocateObject {target:name,..} => {
+                        uses_collections = true;
+                        nodes.insert(f.local(name));
                     }
                     Action::StoreText { target, .. } => {
                         uses_text.set(true);
@@ -490,18 +513,14 @@ impl LinkedProgram {
                         "NULL".into()
                     };
                     writeln!(bodies, "AUTO_TEXT v{id}={init};").ok()?;
-                } else if let Some(record) = records.get(&id) {
-                    if id >= parameters {
-                        writeln!(bodies, "Record{record} v{id}={{0}};").ok()?;
-                    }
                 } else if id >= parameters {
                     writeln!(bodies, "int64_t v{id}=0;").ok()?;
                 }
             }
+            let mut targets = BTreeSet::new();
+            bodies.push_str("int handler = -1; const char *caught=NULL;\n");
             for (index, step) in body.iter().enumerate() {
-                if !step.handlers.is_empty() || !step.expire.is_empty() {
-                    return None;
-                }
+                let target = if step.handlers.is_empty() { -1 } else { targets.insert(index); index as isize };
                 let unit = &self.graph.units[step.module];
                 let pos = unit.source.span(step.span.0, step.span.1).start;
                 let site = c_literal(&format!(
@@ -512,58 +531,37 @@ impl LinkedProgram {
                 ));
                 writeln!(
                     bodies,
-                    "L{index}: site={site}; if(++steps > {}) fail(site,\"執行步數已耗盡\");",
+                    "L{index}: handler={target}; site={site}; if(++steps > {}) fail(site,\"執行步數已耗盡\");",
                     max_steps
                 )
                 .ok()?;
                 match &step.action {
                     Action::Construct(name, fields, supplied) => {
                         let id = f.locals.get(name)?;
-                        writeln!(bodies, "v{id}=(Record{}){{0}};", records.get(id)?).ok()?;
-                        for (field, value) in supplied {
-                            let value = match value {
-                                MemberValue::Integer(n) | MemberValue::Boolean(n) => f.number(n)?,
-                                _ => return None,
-                            };
-                            writeln!(bodies, "v{id}.{}=(Field){{{value},1}};", field_id(field))
-                                .ok()?;
+                        writeln!(bodies,"put_node(&v{id},node(RECORD,0,site));").ok()?;
+                        for (field,value) in supplied {
+                            writeln!(bodies,"write_field(v{id},{},{},site);",c_literal(field),f.member(value)?).ok()?;
                         }
-                        for field in fields
-                            .iter()
-                            .filter(|p| !supplied.iter().any(|(n, _)| n == &p.name))
-                        {
-                            let value = match &field.default {
-                                Some(ApprovedSeed::Int(n)) => *n,
-                                Some(ApprovedSeed::Bool(b)) => i64::from(*b),
-                                None => continue,
-                                _ => return None,
+                        for field in fields.iter().filter(|p| !supplied.iter().any(|(n,_)| n==&p.name)) {
+                            let value=match &field.default {
+                                Some(ApprovedSeed::Int(n))=>format!("node(INTEGER,(int64_t)UINT64_C({}),site)",*n as u64),
+                                Some(ApprovedSeed::Bool(b))=>format!("node(BOOLEAN,{},site)",u8::from(*b)),
+                                Some(ApprovedSeed::Str(t))=>format!("text_node(text({},{},site),site)",c_literal(t),t.len()),
+                                None=>continue,
+                                _=>return None,
                             };
-                            writeln!(
-                                bodies,
-                                "v{id}.{}=(Field){{(int64_t)UINT64_C({}),1}};",
-                                field_id(&field.name),
-                                value as u64
-                            )
-                            .ok()?;
+                            writeln!(bodies,"write_field(v{id},{},{value},site);",c_literal(&field.name)).ok()?;
                         }
                         continue;
                     }
-                    Action::WriteMember {
-                        owner,
-                        field,
-                        value,
-                        ..
-                    } => {
-                        let value = match value {
-                            MemberValue::Integer(n) | MemberValue::Boolean(n) => f.number(n)?,
-                            _ => return None,
-                        };
-                        writeln!(
-                            bodies,
-                            "v{}.{}=(Field){{{value},1}};",
-                            f.locals.get(owner)?,
-                            field_id(field)
-                        )
+                    Action::WriteMember {owner,field,value,..} =>
+                        writeln!(bodies,"write_field(v{},{},{},site);",f.locals.get(owner)?,c_literal(field),f.member(value)?),
+                    Action::ReturnObject(n)=>writeln!(bodies,"return move_node(&v{});",f.locals.get(n)?),
+                    Action::ReceiveObject{target,owner}=>writeln!(bodies,"put_node(&v{},CHECK_VALUE(f{}(depth+1,site)));",f.locals.get(owner)?,functions.get(target)?),
+                    Action::RelocateObject{source,target,moving}=>{
+                        let id=f.locals.get(source)?;
+                        let value=if *moving {format!("move_node(&v{id})")} else {format!("copy_record(v{id},site)")};
+                        writeln!(bodies,"put_node(&v{},{value});",f.locals.get(target)?)
                     }
                     Action::Select {
                         alias,
@@ -571,7 +569,7 @@ impl LinkedProgram {
                         key: ContainerKey::Index(index),
                     } => writeln!(
                         bodies,
-                        "put_node(&v{},select_index(v{},{},site));",
+                        "put_node(&v{},CHECK_VALUE(select_index(v{},{},site)));",
                         f.locals.get(alias)?,
                         f.locals.get(owner)?,
                         f.number(index)?
@@ -587,9 +585,25 @@ impl LinkedProgram {
                     }
                     Action::ReturnOptional(item) => writeln!(bodies, "return {};", f.item(item)?),
                     Action::StoreInt(slot,n)=>writeln!(bodies,"g{slot}={};",f.number(n)?),
-                    Action::Write(place,Text::Literal(t)) if place.alias.is_none()=>writeln!(bodies,"store(&g{},text({},{},site));",place.slot,c_literal(t),t.len()),
-                    Action::Select {alias,owner,key:ContainerKey::Text(t)}=>writeln!(bodies,"{{AUTO_TEXT key=text({},{},site); put_node(&v{},select_key(v{},0,key,site));}}",c_literal(t),t.len(),f.locals.get(alias)?,f.locals.get(owner)?),
-                    Action::Select {alias,owner,key:ContainerKey::NamedText(n)}=>writeln!(bodies,"put_node(&v{},select_key(v{},0,v{},site));",f.locals.get(alias)?,f.locals.get(owner)?,f.locals.get(n)?),
+                    // checked_plan resolves aliases to their owner and checks live loans at each call.
+                    Action::BorrowLocal{..} | Action::Loan(..) => continue,
+                    Action::Write(place, value) => {
+                        let rhs = match value {
+                            Text::Literal(t) => format!("text({},{},site)",c_literal(t),t.len()),
+                            Text::Grapheme(p,i) => format!("CHECK_VALUE(grapheme(g{},{},site))",p.slot,f.offset(i)?),
+                        };
+                        writeln!(bodies,"store(&g{},{rhs});",place.slot)
+                    }
+                    Action::Replace(place,i,value) => {
+                        let rhs = match value {
+                            Replacement::Literal(t) => format!("text({},{},site)",c_literal(t),t.len()),
+                            Replacement::Named(p) => format!("retain(g{})",p.slot),
+                        };
+                        writeln!(bodies,"{{ AUTO_TEXT rhs={rhs}; AUTO_TEXT result=NULL; result=CHECK_VALUE(replace_text(&g{},{},rhs,site)); }}",place.slot,f.offset(i)?)
+                    }
+                    Action::ReplaceLocal(change) => writeln!(bodies,"{{ AUTO_TEXT result=NULL; result={}; }}",f.local_replace(change)?),
+                    Action::Select {alias,owner,key:ContainerKey::Text(t)}=>writeln!(bodies,"{{AUTO_TEXT key=text({},{},site); put_node(&v{},CHECK_VALUE(select_key(v{},0,key,site)));}}",c_literal(t),t.len(),f.locals.get(alias)?,f.locals.get(owner)?),
+                    Action::Select {alias,owner,key:ContainerKey::NamedText(n)}=>writeln!(bodies,"put_node(&v{},CHECK_VALUE(select_key(v{},0,v{},site)));",f.locals.get(alias)?,f.locals.get(owner)?,f.locals.get(n)?),
                     Action::Jump(target) => writeln!(bodies, "goto L{target};"),
                     Action::Unless(test, target) => {
                         writeln!(bodies, "if(!({})) goto L{target};", f.number(test)?)
@@ -624,7 +638,27 @@ impl LinkedProgram {
                 }
                 .ok()?;
             }
-            writeln!(bodies, "L{}: abort();\n}}", body.len()).ok()?;
+            writeln!(bodies, "L{}: abort();\non_error: switch(handler) {{", body.len()).ok()?;
+            for index in targets {
+                writeln!(bodies, "case {index}:").ok()?;
+                for handler in &body[index].handlers {
+                    let kind = match handler.category.as_str() {
+                        "EvaluationError" => "EVALUATION",
+                        "TypeConversationError" => "CONVERSION",
+                        _ => return None,
+                    };
+                    writeln!(bodies, "if(fault_kind=={kind}) {{").ok()?;
+                    for slot in &handler.cleanup {
+                        match slot {
+                            Storage::Text(n) => writeln!(bodies, "release(&v{});", f.locals.get(n)?),
+                            Storage::Container(n) => writeln!(bodies, "drop_node(&v{});", f.locals.get(n)?),
+                        }.ok()?;
+                    }
+                    writeln!(bodies, "caught=fault_message(); fault_site=NULL; goto L{}; }}", handler.target).ok()?;
+                }
+                bodies.push_str("break;\n");
+            }
+            bodies.push_str("} return 0;\n}\n");
         }
         let mut globals = String::new();
         let mut initial = String::new();
@@ -654,13 +688,6 @@ impl LinkedProgram {
         if uses_collections {
             header.push_str(include_str!("native_collection.c"));
         }
-        for (fields, id) in shapes {
-            header.push_str("typedef struct { ");
-            for field in fields {
-                write!(header, "Field {field}; ").ok()?;
-            }
-            writeln!(header, "}} Record{id};").ok()?;
-        }
         header.push_str(&globals);
         header.push_str(&prototypes);
         header.push_str(&bodies);
@@ -671,7 +698,7 @@ impl LinkedProgram {
         };
         writeln!(
             header,
-            "int main(int argc,char **argv) {{ {args} {initial} int result=(uint8_t)f{}(0,\"\"); {cleanup} return result; }}",
+            "int main(int argc,char **argv) {{ {args} {initial} int result=(uint8_t)f{}(0,\"\"); {cleanup} if(fault_site) fail(fault_site,fault_message()); return result; }}",
             functions.get("main")?
         )
         .ok()?;

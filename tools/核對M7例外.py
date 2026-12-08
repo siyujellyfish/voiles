@@ -49,3 +49,19 @@ verify(Path(sys.argv[1]).resolve(strict=True), [
     (main('try{ return 1 / 0 } except EvaluationError as msg{ msg = "x"\nreturn 0 }'),"reject"),
     (main('try{ const n:int = 1 } except EvaluationError as msg{ return 0 }\nreturn len(msg)'),"reject"),
 ])
+
+nested_call = (
+    "fn leaf()->int{const text:str=\"bad\"\nreturn text.to_int()}\n"
+    "fn middle()->int{const held:str=\"owned\"\nreturn len(held)+leaf()}\n"
+)
+verify(Path(sys.argv[1]).resolve(strict=True), [
+    (nested_call + main('var n:int=42\ntry{const local:str="live"\n'
+                       'n=middle()} except TypeConversationError{return n}\nreturn 0'), 42),
+    (nested_call + main('try{return middle()} except EvaluationError{return 0}'), "runtime"),
+])
+
+verify(Path(sys.argv[1]).resolve(strict=True), [
+    ('fn read(xs:list[int])->int{with xs[0] as n{return n}}\n'
+     + main('try{var xs:list[int]=[]\nreturn read(xs.move())} '
+            'except EvaluationError{return 42}'), 42),
+])

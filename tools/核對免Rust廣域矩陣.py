@@ -56,6 +56,9 @@ def measure(cli, source, expected, env):
     assert built == (0, "", ""), built
     actual = invoke([executable], env)
     assert actual == wanted, (actual, wanted)
+    packed = source.with_name("packed")
+    assert invoke([cli, "pack", source, "-o", packed], env) == (0, "", "")
+    assert invoke([packed], env) == wanted
     return "原生一致"
 
 
@@ -81,6 +84,8 @@ def main():
                 print(suite, identity, outcome, flush=True)
                 counts[outcome] += 1
     print(dict(counts), flush=True)
+    if counts["需相容後端"]:
+        raise SystemExit("公開矩陣有來源仍依賴 rustc")
 
 
 if __name__ == "__main__":
