@@ -50,7 +50,6 @@ fn shape<'a>(
 
 struct Function<'a> {
     uses_text: &'a std::cell::Cell<bool>,
-    allow_await: bool,
     guarded: bool,
     functions: &'a BTreeMap<String, usize>,
     locals: BTreeMap<String, usize>,
@@ -82,8 +81,8 @@ impl Function<'_> {
             LocalText::Move(n) => format!("take(&v{})", self.locals.get(n)?),
             LocalText::Standard(call) => self.standard(call)?,
             LocalText::Call(call) => self.invocation(call)?,
-            LocalText::Formatted(parts) if !self.guarded => {
-                let mut expr = String::from("({ Builder b={0}; ");
+            LocalText::Formatted(parts) => {
+                let mut expr = String::from("({ __attribute__((cleanup(drop_builder))) Builder b={0}; ");
                 for part in parts {
                     match part {
                         FormatPart::Literal(s) => writeln!(expr,"append(&b,{},{},site);",c_literal(s),s.len()),
@@ -96,8 +95,17 @@ impl Function<'_> {
                 expr.push_str("finish(&b,site); })");
                 expr
             }
-            _ => return None,
+            LocalText::Replace(change) => self.local_replace(change)?,
         })
+    }
+
+    fn local_replace(&self, change: &LocalReplacement) -> Option<String> {
+        let rhs = match &change.rhs {
+            GraphemeReplacement::Literal(s) => format!("text({},{},site)",c_literal(s),s.len()),
+            GraphemeReplacement::Named(n) => format!("retain(v{})",self.locals.get(n)?),
+        };
+        Some(format!("({{ AUTO_TEXT rhs={rhs}; CHECK_VALUE(replace_text(&v{},{},rhs,site)); }})",
+                     self.locals.get(&change.owner)?,self.offset(&change.index)?))
     }
 
     fn invocation(&self, call: &TextInvocation) -> Option<String> {
@@ -292,7 +300,7 @@ impl Function<'_> {
                 }
             }
             Number::GlobalInt(slot) => format!("g{slot}"),
-            Number::Byte(place, i, j) if place.alias.is_none() => format!(
+            Number::Byte(place, i, j) => format!(
                 "CHECK_VALUE(byte_at(g{},{},{},site))",
                 place.slot,
                 self.offset(i)?,
@@ -346,14 +354,14 @@ impl Function<'_> {
                 self.number(yes)?,
                 self.number(no)?
             ),
-            Number::Call(name, awaited) if !awaited || self.allow_await => {
+            Number::Call(name, _) => {
                 format!("CHECK_VALUE(f{}(depth+1,site))", self.functions.get(name)?)
             }
             Number::ScalarCall {
                 target,
-                awaited,
+                awaited: _,
                 arguments,
-            } if !awaited || self.allow_await => {
+            } => {
                 let mut expr = String::from("({ ");
                 for (_, slot, value) in arguments {
                     writeln!(expr, "int64_t arg{slot}={};", self.number(value)?).ok()?;
@@ -376,9 +384,6 @@ impl LinkedProgram {
     }
 
     fn emit_c(&self, plan: &Program, max_steps: usize) -> Option<String> {
-        let allow_await = !plan.bodies.values().flatten().any(|step| {
-            step.active_view || matches!(step.action, Action::BorrowLocal { .. } | Action::Loan(..))
-        });
         let guarded = plan.bodies.values().flatten().any(|step| !step.handlers.is_empty());
         let functions = plan
             .bodies
@@ -396,7 +401,6 @@ impl LinkedProgram {
         for (name, body) in &plan.bodies {
             let mut f = Function {
                 uses_text: &uses_text,
-                allow_await,
                 guarded,
                 functions: &functions,
                 locals: BTreeMap::new(),
@@ -519,9 +523,6 @@ impl LinkedProgram {
             let mut targets = BTreeSet::new();
             bodies.push_str("int handler = -1; const char *caught=NULL;\n");
             for (index, step) in body.iter().enumerate() {
-                if !step.expire.is_empty() {
-                    return None;
-                }
                 let target = if step.handlers.is_empty() { -1 } else { targets.insert(index); index as isize };
                 let unit = &self.graph.units[step.module];
                 let pos = unit.source.span(step.span.0, step.span.1).start;
@@ -608,7 +609,23 @@ impl LinkedProgram {
                     }
                     Action::ReturnOptional(item) => writeln!(bodies, "return {};", f.item(item)?),
                     Action::StoreInt(slot,n)=>writeln!(bodies,"g{slot}={};",f.number(n)?),
-                    Action::Write(place,Text::Literal(t)) if place.alias.is_none()=>writeln!(bodies,"store(&g{},text({},{},site));",place.slot,c_literal(t),t.len()),
+                    // checked_plan resolves aliases to their owner and checks live loans at each call.
+                    Action::BorrowLocal{..} | Action::Loan(..) => continue,
+                    Action::Write(place, value) => {
+                        let rhs = match value {
+                            Text::Literal(t) => format!("text({},{},site)",c_literal(t),t.len()),
+                            Text::Grapheme(p,i) => format!("CHECK_VALUE(grapheme(g{},{},site))",p.slot,f.offset(i)?),
+                        };
+                        writeln!(bodies,"store(&g{},{rhs});",place.slot)
+                    }
+                    Action::Replace(place,i,value) => {
+                        let rhs = match value {
+                            Replacement::Literal(t) => format!("text({},{},site)",c_literal(t),t.len()),
+                            Replacement::Named(p) => format!("retain(g{})",p.slot),
+                        };
+                        writeln!(bodies,"{{ AUTO_TEXT rhs={rhs}; AUTO_TEXT result=NULL; result=CHECK_VALUE(replace_text(&g{},{},rhs,site)); }}",place.slot,f.offset(i)?)
+                    }
+                    Action::ReplaceLocal(change) => writeln!(bodies,"{{ AUTO_TEXT result=NULL; result={}; }}",f.local_replace(change)?),
                     Action::Select {alias,owner,key:ContainerKey::Text(t)}=>writeln!(bodies,"{{AUTO_TEXT key=text({},{},site); put_node(&v{},CHECK_VALUE(select_key(v{},0,key,site)));}}",c_literal(t),t.len(),f.locals.get(alias)?,f.locals.get(owner)?),
                     Action::Select {alias,owner,key:ContainerKey::NamedText(n)}=>writeln!(bodies,"put_node(&v{},CHECK_VALUE(select_key(v{},0,v{},site)));",f.locals.get(alias)?,f.locals.get(owner)?,f.locals.get(n)?),
                     Action::Jump(target) => writeln!(bodies, "goto L{target};"),

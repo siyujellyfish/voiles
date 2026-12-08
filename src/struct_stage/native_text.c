@@ -141,6 +141,31 @@ static int64_t byte_at(Text *s, int64_t i, int64_t j, const char *site) {
     size_t start = s->starts[k], n = offset(j,s->starts[k+1]-start,site);
     return fault_site ? 0 : s->data[start+n];
 }
+static Text *replace_text(Text **owner, int64_t index, Text *rhs, const char *site) {
+    Text *old = *owner;
+    boundaries(old,site);
+    boundaries(rhs,site);
+    size_t k = offset(index,old->count,site);
+    if (fault_site || rhs->count != 1) {
+        raise_fault(site,EVALUATION);
+        return NULL;
+    }
+    size_t start = old->starts[k], end = old->starts[k+1];
+    size_t kept = old->size - (end-start);
+    if (rhs->size > SIZE_MAX-kept) fail(site,"運算失敗");
+    size_t size = kept + rhs->size;
+    Text *next = text(NULL,0,site);
+    if (size > SIZE_MAX-sizeof(Text)-1) fail(site,"運算失敗");
+    next = resize(next,sizeof(Text)+size+1,site);
+    next->size = size;
+    memcpy(next->data,old->data,start);
+    memcpy(next->data+start,rhs->data,rhs->size);
+    memcpy(next->data+start+rhs->size,old->data+end,old->size-end);
+    next->data[size] = 0;
+    Text *result = retain(rhs);
+    store(owner,next);
+    return result;
+}
 static Text *argument(int64_t i, const char *site) {
     if (i<0 || i>=arg_count) fail(site,"運算失敗");
     Text *s = text(arg_values[i],strlen(arg_values[i]),site);
@@ -172,6 +197,7 @@ static int64_t print_text(FILE *out, Text *s,const char *site) {
     return 0;
 }
 typedef struct { char *buf; size_t size, capacity; } Builder;
+static void drop_builder(Builder *b) { free(b->buf); }
 static void append(Builder *b,const void *src,size_t n,const char *site) {
     if (n > SIZE_MAX-b->size) fail(site,"運算失敗");
     size_t need=b->size+n;
@@ -190,6 +216,5 @@ static void format_int(Builder *b,int64_t value,int hex,const char *site) {
 }
 static Text *finish(Builder *b,const char *site) {
     Text *s=text(b->buf,b->size,site);
-    free(b->buf);
     return s;
 }
