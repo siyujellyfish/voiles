@@ -276,3 +276,42 @@ for mode in build pack; do
     "$work/grouped-$mode" || status=$?
     test "$status" -eq 23
 done
+
+
+# 移走小型解析器後，編譯器仍可直接產生 C、建置及靜態封裝。
+mv "$work/seed/voiles" "$work/standalone-parser"
+for mode in build pack; do
+    env -i PATH="$work/bin" "$work/seed/compiler" "$mode" "$work/grouped.voil" -o "$work/compiler-$mode"
+    status=0
+    "$work/compiler-$mode" || status=$?
+    test "$status" -eq 23
+done
+
+# 直接取詞法器來源裡三個純量判定函式，驗證命中與相鄰界線。
+sed -n '/^fn letter(/,/^fn scan(/{ /^fn scan(/!p; }' "$root/bootstrap/lexer/scanner.voil" > "$work/predicates.voil"
+cat >> "$work/predicates.voil" <<'SOURCE'
+fn main()->int{
+    const b:int=57
+    if(letter(65) and not letter(64) and digit(b) and not digit(58) and keyword(206) and not keyword(205)){
+        return echo(b)
+    }else{return 1}
+}
+fn echo(n:int)->int{return n}
+SOURCE
+for driver in "$work/standalone-parser" "$work/seed/compiler"; do
+    "$driver" emit-rust "$work/predicates.voil" > "$work/$(basename "$driver").rs"
+done
+cmp "$work/standalone-parser.rs" "$work/compiler.rs"
+for mode in build pack; do
+    env -i PATH="$work/bin" "$work/seed/compiler" "$mode" "$work/predicates.voil" -o "$work/pred-$mode"
+    status=0
+    "$work/pred-$mode" || status=$?
+    test "$status" -eq 57
+done
+for program in 'fn main()->int{return f()} fn f(n:int)->int{return n}' 'fn main()->int{return f(1)} fn f()->int{return 2}' 'fn main()->int{const flag:bool=true return f(flag)} fn f(n:int)->int{return n}'; do
+    printf '%s\n' "$program" > "$work/bad-args.voil"
+    for driver in "$work/standalone-parser" "$work/seed/compiler"; do
+        if "$driver" emit-rust "$work/bad-args.voil" > "$work/bad.rs" 2>"$work/err"; then exit 1; fi
+        test ! -s "$work/bad.rs"
+    done
+done

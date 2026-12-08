@@ -19,9 +19,6 @@ int main(int argc,char **argv) {
     }
     file=argv[2]; char *data=load(file); source=cursor=data;
     rust=!strcmp(argv[1],"emit-rust");
-#ifdef SEED_COMPILER_GRAMMAR
-    if(!rust) { fputs("此編譯器入口目前輸出 Rust\n",stderr); free(data); return 2; }
-#endif
     out=tmpfile(); if(!out) {perror("tmpfile");return 1;}
     parse_program();
     for(size_t i=0;i<seed_bool_calls.count;i++)
@@ -29,6 +26,10 @@ int main(int argc,char **argv) {
     for(size_t i=0;i<calls.count;i++)
         if(contains(&seed_bool_functions,calls.items[i])) error("呼叫需要 int 返回函式");
     free(seed_bool_calls.items); free(seed_bool_functions.items);
+    for(size_t i=0;i<unary_calls.count;i++)
+        if(!contains(&unary_functions,unary_calls.items[i])) error("實參數量不符");
+    for(size_t i=0;i<nullary_calls.count;i++)
+        if(contains(&unary_functions,nullary_calls.items[i])) error("實參數量不符");
     if(!contains(&functions,(Span){"main",4})) error("缺少 main");
     for(size_t i=0;i<calls.count;i++)
         if(!contains(&functions,calls.items[i])) error("呼叫未宣告函式");
@@ -38,7 +39,7 @@ int main(int argc,char **argv) {
         for(size_t i=0;i<functions.count;i++) {
             fputs("static int64_t v_",stdout);
             fwrite(functions.items[i].p,1,functions.items[i].n,stdout);
-            puts("(SeedMachine *, unsigned);");
+            puts(contains(&unary_functions,functions.items[i]) ? "(SeedMachine *, unsigned, int64_t);" : "(SeedMachine *, unsigned);");
         }
     }
     char buf[8192]; size_t n;
@@ -49,6 +50,7 @@ int main(int argc,char **argv) {
         else puts("int main(void) { SeedMachine s={0}; return (uint8_t)v_main(&s,0); }");
     }
     int failed=fflush(stdout)!=0;
+    free(unary_functions.items); free(unary_calls.items); free(nullary_calls.items);
     fclose(out); free(bool_vars.items); free(bool_consts.items); free(locals.items); free(calls.items); free(functions.items); free(data);
     return failed;
 }

@@ -1,7 +1,10 @@
 /* 以原版 compiler.voil 的控制流程讀取種子子集。尚未移植的寫入操作一律失敗。 */
+#define _XOPEN_SOURCE 700
 #include "seed_support.h"
+#include "native_build.h"
 #include "seed_runtime.h"
-#define SEED_COMPILER_GRAMMAR
+#include "parser_host.h"
+extern int64_t voiles_native_parser(SeedMachine *);
 extern int64_t voiles_seed_entry(SeedMachine *);
 
 
@@ -27,19 +30,23 @@ static int64_t dispatch(void *context,const char *op,const char *arg) {
         if(!n.n) return 0;
         const char *saved=cursor;
         cursor=n.p+n.n;
-        int call=take("(") && take(")");
-        space();
-        int boolean=call && !strchr("+-*/<>=!",*cursor);
+        int boolean=at_boolean_group();
         cursor=saved;
         return boolean;
     }
     if(!strcmp(op,"bool_call")) {
-        Span n=name();
-        expect("("); expect(")");
-        append(&seed_bool_calls,n);
-        fputs("{\nv_",out); write_span(n); fputs("(s, depth + 1)?\n}",out);
+        scalar_call(name(),1);
         return 0;
     }
+    if(!strcmp(op,"at_typed_int_call")) return 1;
+    if(!strcmp(op,"typed_int_call")) { scalar_call(name(),0); return 0; }
+    if(!strcmp(op,"parameter")) {
+        Span current=functions.items[functions.count-1];
+        if(is(current,"main") || locals.count) error("種子函式只接受單一 int 參數，main 無參數");
+        Span n=name(); append(&locals,n); append(&unary_functions,current);
+        fputs("v_",out); write_span(n); return 0;
+    }
+    if(!strcmp(op,"parameter_type")) { expect("int"); fputs(": i64",out); return 0; }
     if(!strcmp(op,"at_simple_local")) return at_bool_binding();
     if(!strcmp(op,"simple_local")) {bool_binding();return 0;}
     if(!strcmp(op,"at_bool_value")) return at("true") || at("false") || bool_name(peek_word());
@@ -105,7 +112,8 @@ static int64_t dispatch(void *context,const char *op,const char *arg) {
 }
 
 static void parse_program(void) {
-    SeedMachine s={.host=dispatch};
-    if(voiles_seed_entry(&s)!=0 || !at_end()) error("編譯器來源未完成解析");
+    SeedMachine s={.host=rust ? dispatch : parser_dispatch};
+    int64_t status=rust ? voiles_seed_entry(&s) : voiles_native_parser(&s);
+    if(status!=0 || !at_end()) error("編譯器來源未完成解析");
 }
 #include "seed_driver.h"
