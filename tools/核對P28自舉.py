@@ -2397,6 +2397,24 @@ fn main(){
                 case_number, mode)
             assert invoke(exe) == (42, "", ""), (case_number, mode)
 
+    # 布林右值共用分支條件文法，宣告在初始化完成後才可讀取。
+    program = ("fn main()->int{var selected:bool=1 < 2 and (true or again())\n"
+               "selected=not selected or (answer() and 4 != 5)\n"
+               "if(selected){return 42}else{return 0}}\n"
+               "fn answer()->bool{return true}\nfn again()->bool{return again()}")
+    source.write_text("import host\n" + program, encoding="utf-8")
+    generations = [invoke(cli, "bootstrap-compiler", source) for cli in (seed, stage, next_stage)]
+    assert generations[0] == generations[1] == generations[2], generations
+    code, generated, error = generations[0]
+    assert code == 0 and not error, (code, error)
+    rust_source.write_text(
+        "type R=Result<i64,Fault>; enum Fault{Overflow} struct Machine; "
+        "impl Machine{fn enter(&mut self,d:usize)->Result<(),Fault>{assert!(d<64);Ok(())}}\n"
+        + generated + "fn main(){std::process::exit(v_main(&mut Machine,0).unwrap_or(1) as i32)}",
+        encoding="utf-8")
+    subprocess.run(["rustc", "--edition=2021", rust_source, "-o", native], check=True)
+    assert invoke(native) == (42, "", "")
+
     invalid_if_string_move_flow = (
         ('fn main()->int{const b:bool = true\nb = false\nreturn 0}', True),
         ('fn main()->int{var b:bool = b\nreturn 0}', True),
