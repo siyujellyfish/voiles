@@ -121,7 +121,18 @@ impl Function<'_> {
                 let source = match arg {
                     StandardArg::Read(n) => format!("retain(v{})", self.locals.get(n)?),
                     StandardArg::Text(t) => self.text(t)?,
-                    (name @ ("path_join" | "write_utf8" | "file_len" | "file_byte" | "process_run" | "write_bytes"),args) => {
+                    _ => return None,
+                };
+                let op = if name == "read_utf8" {
+                    "read_text(tmp,site)".into()
+                } else if name == "read_bytes" {
+                    "read_byte_list(tmp,site)".into()
+                } else {
+                    format!("print_text({name},tmp,site)")
+                };
+                format!("({{ AUTO_TEXT tmp=NULL; tmp={source}; {op}; }})")
+            }
+            (name @ ("path_join" | "write_utf8" | "file_len" | "file_byte" | "process_run" | "write_bytes"),args) => {
                 let mut code=String::from("({ ");
                 for (i,arg) in args.iter().enumerate() {
                     match arg {
@@ -147,17 +158,6 @@ impl Function<'_> {
                 };
                 write!(code,"{call}; }})").ok()?;
                 code
-            }
-            _ => return None,
-                };
-                let op = if name == "read_utf8" {
-                    "read_text(tmp,site)".into()
-                } else if name == "read_bytes" {
-                    "read_byte_list(tmp,site)".into()
-                } else {
-                    format!("print_text({name},tmp,site)")
-                };
-                format!("({{ AUTO_TEXT tmp=NULL; tmp={source}; {op}; }})")
             }
             _ => return None,
         })
