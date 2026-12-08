@@ -26,7 +26,7 @@ cli=./target/dev-cli/voiles
 ./word-count-portable examples/詞數統計/sample.txt
 ```
 
-詞數統計範例使用 GNU C 相容的 cc 和系統連結器建置；尚未移植的程式需要 rustc。靜態封裝另需 glibc 靜態函式庫。兩個建置命令都要求使用新的目的檔名。pack 產物可單獨放在相容的 Linux x86-64 機器執行；範例印出詞數並退出 0。一般原生程式以 main 返回值的低八位作為程序退出碼。
+詞數統計範例使用 GNU C 相容的 cc 和系統連結器建置；公開廣域矩陣的 179 份正例已通過無 rustc 的 build 與 pack，矩陣外尚未移植的組合仍使用 rustc。靜態封裝另需 glibc 靜態函式庫。兩個建置命令都要求使用新的目的檔名。pack 產物可單獨放在相容的 Linux x86-64 機器執行；範例印出詞數並退出 0。一般原生程式以 main 返回值的低八位作為程序退出碼。
 
 ## 語言與版本
 

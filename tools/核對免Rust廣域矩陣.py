@@ -84,6 +84,8 @@ def main():
                 print(suite, identity, outcome, flush=True)
                 counts[outcome] += 1
     print(dict(counts), flush=True)
+    if counts["需相容後端"]:
+        raise SystemExit("公開矩陣有來源仍依賴 rustc")
 
 
 if __name__ == "__main__":
