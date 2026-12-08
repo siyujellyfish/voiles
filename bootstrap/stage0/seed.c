@@ -8,7 +8,8 @@ static void sum(const char *slot) {
 static void body(void) {
     begin_body();
     while(at_bool_binding() || at("var") || at("const")) {
-        if(at_bool_binding()) bool_binding();
+        if(at_record_binding()) record_binding();
+        else if(at_bool_binding()) bool_binding();
         else { begin_local(); sum("init"); end_local(); }
     }
     if(at("return")) {
@@ -25,6 +26,6 @@ static void body(void) {
 }
 static void parse_program(void) {
     if(at("import")) import_host();
-    while(!at_end()) { begin_function(); body(); close_block(); }
+    while(!at_end()) { if(at("struct")) { seed_record(); continue; } begin_function(); body(); close_block(); }
 }
 #include "seed_driver.h"

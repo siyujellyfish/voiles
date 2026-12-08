@@ -43,7 +43,7 @@ static int64_t dispatch(void *context,const char *op,const char *arg) {
     if(!strcmp(op,"parameter")) {
         Span current=functions.items[functions.count-1];
         if(is(current,"main") || locals.count) error("種子函式只接受單一 int 參數，main 無參數");
-        Span n=name(); append(&locals,n); append(&unary_functions,current);
+        Span n=name(); append(&locals,n); append(&unary_functions,current); append(&parameter_types,(Span){0});
         fputs("v_",out); write_span(n); return 0;
     }
     if(!strcmp(op,"parameter_type")) { expect("int"); fputs(": i64",out); return 0; }

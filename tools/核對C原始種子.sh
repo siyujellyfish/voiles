@@ -7,7 +7,7 @@ trap 'rm -rf -- "$work"' EXIT
 # 只交付建置所需原始碼，將受比對的舊種子留在測試端。
 mkdir -p "$work/source/tools" "$work/source/bootstrap" "$work/bin"
 cp -R "$root/bootstrap/stage0" "$work/source/bootstrap/"
-cp "$root/bootstrap/compiler.voil" "$work/source/bootstrap/"
+cp "$root/bootstrap/compiler.voil" "$root/bootstrap/digits.voil" "$work/source/bootstrap/"
 cp "$root/tools/bootstrap-stage0.sh" "$work/source/tools/"
 for tool in cc as ld sh cmp mktemp mkdir mv dirname rm rmdir cp; do
     ln -s "$(command -v "$tool")" "$work/bin/$tool"
@@ -314,4 +314,35 @@ for program in 'fn main()->int{return f()} fn f(n:int)->int{return n}' 'fn main(
         if "$driver" emit-rust "$work/bad-args.voil" > "$work/bad.rs" 2>"$work/err"; then exit 1; fi
         test ! -s "$work/bad.rs"
     done
+done
+
+# 交換宣告順序，確認數字核心 ABI 依欄位名稱綁定。
+sed -e 's/var value:int = 0/var swap:int = 0/' -e 's/var digit:int = 0/var value:int = 0/' \
+    -e 's/var swap:int = 0/var digit:int = 0/' "$root/bootstrap/digits.voil" > "$work/digits.voil"
+"$work/seed/compiler" emit-digits-c "$work/digits.voil" > "$work/digits.c"
+cat > "$work/probe.c" <<'C'
+#include <stdint.h>
+int64_t seed_digit_binary(int64_t,int64_t);
+int64_t seed_digit_octal(int64_t,int64_t);
+int64_t seed_digit_decimal(int64_t,int64_t);
+int64_t seed_digit_hexadecimal(int64_t,int64_t);
+int main(void) {
+    return seed_digit_binary(2,1)!=5 || seed_digit_octal(4,2)!=34 ||
+        seed_digit_decimal(4,2)!=42 || seed_digit_hexadecimal(3,15)!=63;
+}
+C
+env -i PATH="$work/bin" cc -std=c11 -Wall -Wextra -Werror -I"$work/seed" "$work/digits.c" "$work/probe.c" -o "$work/digit-probe"
+"$work/digit-probe"
+for mode in build pack; do
+    env -i PATH="$work/bin" "$work/seed/compiler" "$mode" "$root/bootstrap/digits.voil" -o "$work/kernel-$mode"
+    status=0
+    "$work/kernel-$mode" || status=$?
+    test "$status" -eq 42
+done
+
+for body in 'return consume(pair.move()) + pair.value' 'return consume(2)' 'return scalar(pair.move())' 'return pair.missing'; do
+    printf '%s\n' 'struct Pair{var value:int}' 'fn consume(p:Pair)->int{return p.value}' 'fn scalar(n:int)->int{return n}' \
+        "fn main()->int{var pair:Pair=Pair(value=42) $body}" > "$work/invalid-record.voil"
+    if "$work/seed/compiler" emit-c "$work/invalid-record.voil" > "$work/bad.c" 2>"$work/err"; then exit 1; fi
+    test ! -s "$work/bad.c"
 done

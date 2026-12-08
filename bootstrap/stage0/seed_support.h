@@ -12,7 +12,7 @@ static int rust, host_imported;
 static FILE *out;
 static Names functions, calls, locals;
 static Span pending_local;
-static struct { size_t ints, vars, constants; } scope_base[192];
+static struct { size_t ints, vars, constants, moves; } scope_base[192];
 
 static inline void error(const char *reason) {
     size_t line=1, column=1;
@@ -167,15 +167,83 @@ static inline void bool_binding(void) {
     if(declaration) append(mutable ? &bool_vars : &bool_consts,n);
 }
 
+#ifdef VOILES_SEED_DIGITS
+extern int64_t seed_digit_decimal(int64_t, int64_t);
+#endif
+static inline uint64_t unsigned_literal(void) {
+    space();
+    if(!digit(*cursor)) error("需要十進位整數");
+    uint64_t v=0;
+    if(*cursor=='0' && digit(cursor[1])) error("種子只支援標準十進位拼字");
+    while(digit(*cursor)) {
+        unsigned d=(unsigned)(*cursor++-'0');
+        if(v>((uint64_t)INT64_MAX-d)/10) error("整數溢位");
+#ifdef VOILES_SEED_DIGITS
+        v=(uint64_t)seed_digit_decimal((int64_t)v,d);
+#else
+        v=v*10+d;
+#endif
+    }
+    return v;
+}
+#include "records.h"
+static inline void integer_literal(void) {
+    uint64_t v=unsigned_literal();
+    fprintf(out,rust ? "%" PRIu64 "i64" : "INT64_C(%" PRIu64 ")",v);
+}
+
 static inline void local_value(Span n) {
     for(size_t i=0;i<locals.count;i++) {
         if(same(locals.items[i],n)) {
+            SeedRecord *r=record_type(local_record_type(locals.items[i]));
+            if(r) {
+                require_live_record(locals.items[i]); expect(".");
+                fprintf(out,"local_%zu.f%zu",i,field_index(r,name())); return;
+            }
             if(rust) { fputs("v_",out); write_span(n); }
             else fprintf(out,"local_%zu",i);
             return;
         }
     }
     error("未知或未初始化的區域名稱");
+}
+static inline int at_record_binding(void) {
+    const char *saved=cursor;
+    int result=0;
+    if(take("var") || take("const")) {
+        (void)name();
+        result=take(":") && record_type(peek_word());
+    }
+    cursor=saved; return result;
+}
+static inline void record_binding(void) {
+    if(!take("var")) expect("const");
+    Span n=name(); expect(":");
+    if(contains(&locals,n) || bool_name(n)) error("重複區域名稱");
+    Span type=name();
+    SeedRecord *r=record_type(type);
+    expect("=");
+    if(!r || !same(name(),type)) error("需要相同型別的建構子");
+    size_t id=locals.count;
+    fprintf(out,"SeedRecord%zu local_%zu={0};\n",(size_t)(r-records),id);
+    Names supplied={0}; expect("(");
+    if(!take(")")) {
+        do {
+            Span f=name(); size_t slot=field_index(r,f); expect("=");
+            if(contains(&supplied,f)) error("重複建構引數");
+            append(&supplied,f); fprintf(out,"local_%zu.f%zu=",id,slot);
+            space(); if(digit(*cursor)) integer_literal(); else local_value(name());
+            fputs(";\n",out);
+        } while(take(","));
+        expect(")");
+    }
+    for(size_t j=0;j<r->fields.count;j++) if(!contains(&supplied,r->fields.items[j])) {
+        Span value=r->defaults.items[j];
+        if(!value.n) error("種子結構欄位需要初始化");
+        fprintf(out,"local_%zu.f%zu=INT64_C(",id,j); write_span(value); fputs(");\n",out);
+    }
+    free(supplied.items);
+    append(&locals,n); append(&record_bindings,n); append(&binding_types,type);
 }
 static inline void begin_local(void) {
     int mutable=take("var");
@@ -192,18 +260,6 @@ static inline void end_local(void) {
     else fprintf(out,"local_%zu = init; }\n",locals.count);
     append(&locals,pending_local);
 }
-static inline void integer_literal(void) {
-    space();
-    uint64_t v=0;
-    if(*cursor=='0' && digit(cursor[1])) error("種子只支援標準十進位拼字");
-    while(digit(*cursor)) {
-        unsigned d=(unsigned)(*cursor++-'0');
-        if(v>((uint64_t)INT64_MAX-d)/10) error("整數溢位");
-        v=v*10+d;
-    }
-    fprintf(out,rust ? "%" PRIu64 "i64" : "INT64_C(%" PRIu64 ")",v);
-}
-
 static Names unary_functions, unary_calls, nullary_calls, seed_bool_functions, seed_bool_calls;
 static inline void scalar_call(Span target,int boolean) {
     append(boolean ? &seed_bool_calls : &calls,target);
@@ -215,8 +271,22 @@ static inline void scalar_call(Span target,int boolean) {
     else {
         append(&unary_calls,target);
         fputs(", ",out);
+        Span type={0};
         if(digit(*cursor)) integer_literal();
-        else local_value(name());
+        else {
+            Span arg=name();
+            size_t id=local_index(arg);
+            type=local_record_type(locals.items[id]);
+            if(type.n && starts(".")) {
+                const char *saved=cursor;
+                expect(".");
+                if(take("move")) {
+                    require_live_record(locals.items[id]); expect("("); expect(")");
+                    append(&moved_records,locals.items[id]); fprintf(out,"local_%zu",id);
+                } else { cursor=saved; local_value(arg); type=(Span){0}; }
+            } else local_value(arg);
+        }
+        append(&argument_types,type);
         expect(")");
     }
     fputs(rust ? ")?" : ")",out);
@@ -243,14 +313,20 @@ static inline void import_host(void) { expect("import"); expect("host"); host_im
 static int seed_returns_bool;
 static inline void begin_function(void) {
     expect("fn"); Span n=name();
-    if (contains(&functions,n)) error("重複函式");
+    if (record_type(n) || contains(&functions,n)) error("重複函式");
     append(&functions,n);
     locals.count=0;
     expect("(");
-    Span parameter={0};
+    Span parameter={0}, param_type={0};
     if(!take(")")) {
         if(is(n,"main")) error("main 不接受參數");
-        parameter=name(); expect(":"); expect("int"); expect(")");
+        parameter=name(); expect(":");
+        if(!take("int")) {
+            param_type=name();
+            if(rust || !record_type(param_type)) error("未支援的參數型別");
+            append(&record_bindings,parameter); append(&binding_types,param_type);
+        }
+        append(&parameter_types,param_type); expect(")");
         append(&locals,parameter); append(&unary_functions,n);
     }
     expect("->"); seed_returns_bool=take("bool");
@@ -262,6 +338,7 @@ static inline void begin_function(void) {
     fputs(rust ? "(s: &mut Machine, depth: usize" : "(SeedMachine *s, unsigned depth",out);
     if(parameter.n) {
         if(rust) { fputs(", v_",out); write_span(parameter); fputs(": i64",out); }
+        else if(param_type.n) fprintf(out,", SeedRecord%zu local_0",(size_t)(record_type(param_type)-records));
         else fputs(", int64_t local_0",out);
     }
     fputs(rust ? (seed_returns_bool ? ") -> Result<bool,Fault> {\ns.enter(depth)?;\n" : ") -> R {\ns.enter(depth)?;\n")
@@ -288,13 +365,14 @@ static const char *comparison_op[192];
 static unsigned nesting;
 static inline void begin_body(void) {
     if(nesting==192) error("種子解析巢狀過深");
+    scope_base[nesting].moves=moved_records.count;
     scope_base[nesting].ints=locals.count; scope_base[nesting].vars=bool_vars.count;
     scope_base[nesting].constants=bool_consts.count; comparison_op[nesting++]=NULL; expect("{");
 }
 static inline void end_body(void) {
     if(!nesting) error("種子區塊邊界錯誤");
     --nesting; locals.count=scope_base[nesting].ints; bool_vars.count=scope_base[nesting].vars;
-    bool_consts.count=scope_base[nesting].constants; expect("}");
+    bool_consts.count=scope_base[nesting].constants; moved_records.count=scope_base[nesting].moves; expect("}");
 }
 static inline void begin_return(void) { expect("return"); if(rust) fputs("Ok(",out); }
 static inline void end_return(void) { fputs(rust?")\n":"return result;\n",out); }

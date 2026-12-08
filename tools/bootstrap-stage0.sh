@@ -31,17 +31,20 @@ done
 cmp "$work/1/parser.c" "$work/2/parser.c"
 cmp "$work/1/voiles" "$work/2/voiles"
 "$previous" emit-c "$root/bootstrap/compiler.voil" > "$work/compiler.c"
+"$previous" emit-digits-c "$root/bootstrap/digits.voil" > "$work/digits.c"
 link_compiler() {
     dir=$1
     (cd "$dir" &&
         cc -std=c11 -O2 -Wall -Wextra -Werror -I"$src" -Dvoiles_seed_entry=voiles_native_parser -c parser.c -o parser.o &&
-        cc -std=c11 -O2 -Wall -Wextra -Werror -I"$src" compiler.c parser.o "$src/compiler_host.c" -o compiler)
+        cc -std=c11 -O2 -Wall -Wextra -Werror -DVOILES_SEED_DIGITS -I"$src" compiler.c digits.c parser.o "$src/compiler_host.c" -o compiler)
 }
 cp "$work/2/parser.c" "$work/parser.c"
 link_compiler "$work"
 mkdir "$work/rebuilt"
 "$work/compiler" emit-c "$src/parser.voil" > "$work/rebuilt/parser.c"
 "$work/compiler" emit-c "$root/bootstrap/compiler.voil" > "$work/rebuilt/compiler.c"
+"$work/compiler" emit-digits-c "$root/bootstrap/digits.voil" > "$work/rebuilt/digits.c"
+cmp "$work/digits.c" "$work/rebuilt/digits.c"
 cmp "$work/parser.c" "$work/rebuilt/parser.c"
 cmp "$work/compiler.c" "$work/rebuilt/compiler.c"
 link_compiler "$work/rebuilt"

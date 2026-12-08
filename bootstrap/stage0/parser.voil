@@ -10,7 +10,9 @@ fn declarations()->int{
     if(host.at_end() != 0){
         return 0
     }else{
-        return host.seed_function() + body() + host.seed_end() + declarations()
+        if(host.at("struct") != 0){
+            return host.seed_record() + declarations()
+        }else{return host.seed_function() + body() + host.seed_end() + declarations()}
     }
 }
 fn body()->int{
