@@ -76,6 +76,7 @@ struct Machine {
     cursor: usize,
     output: String,
     steps: usize,
+    parser_depth: usize,
     functions: BTreeMap<String, Vec<String>>,
     function_param_kinds: BTreeMap<String, Vec<String>>,
     function_param_modes: BTreeMap<String, Vec<String>>,
@@ -123,6 +124,7 @@ struct Machine {
 
 impl Machine {
     fn enter(&mut self, depth: usize) -> Result<(), Fault> {
+        self.parser_depth = depth;
         self.steps += 1;
         if depth >= 192 || self.steps > 500_000 {
             return Err(Fault::Limit);
@@ -188,7 +190,7 @@ impl Machine {
         }
         self.expect("=")?;
         self.emit(&format!("v_{name} = "))?;
-        self.bool_value()?;
+        v_condition_value(self, self.parser_depth + 1)?;
         if declaration {
             self.locals.insert(name, if mutable { "var:bool".into() } else { "const:bool".into() });
         }
@@ -2697,7 +2699,7 @@ fn compile_tokens_with_context(path: &Path, source: &Source, tokens: Vec<Token>,
     -> Result<(String, BTreeMap<String, FunctionSignature>), String> {
     let mut machine = Machine {
         tokens: tokens.into_iter().filter(|t| !matches!(t.kind, TokenKind::Newline)).collect(),
-        cursor: 0, steps: 0, output: String::new(), functions: BTreeMap::new(),
+        cursor: 0, steps: 0, parser_depth: 0, output: String::new(), functions: BTreeMap::new(),
         function_param_kinds: BTreeMap::new(),
         function_param_modes: BTreeMap::new(), function_return_kinds: BTreeMap::new(),
         str_factory_calls: Vec::new(), str_factory_depth: 0, current_function: None,
