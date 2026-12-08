@@ -72,7 +72,7 @@ impl Function<'_> {
                         FormatPart::Boolean(n) => writeln!(expr,"{{ int yes=({})!=0; append(&b,yes?\"true\":\"false\",yes?4:5,site); }}",self.number(n)?),
                         FormatPart::Decimal(n) | FormatPart::Hex(n) => writeln!(expr,"format_int(&b,{}, {},site);",self.number(n)?,usize::from(matches!(part,FormatPart::Hex(_)))),
                         FormatPart::Text(n) => { let id=self.locals.get(n)?; writeln!(expr,"append(&b,v{id}->data,v{id}->size,site);") }
-                        FormatPart::Float(..) => return None,
+                        FormatPart::Float(n,p) => writeln!(expr,"format_decimal(&b,{},{},site);", self.number(n)?, p.map_or(-1, |n| n as i32)),
                     }.ok()?;
                 }
                 expr.push_str("finish(&b,site); })");
@@ -355,11 +355,13 @@ impl Function<'_> {
                 let (a, b) = (self.number(a)?, self.number(b)?);
                 format!("({{ int64_t left={a}; int64_t right={b}; CHECK_VALUE(arithmetic(left,'{op}',right,site)); }})")
             }
+            Number::Decimal(a,op,b) => format!("({{ int64_t left={}; int64_t right={}; CHECK_VALUE(decimal_math(left,'{op}',right,site)); }})",self.number(a)?,self.number(b)?),
             Number::Logic(op, a, b) => {
                 let (a, b) = (self.number(a)?, self.number(b)?);
                 let op = match *op {
                     "and" => return Some(format!("(({a}) && ({b}))")),
                     "or" => return Some(format!("(({a}) || ({b}))")),
+                    "decimal!=" => return Some(format!("({{ int64_t left={a}; int64_t right={b}; decimal_unequal(left,right); }})")),
                     "lt" => "<",
                     value @ ("==" | "!=" | "<" | "<=" | ">" | ">=") => value,
                     _ => return None,
@@ -411,6 +413,7 @@ impl LinkedProgram {
             .collect();
         let budget = crate::execution::ExecutionBudget::default();
         let mut header = String::from(include_str!("native_scalar.c"));
+        header.push_str(include_str!("native_decimal.c"));
         let uses_text = std::cell::Cell::new(false);
         let mut uses_collections = false;
         let mut prototypes = String::new();
@@ -430,7 +433,7 @@ impl LinkedProgram {
                 .iter()
                 .find(|p| p.name == local_name)?;
             let ret = match signature.result_ty.as_str() {
-                "int" | "bool" => "int64_t",
+                "int" | "bool" | "float" => "int64_t",
                 "str" => {
                     uses_text.set(true);
                     "Text *"
@@ -450,7 +453,7 @@ impl LinkedProgram {
             for p in &signature.params {
                 let id = f.local(&p.name);
                 match p.ty.as_str() {
-                    "int" | "bool" => write!(decl, ",int64_t v{id}").ok()?,
+                    "int" | "bool" | "float" => write!(decl, ",int64_t v{id}").ok()?,
                     "str" => {
                         uses_text.set(true);
                         text_slots.insert(id);

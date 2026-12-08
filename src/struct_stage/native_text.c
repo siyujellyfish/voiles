@@ -218,3 +218,31 @@ static Text *finish(Builder *b,const char *site) {
     Text *s=text(b->buf,b->size,site);
     return s;
 }
+
+/* places == -1 selects the shortest plain decimal form. */
+static void format_decimal(Builder *builder,int64_t value,int places,const char *site) {
+    if (value==DEC_NAN) { append(builder,"NaN",3,site); return; }
+    if (value<0) append(builder,"-",1,site);
+    if (decimal_infinite(value)) { append(builder,"Infinity",8,site); return; }
+    int64_t mag=decimal_zero(value) ? 0 : value<0 ? -value : value;
+    uint64_t coeff=mag%DEC_RADIX;
+    int exp=mag ? (int)(mag/DEC_RADIX)-398 : 0;
+    if (places>=0 && exp < -places) {
+        coeff=(uint64_t)half_even(coeff,-places-exp,0);
+        exp=-places;
+    }
+    if (places<0) {
+        while (coeff && coeff%10==0) { coeff/=10; ++exp; }
+        places=exp<0 ? -exp : 0;
+    }
+    char digits[32];
+    int len=snprintf(digits,sizeof digits,"%" PRIu64,coeff);
+    int point=len+exp;
+    if (point<=0) append(builder,"0",1,site);
+    for (int i=0;i<point;++i) append(builder,i<len ? digits+i : "0",1,site);
+    if (places) append(builder,".",1,site);
+    for (int i=0;i<places;++i) {
+        int k=point+i;
+        append(builder,k>=0 && k<len ? digits+k : "0",1,site);
+    }
+}
