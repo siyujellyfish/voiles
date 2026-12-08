@@ -1,5 +1,7 @@
 """比對程式引數、原始位元組、UTF-8、路徑、程序退出與輸出。"""
 from pathlib import Path
+import os
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -11,6 +13,11 @@ def run(*args, cwd):
 
 with TemporaryDirectory() as temp:
     root = Path(temp)
+    drivers = root / "bin"
+    drivers.mkdir()
+    for name in ("cc", "as", "ld"):
+        (drivers / name).symlink_to(Path(shutil.which(name)).resolve())
+    os.environ["PATH"] = str(drivers)
     src = root / "main.voil"
     src.write_text("""fn main()->int{
 const root:str = arg(0)

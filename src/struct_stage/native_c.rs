@@ -130,7 +130,34 @@ impl Function<'_> {
                 } else {
                     format!("print_text({name},tmp,site)")
                 };
-                format!("({{ AUTO_TEXT tmp={source}; {op}; }})")
+                format!("({{ AUTO_TEXT tmp=NULL; tmp={source}; {op}; }})")
+            }
+            (name @ ("path_join" | "write_utf8" | "file_len" | "file_byte" | "process_run" | "write_bytes"),args) => {
+                let mut code=String::from("({ ");
+                for (i,arg) in args.iter().enumerate() {
+                    match arg {
+                        StandardArg::Int(n)=>write!(code,"int64_t a{i}={}; ",self.number(n)?),
+                        StandardArg::Read(n)=>write!(code,"AUTO_TEXT a{i}=retain(v{}); ",self.locals.get(n)?),
+                        StandardArg::Text(t)=>write!(code,"AUTO_TEXT a{i}=NULL; a{i}={}; ",self.text(t)?),
+                    }.ok()?;
+                }
+                let call=match name {
+                    "path_join"=>"join_text_path(a0,a1,site)".into(),
+                    "write_utf8"=>"write_data(a0,a1->data,a1->size,site)".into(),
+                    "file_len"=>"file_size(a0,site)".into(),
+                    "file_byte"=>"file_byte(a0,a1,site)".into(),
+                    "process_run"=>{
+                        let list=(0..args.len()).map(|i|format!("a{i}")).collect::<Vec<_>>().join(",");
+                        format!("run_process((Text*[]){{{list}}},{},site)",args.len())
+                    }
+                    _=>{
+                        let list=(1..args.len()).map(|i|format!("a{i}")).collect::<Vec<_>>().join(",");
+                        let values=if list.is_empty() {"NULL".into()} else {format!("(int64_t[]){{{list}}}")};
+                        format!("write_list(a0,{values},{},site)",args.len()-1)
+                    }
+                };
+                write!(code,"{call}; }})").ok()?;
+                code
             }
             _ => return None,
         })
@@ -335,9 +362,9 @@ impl Function<'_> {
                 c_literal(field)
             ),
             Number::Consume { target, from, .. } => format!(
-                "CHECK_VALUE(f{}(depth+1,site,v{}))",
-                self.functions.get(target)?,
-                self.locals.get(from)?
+                "({{ AUTO_NODE transferred=move_node(&v{}); CHECK_VALUE(f{}(depth+1,site,transferred)); }})",
+                self.locals.get(from)?,
+                self.functions.get(target)?
             ),
             Number::ParseInt(n) => format!("CHECK_VALUE(parse_int(v{},site))", self.locals.get(n)?),
             Number::TextLength(n) => format!("length(v{},site)", self.locals.get(n)?),
@@ -684,6 +711,7 @@ impl LinkedProgram {
         }
         if uses_text.get() {
             header.push_str(&unicode::runtime());
+            header.push_str(include_str!("native_os.c"));
         }
         if uses_collections {
             header.push_str(include_str!("native_collection.c"));
