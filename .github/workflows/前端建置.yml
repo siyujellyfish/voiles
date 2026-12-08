@@ -38,6 +38,8 @@ jobs:
           rustup run stable rustc --edition=2021 --crate-name voiles --extern voiles_core=target/p02/libvoiles_core.rlib -L dependency=target/p02 src/main.rs -o target/p02/voiles
           test -s target/p02/libvoiles_core.rlib
           test -x target/p02/voiles
+      - name: 重測免 rustc 的公開來源矩陣
+        run: python3 tools/核對免Rust廣域矩陣.py target/p02/voiles
 
   bootstrap:
     name: 詞法記號驅動的兩代重建
