@@ -29,28 +29,11 @@ mod unicode {
     }
 }
 
-// 欄位採數字識別碼；同一組具名純量欄位使用同一個 C 值佈局。
-fn field_id(name: &str) -> String {
-    let mut id = String::from("m");
-    for byte in name.bytes() {
-        write!(id, "{byte:02x}").unwrap();
-    }
-    id
-}
-
-fn shape<'a>(
-    fields: impl Iterator<Item = &'a str>,
-    shapes: &mut BTreeMap<Vec<String>, usize>,
-) -> usize {
-    let mut keys: Vec<_> = fields.map(field_id).collect();
-    keys.sort();
-    let next = shapes.len();
-    *shapes.entry(keys).or_insert(next)
-}
-
+#[derive(Clone)]
 struct Function<'a> {
     uses_text: &'a std::cell::Cell<bool>,
     guarded: bool,
+    max_steps: usize,
     functions: &'a BTreeMap<String, usize>,
     locals: BTreeMap<String, usize>,
 }
@@ -269,6 +252,39 @@ impl Function<'_> {
         }
     }
 
+    fn member(&self, value: &MemberValue) -> Option<String> {
+        Some(match value {
+            MemberValue::Text(s) => format!("text_node(text({},{},site),site)",c_literal(s),s.len()),
+            MemberValue::Integer(n) => format!("node(INTEGER,{},site)", self.number(n)?),
+            MemberValue::Boolean(n) => format!("node(BOOLEAN,{},site)", self.number(n)?),
+        })
+    }
+
+    fn method(&self, call: &MethodCall) -> Option<String> {
+        let mut inner=self.clone();
+        let owner=self.locals.get(&call.owner)?;
+        let mut code=String::from("({ ");
+        for (i, (_,n)) in call.arguments.iter().enumerate() {
+            writeln!(code,"int64_t actual{i}={};",self.number(n)?).ok()?;
+        }
+        for (i,(name,_)) in call.arguments.iter().enumerate() {
+            writeln!(code,"int64_t v{}=actual{i};",inner.local(name)).ok()?;
+        }
+        let depth_limit=crate::execution::ExecutionBudget::default().max_call_frames;
+        writeln!(code,"if(depth+1>={depth_limit}) fail(site,\"執行步數已耗盡\"); int64_t result=0;").ok()?;
+        for step in &call.steps {
+            writeln!(code,"{{ const char *site={}; if(++steps>{}) fail(site,\"執行步數已耗盡\"); result={};",
+                     c_literal(&step.site),self.max_steps,inner.number(&step.value)?).ok()?;
+            if let Some(field)=&step.write {
+                let tag=if step.boolean {"BOOLEAN"} else {"INTEGER"};
+                writeln!(code,"write_field(v{owner},{},node({tag},result,site),site);",c_literal(field)).ok()?;
+            }
+            code.push('}');
+        }
+        code.push_str("result; })");
+        Some(code)
+    }
+
     fn number(&self, n: &Number) -> Option<String> {
         Some(match n {
             Number::FromCollection(c) => self.collection_call(c)?,
@@ -306,15 +322,17 @@ impl Function<'_> {
                 self.offset(i)?,
                 self.offset(j)?
             ),
+            Number::Method(call) => self.method(call)?,
+            Number::MemberByte(n,field,i,j) => format!("CHECK_VALUE(field_byte(v{},{},{},{},site))",self.locals.get(n)?,c_literal(field),self.offset(i)?,self.offset(j)?),
             Number::Member {
                 owner,
                 field,
-                receiver: None,
+                receiver: _,
             }
             | Number::BoolMember(owner, field) => format!(
-                "CHECK_VALUE(read_field(v{}.{},site))",
+                "CHECK_VALUE(field_number(v{},{},site))",
                 self.locals.get(owner)?,
-                field_id(field)
+                c_literal(field)
             ),
             Number::Consume { target, from, .. } => format!(
                 "CHECK_VALUE(f{}(depth+1,site,v{}))",
@@ -393,7 +411,6 @@ impl LinkedProgram {
             .collect();
         let budget = crate::execution::ExecutionBudget::default();
         let mut header = String::from(include_str!("native_scalar.c"));
-        let mut shapes = BTreeMap::new();
         let uses_text = std::cell::Cell::new(false);
         let mut uses_collections = false;
         let mut prototypes = String::new();
@@ -402,6 +419,7 @@ impl LinkedProgram {
             let mut f = Function {
                 uses_text: &uses_text,
                 guarded,
+                max_steps,
                 functions: &functions,
                 locals: BTreeMap::new(),
             };
@@ -417,7 +435,7 @@ impl LinkedProgram {
                     uses_text.set(true);
                     "Text *"
                 }
-                ty if stored_type(ty) => {
+                ty if stored_type(ty) || self.graph.resolve_struct(first.module,ty).is_some() => {
                     uses_collections = true;
                     "Node *"
                 }
@@ -428,7 +446,6 @@ impl LinkedProgram {
                 functions.get(name)?
             );
             let mut nodes = BTreeSet::new();
-            let mut records = BTreeMap::new();
             let mut text_slots = BTreeSet::new();
             for p in &signature.params {
                 let id = f.local(&p.name);
@@ -439,27 +456,12 @@ impl LinkedProgram {
                         text_slots.insert(id);
                         write!(decl, ",Text *p{id}").ok()?;
                     }
-                    ty if stored_type(ty) => {
+                    ty if stored_type(ty) || self.graph.resolve_struct(first.module,ty).is_some() => {
                         uses_collections = true;
                         nodes.insert(id);
                         write!(decl, ",Node *p{id}").ok()?;
                     }
-                    name => {
-                        let (_, definition) = self.graph.resolve_struct(first.module, name)?;
-                        if !definition
-                            .fields
-                            .iter()
-                            .all(|p| matches!(p.ty.as_str(), "int" | "bool"))
-                        {
-                            return None;
-                        }
-                        let record = shape(
-                            definition.fields.iter().map(|p| p.name.as_str()),
-                            &mut shapes,
-                        );
-                        records.insert(id, record);
-                        write!(decl, ",Record{record} v{id}").ok()?;
-                    }
+                    _ => return None,
                 }
             }
             let parameters = f.locals.len();
@@ -480,15 +482,10 @@ impl LinkedProgram {
                         uses_collections = true;
                         nodes.insert(f.local(name));
                     }
-                    Action::Construct(name, fields, _) => {
-                        if fields
-                            .iter()
-                            .any(|field| field.kind == crate::mixed_struct_runtime::ScalarKind::Str)
-                        {
-                            return None;
-                        }
-                        let record = shape(fields.iter().map(|p| p.name.as_str()), &mut shapes);
-                        records.insert(f.local(name), record);
+                    Action::Construct(name,..) | Action::ReceiveObject {owner:name,..}
+                    | Action::RelocateObject {target:name,..} => {
+                        uses_collections = true;
+                        nodes.insert(f.local(name));
                     }
                     Action::StoreText { target, .. } => {
                         uses_text.set(true);
@@ -512,10 +509,6 @@ impl LinkedProgram {
                         "NULL".into()
                     };
                     writeln!(bodies, "AUTO_TEXT v{id}={init};").ok()?;
-                } else if let Some(record) = records.get(&id) {
-                    if id >= parameters {
-                        writeln!(bodies, "Record{record} v{id}={{0}};").ok()?;
-                    }
                 } else if id >= parameters {
                     writeln!(bodies, "int64_t v{id}=0;").ok()?;
                 }
@@ -541,51 +534,30 @@ impl LinkedProgram {
                 match &step.action {
                     Action::Construct(name, fields, supplied) => {
                         let id = f.locals.get(name)?;
-                        writeln!(bodies, "v{id}=(Record{}){{0}};", records.get(id)?).ok()?;
-                        for (field, value) in supplied {
-                            let value = match value {
-                                MemberValue::Integer(n) | MemberValue::Boolean(n) => f.number(n)?,
-                                _ => return None,
-                            };
-                            writeln!(bodies, "v{id}.{}=(Field){{{value},1}};", field_id(field))
-                                .ok()?;
+                        writeln!(bodies,"put_node(&v{id},node(RECORD,0,site));").ok()?;
+                        for (field,value) in supplied {
+                            writeln!(bodies,"write_field(v{id},{},{},site);",c_literal(field),f.member(value)?).ok()?;
                         }
-                        for field in fields
-                            .iter()
-                            .filter(|p| !supplied.iter().any(|(n, _)| n == &p.name))
-                        {
-                            let value = match &field.default {
-                                Some(ApprovedSeed::Int(n)) => *n,
-                                Some(ApprovedSeed::Bool(b)) => i64::from(*b),
-                                None => continue,
-                                _ => return None,
+                        for field in fields.iter().filter(|p| !supplied.iter().any(|(n,_)| n==&p.name)) {
+                            let value=match &field.default {
+                                Some(ApprovedSeed::Int(n))=>format!("node(INTEGER,(int64_t)UINT64_C({}),site)",*n as u64),
+                                Some(ApprovedSeed::Bool(b))=>format!("node(BOOLEAN,{},site)",u8::from(*b)),
+                                Some(ApprovedSeed::Str(t))=>format!("text_node(text({},{},site),site)",c_literal(t),t.len()),
+                                None=>continue,
+                                _=>return None,
                             };
-                            writeln!(
-                                bodies,
-                                "v{id}.{}=(Field){{(int64_t)UINT64_C({}),1}};",
-                                field_id(&field.name),
-                                value as u64
-                            )
-                            .ok()?;
+                            writeln!(bodies,"write_field(v{id},{},{value},site);",c_literal(&field.name)).ok()?;
                         }
                         continue;
                     }
-                    Action::WriteMember {
-                        owner,
-                        field,
-                        value,
-                        ..
-                    } => {
-                        let value = match value {
-                            MemberValue::Integer(n) | MemberValue::Boolean(n) => f.number(n)?,
-                            _ => return None,
-                        };
-                        writeln!(
-                            bodies,
-                            "v{}.{}=(Field){{{value},1}};",
-                            f.locals.get(owner)?,
-                            field_id(field)
-                        )
+                    Action::WriteMember {owner,field,value,..} =>
+                        writeln!(bodies,"write_field(v{},{},{},site);",f.locals.get(owner)?,c_literal(field),f.member(value)?),
+                    Action::ReturnObject(n)=>writeln!(bodies,"return move_node(&v{});",f.locals.get(n)?),
+                    Action::ReceiveObject{target,owner}=>writeln!(bodies,"put_node(&v{},CHECK_VALUE(f{}(depth+1,site)));",f.locals.get(owner)?,functions.get(target)?),
+                    Action::RelocateObject{source,target,moving}=>{
+                        let id=f.locals.get(source)?;
+                        let value=if *moving {format!("move_node(&v{id})")} else {format!("copy_record(v{id},site)")};
+                        writeln!(bodies,"put_node(&v{},{value});",f.locals.get(target)?)
                     }
                     Action::Select {
                         alias,
@@ -711,13 +683,6 @@ impl LinkedProgram {
         }
         if uses_collections {
             header.push_str(include_str!("native_collection.c"));
-        }
-        for (fields, id) in shapes {
-            header.push_str("typedef struct { ");
-            for field in fields {
-                write!(header, "Field {field}; ").ok()?;
-            }
-            writeln!(header, "}} Record{id};").ok()?;
         }
         header.push_str(&globals);
         header.push_str(&prototypes);

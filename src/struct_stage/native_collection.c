@@ -68,10 +68,30 @@ static Node *select_index(Node *v,int64_t i,const char *site) {
     if (!v || v->tag!=LIST || i<0 || (uint64_t)i>=v->size) { raise_fault(site,EVALUATION); return NULL; }
     return keep(v->items[i].value);
 }
+static Item *record_field(Node *v, const char *name) {
+    if (v && v->tag == RECORD)
+        for (size_t i=0; i<v->size; ++i)
+            if (!strcmp(v->items[i].name,name)) return &v->items[i];
+    return NULL;
+}
 static int64_t field_number(Node *v,const char *name,const char *site) {
-    if (v && v->tag==RECORD) for(size_t i=0;i<v->size;i++)
-        if (!strcmp(v->items[i].name,name)) return scalar(v->items[i].value,site);
-    return raise_fault(site,EVALUATION);
+    Item *field=record_field(v,name);
+    return field ? scalar(field->value,site) : raise_fault(site,EVALUATION);
+}
+static int64_t field_byte(Node *v,const char *name,int64_t i,int64_t j,const char *site) {
+    Item *field=record_field(v,name);
+    return field && field->value->tag==STRING ? byte_at(field->value->text,i,j,site) : raise_fault(site,EVALUATION);
+}
+static void write_field(Node *v,const char *name,Node *value,const char *site) {
+    Item *field=record_field(v,name);
+    if (field) put_node(&field->value,value);
+    else add_item(v,name,value,site);
+}
+static Node *copy_record(Node *v,const char *site) {
+    Node *copy=node(RECORD,0,site);
+    for (size_t i=0; i<v->size; ++i)
+        add_item(copy,v->items[i].name,keep(v->items[i].value),site);
+    return copy;
 }
 static int64_t pop_number(Node *v,const char *site) {
     if (!v || v->tag!=LIST || !v->size) return raise_fault(site,EVALUATION);

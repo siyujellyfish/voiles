@@ -33,9 +33,3 @@ static int64_t arithmetic(int64_t a, char op, int64_t b, const char *site) {
     }
     return raise_fault(site, EVALUATION);
 }
-
-typedef struct { int64_t value; int initialized; } Field;
-static int64_t read_field(Field field, const char *site) {
-    if (!field.initialized) return raise_fault(site, EVALUATION);
-    return field.value;
-}
