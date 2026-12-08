@@ -56,6 +56,9 @@ def measure(cli, source, expected, env):
     assert built == (0, "", ""), built
     actual = invoke([executable], env)
     assert actual == wanted, (actual, wanted)
+    packed = source.with_name("packed")
+    assert invoke([cli, "pack", source, "-o", packed], env) == (0, "", "")
+    assert invoke([packed], env) == wanted
     return "原生一致"
 
 

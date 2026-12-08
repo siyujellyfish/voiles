@@ -29,6 +29,24 @@ static int64_t arithmetic(int64_t a, char op, int64_t b, const char *site) {
         case '+': if (!__builtin_add_overflow(a,b,&result)) return result; break;
         case '-': if (!__builtin_sub_overflow(a,b,&result)) return result; break;
         case '*': if (!__builtin_mul_overflow(a,b,&result)) return result; break;
+        case 'F':
+        case '%': {
+            if (!b) break;
+            __int128 q=(__int128)a/b, r=(__int128)a%b;
+            if (r && ((r<0)!=(b<0))) { --q; r+=b; }
+            if (op=='%') return (int64_t)r;
+            if (q<=INT64_MAX && q>=INT64_MIN) return (int64_t)q;
+            break;
+        }
+        case '^':
+            if (b<0) break;
+            result=1;
+            while (b) {
+                if ((b&1) && __builtin_mul_overflow(result,a,&result)) return raise_fault(site,EVALUATION);
+                b/=2;
+                if (b && __builtin_mul_overflow(a,a,&a)) return raise_fault(site,EVALUATION);
+            }
+            return result;
         case '/': if (b && !(a == INT64_MIN && b == -1)) return a / b; break;
     }
     return raise_fault(site, EVALUATION);

@@ -351,8 +351,9 @@ impl Function<'_> {
             Number::TextCall(call) => self.invocation(call)?,
             Number::Constant(n) => format!("((int64_t)UINT64_C({}))", *n as u64),
             Number::Local(name) => format!("v{}", self.locals.get(name)?),
-            Number::Binary(a, op, b) if matches!(op, '+' | '-' | '*' | '/') => {
+            Number::Binary(a, op, b) if matches!(op, '+' | '-' | '*' | '/' | '÷' | '%' | '^') => {
                 let (a, b) = (self.number(a)?, self.number(b)?);
+                let op = if *op == '÷' { 'F' } else { *op };
                 format!("({{ int64_t left={a}; int64_t right={b}; CHECK_VALUE(arithmetic(left,'{op}',right,site)); }})")
             }
             Number::Decimal(a,op,b) => format!("({{ int64_t left={}; int64_t right={}; CHECK_VALUE(decimal_math(left,'{op}',right,site)); }})",self.number(a)?,self.number(b)?),
@@ -433,7 +434,7 @@ impl LinkedProgram {
                 .iter()
                 .find(|p| p.name == local_name)?;
             let ret = match signature.result_ty.as_str() {
-                "int" | "bool" | "float" => "int64_t",
+                "int" | "bool" | "float" | "none" => "int64_t",
                 "str" => {
                     uses_text.set(true);
                     "Text *"
