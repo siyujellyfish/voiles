@@ -19,10 +19,18 @@ fn body()->int{
     return host.seed_open() + bindings() + statement() + host.seed_close()
 }
 fn statement()->int{
-    if(host.at("return") != 0){
-        return host.seed_return() + returned_value() + host.seed_return_end()
+    if(host.at("with") != 0){
+        return host.seed_with()
     }else{
-        return host.seed_if() + condition() + body() + host.seed_else() + body() + host.seed_end()
+        if(host.at("try") != 0){
+            return host.seed_try()
+        }else{
+            if(host.at("return") != 0){
+                return host.seed_return() + returned_value() + host.seed_return_end()
+            }else{
+                return host.seed_if() + condition() + body() + host.seed_else() + body() + host.seed_end()
+            }
+        }
     }
 }
 fn returned_value()->int{

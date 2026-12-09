@@ -8,7 +8,7 @@ Linux 上執行 `sh tools/bootstrap-stage0.sh target/seed-cc`，即可從原始�
 
 種子的 C 後端可編譯 `bootstrap/digits.voil` 的整數欄位結構、具名建構與移交。自舉時會重新產生並連結這份數字核心，供來源編譯器解析十進位字面值。執行 `target/seed-cc/compiler build bootstrap/lexer/main.voil -o ./lexer` 可從同目錄的掃描器模組建出獨立詞法器。使用 `./lexer bootstrap/compiler.voil --compact` 輸出省略換行記號的位元組區間。移除 `--compact` 可保留頂層換行。
 
-`target/seed-cc/compiler` 提供種子子集的 `check`、`run`、`test`、`build`、`pack`。例如 `target/seed-cc/compiler run examples/入門/多檔/main.voil` 會輸出 42。run 與 test 以系統 cc 在暫存目錄建置，保留完整整數回傳值。具名匯入可從同一個相鄰模組匯入多個整數、布林或字串函式，直接 await 限無參數整數結果。
+`target/seed-cc/compiler` 提供種子子集的 `check`、`run`、`test`、`build`、`pack`。例如 `target/seed-cc/compiler run examples/入門/多檔/main.voil` 會輸出 42。run 與 test 以系統 cc 在暫存目錄建置，保留完整整數回傳值。具名匯入可從同一個相鄰模組匯入多個整數、布林或字串函式，直接 await 支援無參數或單一整數參數與整數結果。
 
 種子建置會交付 `lexer`、`compiler`、`voiles`、執行期標頭、Unicode 區間表和十進位、文字執行期原始碼。搬移種子時請保留整個輸出目錄。重建編譯器時，`lexer` 產生精簡記號，`compiler` 以 `--tokens` 讀入記號並從原始檔取出詞值。此路徑限自舉使用的單檔子集，允許 `import host`，不支援註解或跨檔匯入。記號檔只含分類與位元組位置，需與對應來源一起使用。
 

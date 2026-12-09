@@ -12,7 +12,7 @@ static int rust, host_imported;
 static FILE *out;
 static Names functions, calls, locals, mutable_slots;
 static Span pending_local;
-static struct { size_t ints, vars, constants, moves, text_moves, expired; } scope_base[192];
+static struct { size_t ints, vars, constants, moves, text_moves, expired, node_moves; } scope_base[192];
 
 static inline void error(const char *reason) {
     size_t line=1, column=1;
@@ -224,7 +224,15 @@ static inline int at(const char *token) { return starts(token); }
 static int seed_returns_bool;
 #include "decimal_input.h"
 #include "text_input.h"
+#include "containers.h"
 static inline void local_value(Span n) {
+    if(collection_kind(n)) {
+        if(collection_kind(n)!=1) error("需要整數清單");
+        size_t id=collection_slot(n,1);
+        expect("."); expect("pop"); expect("("); expect(")");
+        fprintf(out,"SEED_CHECK(pop_number(local_%zu,SEED_SITE))",id);
+        return;
+    }
     if(text_name(n)) {
         if(take(".")) {
             expect("to_int"); expect("("); expect(")");
@@ -318,7 +326,12 @@ static inline void checked_call(Span target,int boolean,int awaited) {
     append(boolean ? &seed_bool_calls : &calls,target);
     expect("(");
     SeedSignature *sig=signature_of(target);
-    if(sig) { multi_call(sig); return; }
+    if(!rust && !host_imported) fputs("SEED_CHECK(",out);
+    if(sig) {
+        multi_call(sig);
+        if(!host_imported) fputs(")",out);
+        return;
+    }
     if(boolean && rust) fputs("{\n",out);
     fputs("v_",out); write_span(target); fputs("(s, depth + 1",out);
     space();
@@ -340,7 +353,10 @@ static inline void checked_call(Span target,int boolean,int awaited) {
             Span arg=name();
             size_t id=local_index(arg);
             type=local_record_type(locals.items[id]);
-            if(text_name(arg) && take(".")) {
+            if(collection_kind(arg)) {
+                node_move(arg,1);
+                type=(Span){"list[int]",9};
+            } else if(text_name(arg) && take(".")) {
                 expect("move"); expect("("); expect(")");
                 text_id(arg);
                 type=(Span){"str",3};
@@ -362,6 +378,7 @@ static inline void checked_call(Span target,int boolean,int awaited) {
         expect(")");
     }
     fputs(rust ? ")?" : ")",out);
+    if(!rust && !host_imported) fputs(")",out);
     if(boolean && rust) fputs("\n}",out);
 }
 static inline void scalar_call(Span target,int boolean) {
@@ -369,6 +386,7 @@ static inline void scalar_call(Span target,int boolean) {
 }
 static inline void atom(void) {
     if(!rust && take("await")) {
+        if(selections.count) error("元素借用不能跨越等待");
         Span caller=functions.items[functions.count-1];
         if(!is(caller,"main") && !contains(&async_functions,caller))
             error("直接等待限 main 或 async 函式");
@@ -382,7 +400,13 @@ static inline void atom(void) {
     Span n=name();
     if(!rust && (is(n,"len") || is(n,"stdout")) && starts("(") && uses_text) {
         expect("(");
-        size_t id=text_id(name());
+        Span value=name();
+        if(is(n,"len") && collection_kind(value)) {
+            fprintf(out,"((int64_t)local_%zu->size)",collection_slot(value,0));
+            expect(")");
+            return;
+        }
+        size_t id=text_id(value);
         expect(")");
         fprintf(out,is(n,"len") ? "length(local_%zu,SEED_SITE)" : "print_text(stdout,local_%zu,SEED_SITE)",id);
     } else if(is(n,"host")) {
@@ -417,12 +441,19 @@ static inline void begin_function(void) {
     Span parameter={0}, param_type={0};
     if(!take(")")) {
         if(shared_text.count) error("共享字串子集僅支援無參數函式");
-        if(asynchronous) error("種子僅支援無參數直接等待");
         if(is(n,"main")) error("main 不接受參數");
         parameter=name(); expect(":");
+        if(asynchronous && !at("int")) error("直接等待引數需要 int");
         if(!rust && take("float")) { decimal_signature(n,parameter); return; }
-        if(take("list")) { list_signature(n,parameter); return; }
-        if(!rust && take("str")) {
+        if(take("list")) {
+            const char *saved=cursor;
+            expect("["); expect("int"); expect("]");
+            if(at(",")) { cursor=saved; list_signature(n,parameter); return; }
+            if(rust) error("清單參數需要原生輸出");
+            uses_nodes=uses_text=1;
+            param_type=(Span){"list[int]",9};
+            append(&integer_lists,parameter);
+        } else if(!rust && take("str")) {
             uses_text=1;
             param_type=(Span){"str",3};
             append(&text_locals,parameter);
@@ -431,6 +462,7 @@ static inline void begin_function(void) {
             if(rust || !record_type(param_type)) error("未支援的參數型別");
             append(&record_bindings,parameter); append(&binding_types,param_type);
         }
+        if(asynchronous && at(",")) error("直接等待限單一參數");
         if(!rust && at(",")) { multi_signature(n,parameter,param_type); return; }
         append(&parameters,parameter);
         append(&parameter_types,param_type); expect(")");
@@ -451,12 +483,14 @@ static inline void begin_function(void) {
     fputs(rust ? "(s: &mut Machine, depth: usize" : "(SeedMachine *s, unsigned depth",out);
     if(parameter.n) {
         if(rust) { fputs(", v_",out); write_span(parameter); fputs(": i64",out); }
+        else if(is(param_type,"list[int]")) fputs(", Node *argument_0",out);
         else if(is(param_type,"str")) fputs(", Text *argument_0",out);
         else if(param_type.n) fprintf(out,", SeedRecord%zu local_0",(size_t)(record_type(param_type)-records));
         else fputs(", int64_t local_0",out);
     }
     fputs(rust ? (seed_returns_bool ? ") -> Result<bool,Fault> {\ns.enter(depth)?;\n" : ") -> R {\ns.enter(depth)?;\n")
                : ") {\nseed_enter(s, depth);\n",out);
+    if(is(param_type,"list[int]")) fputs("AUTO_NODE local_0=argument_0;\n",out);
     if(is(param_type,"str")) fputs("AUTO_TEXT local_0=argument_0;\n",out);
 }
 static inline void check_slot(const char *local) {
@@ -503,6 +537,7 @@ static unsigned nesting;
 static int implicit_body[192], continuation;
 static inline void begin_body(void) {
     if(nesting==192) error("種子解析巢狀過深");
+    scope_base[nesting].node_moves=moved_nodes.count;
     scope_base[nesting].moves=moved_records.count;
     scope_base[nesting].text_moves=moved_text.count;
     scope_base[nesting].expired=invalid_aliases.count;
@@ -520,6 +555,7 @@ static inline void end_body(void) {
     if(!nesting) error("種子區塊邊界錯誤");
     --nesting; locals.count=scope_base[nesting].ints; bool_vars.count=scope_base[nesting].vars;
     bool_consts.count=scope_base[nesting].constants; moved_records.count=scope_base[nesting].moves;
+    moved_nodes.count=scope_base[nesting].node_moves;
     moved_text.count=scope_base[nesting].text_moves;
     if(!loop_depth) invalid_aliases.count=scope_base[nesting].expired;
     if(!implicit_body[nesting]) expect("}");

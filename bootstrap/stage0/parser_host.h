@@ -6,6 +6,8 @@ static int64_t parser_dispatch(void *context,const char *op,const char *arg) {
     if(!strcmp(op,"at_simple_local")) return at_bool_binding() || at_record_binding() || at_decimal_binding() || at_text_binding() || at_native_statement();
     if(!strcmp(op,"at_bool_value")) return at_boolean_condition();
     if(!strcmp(op,"simple_local")) { native_simple(); }
+    else if(!strcmp(op,"seed_with")) { if(!native_with()) error("元素借用區塊缺少返回"); }
+    else if(!strcmp(op,"seed_try")) { if(!native_try()) error("例外處理缺少回傳"); }
     else if(!strcmp(op,"seed_record")) seed_record();
     else if(!strcmp(op,"seed_bool_result")) boolean_result();
     else if(!strcmp(op,"seed_bool_branch")) boolean_branch();

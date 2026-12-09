@@ -14,7 +14,7 @@ work=$(mktemp -d "$out/.build-XXXXXX") || { rmdir "$out"; exit 1; }
 cleanup() {
     status=$?
     rm -rf -- "$work"
-    if [ "$status" != 0 ]; then rm -f -- "$out/native_decimal.c" "$out/native_text.c" "$out/seed_tables.h"; rmdir -- "$out" || :; fi
+    if [ "$status" != 0 ]; then rm -f -- "$out/native_collection.c" "$out/native_scalar.c" "$out/native_decimal.c" "$out/native_text.c" "$out/seed_tables.h"; rmdir -- "$out" || :; fi
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
@@ -66,7 +66,7 @@ cmp "$work/compiler" "$work/rebuilt/compiler"
 cmp "$work/from-compiler.rs" "$work/from-seed.rs"
 cc -std=c11 -O2 -Wall -Wextra -Werror "$src/text_tables.c" -o "$work/text_tables"
 "$work/text_tables" < "$root/src/grapheme_data.rs" > "$out/seed_tables.h"
-cp "$root/src/struct_stage/native_decimal.c" "$root/src/struct_stage/native_text.c" "$out/"
+cp "$root/src/struct_stage/native_collection.c" "$root/src/struct_stage/native_scalar.c" "$root/src/struct_stage/native_decimal.c" "$root/src/struct_stage/native_text.c" "$out/"
 cp "$src/seed_runtime.h" "$out/seed_runtime.h"
 mv "$work/rebuilt/compiler" "$out/compiler" || { rm -f -- "$out/seed_runtime.h"; exit 1; }
 mv "$work/2/voiles" "$out/voiles" || { rm -f -- "$out/compiler" "$out/seed_runtime.h"; exit 1; }

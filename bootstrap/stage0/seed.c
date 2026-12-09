@@ -14,7 +14,9 @@ static void body(void) {
         else if(at_bool_binding()) bool_binding();
         else { begin_local(); sum("init"); end_local(); }
     }
-    if(at("return")) {
+    if(!rust && at("with")) { if(!native_with()) error("元素借用區塊缺少返回"); }
+    else if(!rust && at("try")) { if(!native_try()) error("例外處理缺少回傳"); }
+    else if(at("return")) {
         begin_return();
         if(seed_returns_bool) boolean_result(); else sum("result");
         end_return();

@@ -824,10 +824,18 @@ Ok(s.native_action("open")?.checked_add(v_native_bindings(s, depth + 1)?).ok_or(
 }
 fn v_native_statement(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
+if s.at("with")? != 0i64 {
+Ok(s.native_action("with")?)
+} else {
+if s.at("try")? != 0i64 {
+Ok(s.native_action("try")?)
+} else {
 if s.at("return")? != 0i64 {
 Ok(s.native_action("return")?.checked_add(v_native_returned_value(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.native_action("return_end")?).ok_or(Fault::Overflow)?)
 } else {
 Ok(s.native_action("if")?.checked_add(v_native_condition(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(v_native_body(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.native_action("else")?).ok_or(Fault::Overflow)?.checked_add(v_native_body(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.native_action("end")?).ok_or(Fault::Overflow)?)
+}
+}
 }
 }
 fn v_native_returned_value(s: &mut Machine, depth: usize) -> R {

@@ -34,7 +34,7 @@ static void skip_block(void) {
 static int has_continuation(void) {
     const char *saved=cursor;
     skip_block();
-    if(take("else")) skip_block();
+    if(take("else") || take("except")) skip_block();
     int more=!at("}");
     cursor=saved;
     return more;
@@ -42,7 +42,8 @@ static int has_continuation(void) {
 
 static int at_native_statement(void) {
     if(rust) return 0;
-    if(at("if")) return has_continuation();
+    if(at("if") || at("try") || at("with")) return has_continuation();
+    if(at_collection_binding() || collection_kind(peek_word())) return 1;
     if(at("for") || at("while")) return 1;
     Span n=peek_word();
     if(!contains(&locals,n)) return 0;
@@ -93,6 +94,41 @@ static void native_assignment(void) {
 
 static void native_simple(void);
 static int flow_block(void);
+static unsigned handler_count, active_handler;
+static void set_handler(unsigned handler) {
+    active_handler=handler;
+    fputs("\n#undef PROPAGATE\n",out);
+    if(handler) fprintf(out,"#define PROPAGATE goto handle_%u\n",handler);
+    else fputs("#define PROPAGATE return 0\n",out);
+}
+
+static int native_try(void) {
+    expect("try");
+    unsigned outer=active_handler, handler=++handler_count;
+    fputs("{\n",out);
+    set_handler(handler);
+    int body_returns=flow_block();
+    set_handler(outer);
+    expect("except");
+    Span kind=name();
+    if(!is(kind,"TypeConversationError") && !is(kind,"EvaluationError")) error("未知例外類別");
+    fprintf(out,"goto done_%u; handle_%u: { if(fault_kind!=%s) { PROPAGATE; }\n",handler,handler,
+            is(kind,"EvaluationError")?"EVALUATION":"CONVERSION");
+    size_t base=locals.count;
+    if(take("as")) {
+        Span n=name();
+        if(contains(&locals,n) || bool_name(n)) error("重複例外綁定");
+        uses_text=1;
+        append(&locals,n); append(&text_locals,n);
+        fprintf(out,"AUTO_TEXT local_%zu=text(fault_message(),strlen(fault_message()),SEED_SITE);\n",base);
+    }
+    fputs("fault_site=NULL;\n",out);
+    int handler_returns=flow_block();
+    locals.count=base;
+    fprintf(out,"} done_%u: ; }\n",handler);
+    return body_returns && handler_returns;
+}
+
 static void flow_if(void) {
     expect("if"); expect("(");
     fputs("{\n",out);
@@ -111,6 +147,14 @@ static int flow_block(void) {
     size_t previous_moves=moved_text.count;
     begin_body();
     while(!at("}")) {
+        if(at("with")) {
+            if(native_with()) { exits=1; break; }
+            continue;
+        }
+        if(at("try")) {
+            if(native_try()) { exits=1; break; }
+            continue;
+        }
         if(at("if")) { flow_if(); continue; }
         if(loop_depth && (at("break") || at("continue"))) {
             if(take("break")) { exits=1; fputs("break;\n",out); }
@@ -129,7 +173,12 @@ static int flow_block(void) {
     if(moved_text.count!=previous_moves || moved_records.count!=scope_base[nesting-1].moves)
         error("迴圈不允許跨迭代移交");
     size_t expired=invalid_aliases.count;
+    size_t moves=moved_nodes.count;
     end_body();
+    if(!exits || loop_depth) {
+        for(size_t i=moved_nodes.count;i<moves;i++)
+            if(declaration_in(&locals,moved_nodes.items[i])) error("容器移交後仍有可達路徑");
+    }
     invalid_aliases.count=expired;
     return exits;
 }
@@ -168,7 +217,11 @@ static void native_loop(void) {
 }
 
 static void native_simple(void) {
-    if(at("if")) flow_if();
+    if(at("with")) native_with();
+    else if(at_collection_binding()) collection_binding();
+    else if(collection_kind(peek_word())) collection_method();
+    else if(at("try")) native_try();
+    else if(at("if")) flow_if();
     else if(at("while") || at("for")) native_loop();
     else if(at_text_binding()) text_binding();
     else if(at_decimal_binding()) decimal_binding();
