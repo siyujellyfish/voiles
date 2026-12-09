@@ -126,7 +126,7 @@ impl Machine {
     fn enter(&mut self, depth: usize) -> Result<(), Fault> {
         self.parser_depth = depth;
         self.steps += 1;
-        if depth >= 192 || self.steps > 500_000 {
+        if depth >= 192 || self.steps > 650_000 {
             return Err(Fault::Limit);
         }
         Ok(())
