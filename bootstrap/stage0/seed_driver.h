@@ -76,6 +76,19 @@ int main(int argc,char **argv) {
     rust=!strcmp(argv[1],"emit-rust");
     out=tmpfile(); if(!out) {perror("tmpfile");return 1;}
     int entry=!rust && !digits && parse_imported_entry();
+    if(!entry && !rust && at("share")) {
+        uses_text=1;
+        while(take("share")) {
+            Span n=name();
+            if(contains(&shared_text,n)) error("重複共享字串");
+            expect(":"); expect("str"); expect("=");
+            size_t id=shared_text.count;
+            fprintf(out,"static Text *local_%zu;\nstatic void init_%zu(void) {local_%zu=",id,id,id);
+            text_literal(0);
+            fputs(";}\n",out);
+            append(&shared_text,n); append(&text_locals,n); append(&mutable_slots,n);
+        }
+    }
     if(!entry) parse_program();
     for(size_t i=0;i<awaited_calls.count;i++)
         if(!contains(&async_functions,awaited_calls.items[i])) error("等待需要 async 函式");
@@ -91,12 +104,16 @@ int main(int argc,char **argv) {
         size_t j=0;
         while(j<unary_functions.count && !same(unary_functions.items[j],unary_calls.items[i])) ++j;
         if(j==unary_functions.count) error("實參數量不符");
+        if(!rust && named_arguments.items[i].n && !same(named_arguments.items[i],parameters.items[j]))
+            error("未知具名參數");
         Span expected=parameter_types.items[j], actual=argument_types.items[i];
         if(expected.n!=actual.n || (expected.n && !same(expected,actual))) error("實參型別不符");
     }
+    for(size_t i=0;i<read_calls.count;i++)
+        if(contains(&consuming,read_calls.items[i])) error("需要明確移交字串");
     for(size_t i=0;i<calls.count;i++) if(contains(&decimal_functions,calls.items[i])) error("需要 float 呼叫位置");
     for(size_t i=0;i<nullary_calls.count;i++)
-        if(contains(&unary_functions,nullary_calls.items[i])) error("實參數量不符");
+        if(contains(&unary_functions,nullary_calls.items[i]) || signature_of(nullary_calls.items[i])) error("實參數量不符");
     int module=list_functions.count && !contains(&functions,(Span){"main",4});
     if(!module && !contains(&functions,(Span){"main",4})) error("缺少 main");
     for(size_t i=0;i<list_functions.count;i++) if(contains(&calls,list_functions.items[i])) error("清單函式不可當作整數呼叫");
@@ -130,13 +147,17 @@ int main(int argc,char **argv) {
         emit_record_types(stdout);
         for(size_t i=0;i<functions.count;i++) {
             if(contains(&list_functions,functions.items[i])) continue;
-            fputs("static int64_t v_",stdout);
+            fputs(contains(&text_results,functions.items[i])?"static Text *v_":"static int64_t v_",stdout);
             fwrite(functions.items[i].p,1,functions.items[i].n,stdout);
             fputs("(SeedMachine *, unsigned",stdout);
+            SeedSignature *sig=signature_of(functions.items[i]);
+            if(sig) for(size_t j=0;j<sig->types.count;j++)
+                fputs(is(sig->types.items[j],"str")?", Text *":", int64_t",stdout);
             if(contains(&decimal_functions,functions.items[i])) fputs(", int64_t, int64_t",stdout);
             for(size_t j=0;j<unary_functions.count;j++) if(same(unary_functions.items[j],functions.items[i])) {
                 SeedRecord *r=record_type(parameter_types.items[j]);
-                if(r) printf(", SeedRecord%zu",(size_t)(r-records)); else fputs(", int64_t",stdout);
+                if(is(parameter_types.items[j],"str")) fputs(", Text *",stdout);
+                else if(r) printf(", SeedRecord%zu",(size_t)(r-records)); else fputs(", int64_t",stdout);
                 break;
             }
             puts(");");
@@ -148,13 +169,26 @@ int main(int argc,char **argv) {
     if(!check && !rust) {
         if(host_imported) puts("int64_t voiles_seed_entry(SeedMachine *s) { return v_main(s,0); }");
         else if(digits) puts("int64_t voiles_digits_main(SeedMachine *s) { return v_main(s,0); }");
-        else if(!entry && !module && uses_text)
-            puts("int main(int argc,char **argv) { arg_count=argc-1; arg_values=argv+1; SeedMachine s={0}; return seed_result(v_main(&s,0)); }");
+        else if(!entry && !module && uses_text) {
+            puts("int main(int argc,char **argv) { arg_count=argc-1; arg_values=argv+1; SeedMachine s={0};");
+            for(size_t i=0;i<shared_text.count;i++) printf("init_%zu();\n",i);
+            puts("int64_t value=v_main(&s,0);");
+            for(size_t i=shared_text.count;i>0;i--) printf("release(&local_%zu);\n",i-1);
+            puts("return seed_result(value); }");
+        }
         else if(!entry && !module) puts("int main(void) { SeedMachine s={0}; return seed_result(v_main(&s,0)); }");
     }
     int failed=fflush(stdout)!=0;
     release_record_types();
+    free(imported_symbols.items); free(imported_aliases.items);
     free(mutable_slots.items);
+    for(size_t i=0;i<signature_count;i++) {
+        free(signatures[i].names.items); free(signatures[i].types.items);
+    }
+    free(signatures); free(multi_parameters.items);
+    free(text_results.items); free(parameters.items); free(consuming.items);
+    free(read_calls.items); free(named_arguments.items);
+    free(shared_text.items); free(aliases.items); free(owners.items); free(invalid_aliases.items);
     free(text_locals.items); free(moved_text.items);
     free(decimal_functions.items); free(decimal_locals.items);
     free(tokens); free(module_data); free(list_results.items); free(list_flags);

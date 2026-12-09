@@ -534,3 +534,36 @@ done
 python=$(command -v python3)
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對M7十進位.py" "$cli"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對M7格式化.py" "$cli"
+
+# README 的多檔詞數統計專案須在乾淨種子中通過各入口。
+project=$root/examples/詞數統計
+env -i PATH=/missing "$cli" check "$project/main.voil"
+env -i PATH="$work/bin" "$cli" test "$project"
+printf '3\n0\n' > "$work/report"
+env -i PATH="$work/bin" "$cli" run "$project/main.voil" -- "$project/sample.txt" > "$work/actual"
+cmp "$work/report" "$work/actual"
+printf '3\n' > "$work/report"
+for mode in build pack; do
+    env -i PATH="$work/bin" "$cli" "$mode" "$project/main.voil" -o "$work/words-$mode"
+    env -i PATH=/missing "$work/words-$mode" "$project/sample.txt" > "$work/actual"
+    cmp "$work/report" "$work/actual"
+done
+cat > "$work/borrow.voil" <<'SOURCE'
+fn pick(a:str,index:int,b:str)->str{ return b[index] }
+fn main()->int{
+    var owner:str=pick(b="甲*",index=1,a="乙")
+    const alias:str=owner.borrow()
+    var value:int=0
+    while(value==0){
+        value=alias[0][0]
+        owner="新"
+        break
+    }
+    return value
+}
+SOURCE
+env -i PATH="$work/bin" "$cli" run "$work/borrow.voil" > "$work/actual"
+test "$(cat "$work/actual")" = 42
+sed 's/break/continue/' "$work/borrow.voil" > "$work/repeat.voil"
+if "$cli" check "$work/repeat.voil" 2>"$work/err"; then exit 1; fi
+grep -q '失效的借用' "$work/err"

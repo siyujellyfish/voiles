@@ -12,7 +12,7 @@ static int rust, host_imported;
 static FILE *out;
 static Names functions, calls, locals, mutable_slots;
 static Span pending_local;
-static struct { size_t ints, vars, constants, moves; } scope_base[192];
+static struct { size_t ints, vars, constants, moves, text_moves, expired; } scope_base[192];
 
 static inline void error(const char *reason) {
     size_t line=1, column=1;
@@ -302,32 +302,54 @@ static inline void end_local(void) {
     append(&locals,pending_local);
 }
 static Names unary_functions, unary_calls, nullary_calls, seed_bool_functions, seed_bool_calls;
-static Span imported_symbol, imported_alias;
+static Names imported_symbols, imported_aliases;
 static size_t imported_count;
 static Names async_functions, awaited_calls, immediate_calls;
+#include "arguments.h"
 static inline void checked_call(Span target,int boolean,int awaited) {
-    if(imported_alias.n) {
-        if(same(target,imported_alias)) target=imported_symbol;
+    if(imported_count) {
+        size_t slot=0;
+        while(slot<imported_aliases.count && !same(target,imported_aliases.items[slot])) ++slot;
+        if(slot<imported_aliases.count) target=imported_symbols.items[slot];
         else for(size_t i=0;i<imported_count;i++)
             if(same(functions.items[i],target)) error("不可直接呼叫未匯入的模組函式");
     }
     append(awaited ? &awaited_calls : &immediate_calls,target);
     append(boolean ? &seed_bool_calls : &calls,target);
     expect("(");
+    SeedSignature *sig=signature_of(target);
+    if(sig) { multi_call(sig); return; }
     if(boolean && rust) fputs("{\n",out);
     fputs("v_",out); write_span(target); fputs("(s, depth + 1",out);
     space();
     if(take(")")) append(&nullary_calls,target);
     else {
+        size_t call_index=unary_calls.count;
         append(&unary_calls,target);
+        append(&argument_types,(Span){0});
+        append(&named_arguments,rust ? (Span){0} : argument_label());
         fputs(", ",out);
         Span type={0};
+        space();
         if(digit(*cursor)) integer_literal();
-        else {
+        else if(!rust && (at("\"") || contains(&text_results,peek_word()))) {
+            uses_text=1;
+            type=(Span){"str",3};
+            text_expression();
+        } else {
             Span arg=name();
             size_t id=local_index(arg);
             type=local_record_type(locals.items[id]);
-            if(type.n && starts(".")) {
+            if(text_name(arg) && take(".")) {
+                expect("move"); expect("("); expect(")");
+                text_id(arg);
+                type=(Span){"str",3};
+                transfer_text(id);
+            } else if(text_name(arg) && starts(")")) {
+                append(&read_calls,target);
+                type=(Span){"str",3};
+                fprintf(out,"retain(local_%zu)",text_id(arg));
+            } else if(type.n && starts(".")) {
                 const char *saved=cursor;
                 expect(".");
                 if(take("move")) {
@@ -336,7 +358,7 @@ static inline void checked_call(Span target,int boolean,int awaited) {
                 } else { cursor=saved; local_value(arg); type=(Span){0}; }
             } else local_value(arg);
         }
-        append(&argument_types,type);
+        argument_types.items[call_index]=type;
         expect(")");
     }
     fputs(rust ? ")?" : ")",out);
@@ -350,6 +372,8 @@ static inline void atom(void) {
         Span caller=functions.items[functions.count-1];
         if(!is(caller,"main") && !contains(&async_functions,caller))
             error("直接等待限 main 或 async 函式");
+        for(size_t i=0;i<aliases.count;i++)
+            if(declaration_in(&locals,aliases.items[i])) append(&invalid_aliases,aliases.items[i]);
         checked_call(name(),0,1);
         return;
     }
@@ -369,54 +393,71 @@ static inline void atom(void) {
         if(arity) string_literal(); else if(!rust) fputs("NULL",out);
         expect(")"); fputs(rust?")?":")",out);
     } else if(!starts("(")) local_value(n);
-    else scalar_call(n,0);
+    else {
+        if(contains(&text_results,n)) error("字串結果不可當作整數");
+        scalar_call(n,0);
+    }
 }
 
 static inline int at_end(void) { space(); return !*cursor; }
 static inline void import_host(void) { expect("import"); expect("host"); host_imported=1; }
 #include "list_body.h"
 static inline void begin_function(void) {
-    decimal_result=0;
+    decimal_result=text_result=0;
     int asynchronous=!rust && take("async");
     expect("fn"); Span n=name();
     if(asynchronous) {
         if(is(n,"main")) error("main 必須是同步入口");
         append(&async_functions,n);
     }
-    if (same(imported_alias,n) || record_type(n) || contains(&functions,n)) error("重複函式");
+    if ((imported_count && contains(&imported_aliases,n)) || record_type(n) || contains(&functions,n)) error("重複函式");
     append(&functions,n);
     locals.count=0;
     expect("(");
     Span parameter={0}, param_type={0};
     if(!take(")")) {
+        if(shared_text.count) error("共享字串子集僅支援無參數函式");
         if(asynchronous) error("種子僅支援無參數直接等待");
         if(is(n,"main")) error("main 不接受參數");
         parameter=name(); expect(":");
         if(!rust && take("float")) { decimal_signature(n,parameter); return; }
         if(take("list")) { list_signature(n,parameter); return; }
-        if(!take("int")) {
+        if(!rust && take("str")) {
+            uses_text=1;
+            param_type=(Span){"str",3};
+            append(&text_locals,parameter);
+        } else if(!take("int")) {
             param_type=name();
             if(rust || !record_type(param_type)) error("未支援的參數型別");
             append(&record_bindings,parameter); append(&binding_types,param_type);
         }
+        if(!rust && at(",")) { multi_signature(n,parameter,param_type); return; }
+        append(&parameters,parameter);
         append(&parameter_types,param_type); expect(")");
         append(&locals,parameter); append(&unary_functions,n);
     }
+    for(size_t i=0;i<shared_text.count;i++) append(&locals,shared_text.items[i]);
     expect("->"); seed_returns_bool=take("bool");
     if(seed_returns_bool) {
         if(asynchronous) error("種子僅支援整數等待結果");
         if(is(n,"main")) error("main 必須返回 int");
         append(&seed_bool_functions,n);
+    } else if(!rust && take("str")) {
+        if(is(n,"main") || asynchronous) error("需要整數入口");
+        text_result=uses_text=1;
+        append(&text_results,n);
     } else expect("int");
-    fputs(rust?"fn v_":"static int64_t v_",out); write_span(n);
+    fputs(rust?"fn v_":text_result?"static Text *v_":"static int64_t v_",out); write_span(n);
     fputs(rust ? "(s: &mut Machine, depth: usize" : "(SeedMachine *s, unsigned depth",out);
     if(parameter.n) {
         if(rust) { fputs(", v_",out); write_span(parameter); fputs(": i64",out); }
+        else if(is(param_type,"str")) fputs(", Text *argument_0",out);
         else if(param_type.n) fprintf(out,", SeedRecord%zu local_0",(size_t)(record_type(param_type)-records));
         else fputs(", int64_t local_0",out);
     }
     fputs(rust ? (seed_returns_bool ? ") -> Result<bool,Fault> {\ns.enter(depth)?;\n" : ") -> R {\ns.enter(depth)?;\n")
                : ") {\nseed_enter(s, depth);\n",out);
+    if(is(param_type,"str")) fputs("AUTO_TEXT local_0=argument_0;\n",out);
 }
 static inline void check_slot(const char *local) {
     if(!local || (strcmp(local,"left") && strcmp(local,"right") && strcmp(local,"result") && strcmp(local,"init")))
@@ -425,6 +466,13 @@ static inline void check_slot(const char *local) {
 #include "native_integer.h"
 static inline void term(const char *local) {
     check_slot(local);
+    if(text_result && !strcmp(local,"result")) {
+        fputs("Text *result=",out);
+        text_expression();
+        if(!at("}")) error("字串返回值後需要結束區塊");
+        fputs(";\n",out);
+        return;
+    }
     if(decimal_result && !strcmp(local,"result")) {
         fputs("int64_t result=",out);
         decimal_expression(); fputs(";\n",out);
@@ -452,11 +500,17 @@ static inline void additive_term(const char *local) {
 }
 static const char *comparison_op[192];
 static unsigned nesting;
+static int implicit_body[192], continuation;
 static inline void begin_body(void) {
     if(nesting==192) error("種子解析巢狀過深");
     scope_base[nesting].moves=moved_records.count;
+    scope_base[nesting].text_moves=moved_text.count;
+    scope_base[nesting].expired=invalid_aliases.count;
     scope_base[nesting].ints=locals.count; scope_base[nesting].vars=bool_vars.count;
-    scope_base[nesting].constants=bool_consts.count; comparison_op[nesting++]=NULL; expect("{");
+    scope_base[nesting].constants=bool_consts.count; comparison_op[nesting]=NULL;
+    implicit_body[nesting++]=continuation;
+    if(!continuation) expect("{");
+    continuation=0;
     if(element) {
         scope_base[nesting-1].constants=0;
         list_statements(0);
@@ -465,7 +519,11 @@ static inline void begin_body(void) {
 static inline void end_body(void) {
     if(!nesting) error("種子區塊邊界錯誤");
     --nesting; locals.count=scope_base[nesting].ints; bool_vars.count=scope_base[nesting].vars;
-    bool_consts.count=scope_base[nesting].constants; moved_records.count=scope_base[nesting].moves; expect("}");
+    bool_consts.count=scope_base[nesting].constants; moved_records.count=scope_base[nesting].moves;
+    moved_text.count=scope_base[nesting].text_moves;
+    if(!loop_depth) invalid_aliases.count=scope_base[nesting].expired;
+    if(!implicit_body[nesting]) expect("}");
+    else if(!at("}")) error("條件延續缺少區塊結尾");
 }
 static inline void begin_return(void) { expect("return"); if(rust) fputs("Ok(",out); }
 static inline void end_return(void) { fputs(rust?")\n":"return result;\n",out); }
@@ -593,6 +651,12 @@ static inline void branch(void) {
     if(rust) fputs(" {\n",out);
     else fprintf(out,"if (left %s right) {\n",comparison_op[nesting-1]);
 }
-static inline void alternative(void) {expect("else"); fputs("} else {\n",out);}
+static inline void alternative(void) {
+    if(!take("else")) {
+        if(rust || at("}")) error("條件分支缺少返回值");
+        continuation=1;
+    }
+    fputs("} else {\n",out);
+}
 static inline void close_block(void) { fputs("}\n",out); }
 #include "native_statements.h"
