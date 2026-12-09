@@ -289,7 +289,16 @@ static inline void end_local(void) {
     append(&locals,pending_local);
 }
 static Names unary_functions, unary_calls, nullary_calls, seed_bool_functions, seed_bool_calls;
-static inline void scalar_call(Span target,int boolean) {
+static Span imported_symbol, imported_alias;
+static size_t imported_count;
+static Names async_functions, awaited_calls, immediate_calls;
+static inline void checked_call(Span target,int boolean,int awaited) {
+    if(imported_alias.n) {
+        if(same(target,imported_alias)) target=imported_symbol;
+        else for(size_t i=0;i<imported_count;i++)
+            if(same(functions.items[i],target)) error("不可直接呼叫未匯入的模組函式");
+    }
+    append(awaited ? &awaited_calls : &immediate_calls,target);
     append(boolean ? &seed_bool_calls : &calls,target);
     expect("(");
     if(boolean && rust) fputs("{\n",out);
@@ -320,7 +329,17 @@ static inline void scalar_call(Span target,int boolean) {
     fputs(rust ? ")?" : ")",out);
     if(boolean && rust) fputs("\n}",out);
 }
+static inline void scalar_call(Span target,int boolean) {
+    checked_call(target,boolean,0);
+}
 static inline void atom(void) {
+    if(!rust && take("await")) {
+        Span caller=functions.items[functions.count-1];
+        if(!is(caller,"main") && !contains(&async_functions,caller))
+            error("直接等待限 main 或 async 函式");
+        checked_call(name(),0,1);
+        return;
+    }
     space();
     if(digit(*cursor)) { integer_literal(); return; }
     Span n=name();
@@ -341,13 +360,19 @@ static inline void import_host(void) { expect("import"); expect("host"); host_im
 static int seed_returns_bool;
 #include "list_body.h"
 static inline void begin_function(void) {
+    int asynchronous=!rust && take("async");
     expect("fn"); Span n=name();
-    if (record_type(n) || contains(&functions,n)) error("重複函式");
+    if(asynchronous) {
+        if(is(n,"main")) error("main 必須是同步入口");
+        append(&async_functions,n);
+    }
+    if (same(imported_alias,n) || record_type(n) || contains(&functions,n)) error("重複函式");
     append(&functions,n);
     locals.count=0;
     expect("(");
     Span parameter={0}, param_type={0};
     if(!take(")")) {
+        if(asynchronous) error("種子僅支援無參數直接等待");
         if(is(n,"main")) error("main 不接受參數");
         parameter=name(); expect(":");
         if(take("list")) { list_signature(n,parameter); return; }
@@ -361,6 +386,7 @@ static inline void begin_function(void) {
     }
     expect("->"); seed_returns_bool=take("bool");
     if(seed_returns_bool) {
+        if(asynchronous) error("種子僅支援整數等待結果");
         if(is(n,"main")) error("main 必須返回 int");
         append(&seed_bool_functions,n);
     } else expect("int");
@@ -378,19 +404,28 @@ static inline void check_slot(const char *local) {
     if(!local || (strcmp(local,"left") && strcmp(local,"right") && strcmp(local,"result") && strcmp(local,"init")))
         error("無效種子暫存名稱");
 }
+#include "native_integer.h"
 static inline void term(const char *local) {
     check_slot(local);
     if(element && !strcmp(local,"result")) { list_result(); return; }
-    if(!rust) fprintf(out,"int64_t %s = ",local);
-    atom(); if(!rust) fputs(";\n",out);
+    if(rust) { atom(); return; }
+    fprintf(out,"int64_t %s; {\n",local);
+    native_product(0);
+    fprintf(out,"%s = operand_0; }\n",local);
 }
 static inline void additive_term(const char *local) {
     check_slot(local);
     int subtract=at("-");
     expect(subtract ? "-" : "+");
-    if(rust) fputs(subtract ? ".checked_sub(" : ".checked_add(",out);
-    else fprintf(out,"%s = seed_%s(%s, ",local,subtract ? "sub" : "add",local);
-    atom(); fputs(rust?").ok_or(Fault::Overflow)?":");\n",out);
+    if(rust) {
+        fputs(subtract ? ".checked_sub(" : ".checked_add(",out);
+        atom();
+        fputs(").ok_or(Fault::Overflow)?",out);
+    } else {
+        fputs("{\n",out);
+        native_product(0);
+        fprintf(out,"%s = seed_%s(%s,operand_0); }\n",local,subtract?"sub":"add",local);
+    }
 }
 static const char *comparison_op[192];
 static unsigned nesting;
