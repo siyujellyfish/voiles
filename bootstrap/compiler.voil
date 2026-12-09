@@ -1,7 +1,11 @@
 import host
 
 fn main()->int{
-    return imports() + declarations() + host.finish_names()
+    if(host.native_target() != 0){
+        return native_program()
+    }else{
+        return imports() + declarations() + host.finish_names()
+    }
 }
 
 fn imports()->int{
@@ -794,4 +798,87 @@ fn one_argument()->int{
             }
         }
     }
+}
+
+fn native_program()->int{
+    if(host.at("import") != 0){
+        return host.native_action("import") + native_declarations()
+    }else{
+        return native_declarations()
+    }
+}
+fn native_declarations()->int{
+    if(host.at_end() != 0){
+        return 0
+    }else{
+        if(host.at("struct") != 0){
+            return host.native_action("record") + native_declarations()
+        }else{return host.native_action("function") + native_body() + host.native_action("end") + native_declarations()}
+    }
+}
+fn native_body()->int{
+    return host.native_action("open") + native_bindings() + native_statement() + host.native_action("close")
+}
+fn native_statement()->int{
+    if(host.at("return") != 0){
+        return host.native_action("return") + native_returned_value() + host.native_action("return_end")
+    }else{
+        return host.native_action("if") + native_condition() + native_body() + host.native_action("else") + native_body() + host.native_action("end")
+    }
+}
+fn native_returned_value()->int{
+    if(host.is_bool_return() != 0){
+        return host.native_action("bool_result")
+    }else{return host.native_term("result") + native_result_tail()}
+}
+fn native_condition()->int{
+    if(host.at_bool_value() != 0){
+        return host.native_action("bool_branch")
+    }else{
+        return host.native_term("left") + native_left_tail() + host.native_action("compare") + host.native_term("right") + native_right_tail() + host.native_action("branch")
+    }
+}
+fn native_left_tail()->int{
+    if(host.at("+") + host.at("-") != 0){
+        return host.native_add("left") + native_left_tail()
+    }else{
+        return 0
+    }
+}
+fn native_right_tail()->int{
+    if(host.at("+") + host.at("-") != 0){
+        return host.native_add("right") + native_right_tail()
+    }else{
+        return 0
+    }
+}
+fn native_result_tail()->int{
+    if(host.at("+") + host.at("-") != 0){
+        return host.native_add("result") + native_result_tail()
+    }else{
+        return 0
+    }
+}
+
+fn native_bindings()->int{
+    if(host.at_simple_local() != 0){
+        return host.simple_local() + native_bindings()
+    }else{return native_int_bindings()}
+}
+fn native_int_bindings()->int{
+    if(host.at("var") != 0){
+        return native_binding() + native_bindings()
+    }else{
+        if(host.at("const") != 0){
+            return native_binding() + native_bindings()
+        }else{return 0}
+    }
+}
+fn native_binding()->int{
+    return host.native_action("local") + host.native_term("init") + native_init_tail() + host.native_action("local_end")
+}
+fn native_init_tail()->int{
+    if(host.at("+") + host.at("-") != 0){
+        return host.native_add("init") + native_init_tail()
+    }else{return 0}
 }

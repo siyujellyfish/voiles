@@ -1,4 +1,8 @@
 /* 自舉內部宿主名稱及其字串實參數。 */
+HOST(native_target, 0)
+HOST(native_action, 1)
+HOST(native_term, 1)
+HOST(native_add, 1)
 HOST(argument, 0)
 HOST(at, 1)
 HOST(at_bool_group_or_call, 0)

@@ -35,8 +35,7 @@ cmp "$work/1/voiles" "$work/2/voiles"
 link_compiler() {
     dir=$1
     (cd "$dir" &&
-        cc -std=c11 -O2 -Wall -Wextra -Werror -I"$src" -Dvoiles_seed_entry=voiles_native_parser -c parser.c -o parser.o &&
-        cc -std=c11 -O2 -Wall -Wextra -Werror -DVOILES_SEED_DIGITS -I"$src" compiler.c digits.c parser.o "$src/compiler_host.c" -o compiler)
+        cc -std=c11 -O2 -Wall -Wextra -Werror -DVOILES_SEED_DIGITS -I"$src" compiler.c digits.c "$src/compiler_host.c" -o compiler)
 }
 cp "$work/2/parser.c" "$work/parser.c"
 link_compiler "$work"

@@ -1,6 +1,10 @@
 fn v_main(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
+if s.native_target()? != 0i64 {
+Ok(v_native_program(s, depth + 1)?)
+} else {
 Ok(v_imports(s, depth + 1)?.checked_add(v_declarations(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.finish_names()?).ok_or(Fault::Overflow)?)
+}
 }
 fn v_imports(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
@@ -792,5 +796,109 @@ Ok(s.str_literal_argument()?)
 Ok(s.argument()?.checked_add(s.emit(", ")?).ok_or(Fault::Overflow)?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?)
 }
 }
+}
+}
+fn v_native_program(s: &mut Machine, depth: usize) -> R {
+s.enter(depth)?;
+if s.at("import")? != 0i64 {
+Ok(s.native_action("import")?.checked_add(v_native_declarations(s, depth + 1)?).ok_or(Fault::Overflow)?)
+} else {
+Ok(v_native_declarations(s, depth + 1)?)
+}
+}
+fn v_native_declarations(s: &mut Machine, depth: usize) -> R {
+s.enter(depth)?;
+if s.at_end()? != 0i64 {
+Ok(0i64)
+} else {
+if s.at("struct")? != 0i64 {
+Ok(s.native_action("record")?.checked_add(v_native_declarations(s, depth + 1)?).ok_or(Fault::Overflow)?)
+} else {
+Ok(s.native_action("function")?.checked_add(v_native_body(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.native_action("end")?).ok_or(Fault::Overflow)?.checked_add(v_native_declarations(s, depth + 1)?).ok_or(Fault::Overflow)?)
+}
+}
+}
+fn v_native_body(s: &mut Machine, depth: usize) -> R {
+s.enter(depth)?;
+Ok(s.native_action("open")?.checked_add(v_native_bindings(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(v_native_statement(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.native_action("close")?).ok_or(Fault::Overflow)?)
+}
+fn v_native_statement(s: &mut Machine, depth: usize) -> R {
+s.enter(depth)?;
+if s.at("return")? != 0i64 {
+Ok(s.native_action("return")?.checked_add(v_native_returned_value(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.native_action("return_end")?).ok_or(Fault::Overflow)?)
+} else {
+Ok(s.native_action("if")?.checked_add(v_native_condition(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(v_native_body(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.native_action("else")?).ok_or(Fault::Overflow)?.checked_add(v_native_body(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.native_action("end")?).ok_or(Fault::Overflow)?)
+}
+}
+fn v_native_returned_value(s: &mut Machine, depth: usize) -> R {
+s.enter(depth)?;
+if s.is_bool_return()? != 0i64 {
+Ok(s.native_action("bool_result")?)
+} else {
+Ok(s.native_term("result")?.checked_add(v_native_result_tail(s, depth + 1)?).ok_or(Fault::Overflow)?)
+}
+}
+fn v_native_condition(s: &mut Machine, depth: usize) -> R {
+s.enter(depth)?;
+if s.at_bool_value()? != 0i64 {
+Ok(s.native_action("bool_branch")?)
+} else {
+Ok(s.native_term("left")?.checked_add(v_native_left_tail(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.native_action("compare")?).ok_or(Fault::Overflow)?.checked_add(s.native_term("right")?).ok_or(Fault::Overflow)?.checked_add(v_native_right_tail(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.native_action("branch")?).ok_or(Fault::Overflow)?)
+}
+}
+fn v_native_left_tail(s: &mut Machine, depth: usize) -> R {
+s.enter(depth)?;
+if s.at("+")?.checked_add(s.at("-")?).ok_or(Fault::Overflow)? != 0i64 {
+Ok(s.native_add("left")?.checked_add(v_native_left_tail(s, depth + 1)?).ok_or(Fault::Overflow)?)
+} else {
+Ok(0i64)
+}
+}
+fn v_native_right_tail(s: &mut Machine, depth: usize) -> R {
+s.enter(depth)?;
+if s.at("+")?.checked_add(s.at("-")?).ok_or(Fault::Overflow)? != 0i64 {
+Ok(s.native_add("right")?.checked_add(v_native_right_tail(s, depth + 1)?).ok_or(Fault::Overflow)?)
+} else {
+Ok(0i64)
+}
+}
+fn v_native_result_tail(s: &mut Machine, depth: usize) -> R {
+s.enter(depth)?;
+if s.at("+")?.checked_add(s.at("-")?).ok_or(Fault::Overflow)? != 0i64 {
+Ok(s.native_add("result")?.checked_add(v_native_result_tail(s, depth + 1)?).ok_or(Fault::Overflow)?)
+} else {
+Ok(0i64)
+}
+}
+fn v_native_bindings(s: &mut Machine, depth: usize) -> R {
+s.enter(depth)?;
+if s.at_simple_local()? != 0i64 {
+Ok(s.simple_local()?.checked_add(v_native_bindings(s, depth + 1)?).ok_or(Fault::Overflow)?)
+} else {
+Ok(v_native_int_bindings(s, depth + 1)?)
+}
+}
+fn v_native_int_bindings(s: &mut Machine, depth: usize) -> R {
+s.enter(depth)?;
+if s.at("var")? != 0i64 {
+Ok(v_native_binding(s, depth + 1)?.checked_add(v_native_bindings(s, depth + 1)?).ok_or(Fault::Overflow)?)
+} else {
+if s.at("const")? != 0i64 {
+Ok(v_native_binding(s, depth + 1)?.checked_add(v_native_bindings(s, depth + 1)?).ok_or(Fault::Overflow)?)
+} else {
+Ok(0i64)
+}
+}
+}
+fn v_native_binding(s: &mut Machine, depth: usize) -> R {
+s.enter(depth)?;
+Ok(s.native_action("local")?.checked_add(s.native_term("init")?).ok_or(Fault::Overflow)?.checked_add(v_native_init_tail(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.native_action("local_end")?).ok_or(Fault::Overflow)?)
+}
+fn v_native_init_tail(s: &mut Machine, depth: usize) -> R {
+s.enter(depth)?;
+if s.at("+")?.checked_add(s.at("-")?).ok_or(Fault::Overflow)? != 0i64 {
+Ok(s.native_add("init")?.checked_add(v_native_init_tail(s, depth + 1)?).ok_or(Fault::Overflow)?)
+} else {
+Ok(0i64)
 }
 }
