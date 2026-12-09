@@ -1,6 +1,9 @@
 #ifndef VOILES_SEED_RUNTIME_H
 #define VOILES_SEED_RUNTIME_H
 
+#ifndef SEED_SITE
+#define SEED_SITE "voiles"
+#endif
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,7 +24,7 @@ static inline void seed_enter(SeedMachine *machine, unsigned depth) {
 static inline int64_t seed_add(int64_t left, int64_t right) {
     if ((right > 0 && left > INT64_MAX - right) ||
         (right < 0 && left < INT64_MIN - right)) {
-        fputs("自舉編譯整數溢位\n", stderr);
+        fputs(SEED_SITE ": 自舉編譯整數溢位\n", stderr);
         exit(1);
     }
     return left + right;
@@ -30,7 +33,7 @@ static inline int64_t seed_add(int64_t left, int64_t right) {
 static inline int64_t seed_sub(int64_t left, int64_t right) {
     if ((right > 0 && left < INT64_MIN + right) ||
         (right < 0 && left > INT64_MAX + right)) {
-        fputs("自舉編譯整數溢位\n", stderr);
+        fputs(SEED_SITE ": 自舉編譯整數溢位\n", stderr);
         exit(1);
     }
     return left - right;
@@ -45,7 +48,7 @@ static inline int64_t seed_index(SeedInts input,int64_t index) {
 
 static inline int64_t seed_div(int64_t a,int64_t b) {
     if(!b || (a==INT64_MIN && b==-1)) {
-        fputs("自舉編譯整數除法錯誤\n",stderr);
+        fputs(SEED_SITE ": 自舉編譯整數除法錯誤\n",stderr);
         exit(1);
     }
     return a/b;
@@ -53,7 +56,7 @@ static inline int64_t seed_div(int64_t a,int64_t b) {
 
 static inline int64_t seed_mul(int64_t a,int64_t b) {
     int64_t result;
-    if(__builtin_mul_overflow(a,b,&result)) { fputs("自舉編譯整數溢位\n",stderr); exit(1); }
+    if(__builtin_mul_overflow(a,b,&result)) { fputs(SEED_SITE ": 自舉編譯整數溢位\n",stderr); exit(1); }
     return result;
 }
 
@@ -70,7 +73,7 @@ static inline int64_t seed_mod(int64_t a,int64_t b) {
 }
 
 static inline int64_t seed_pow(int64_t a,int64_t b) {
-    if(b<0) { fputs("整數指數不可為負數\n",stderr); exit(1); }
+    if(b<0) { fputs(SEED_SITE ": 整數指數不可為負數\n",stderr); exit(1); }
     int64_t result=1;
     while(b) {
         if(b&1) result=seed_mul(result,a);

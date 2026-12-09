@@ -7,8 +7,10 @@ static void sum(const char *slot) {
 }
 static void body(void) {
     begin_body();
-    while(at_bool_binding() || at("var") || at("const")) {
-        if(at_record_binding()) record_binding();
+    while(at_bool_binding() || at("var") || at("const") || at_native_statement()) {
+        if(!rust) { native_simple(); continue; }
+        if(at_text_binding()) text_binding(); else if(at_decimal_binding()) decimal_binding();
+        else if(at_record_binding()) record_binding();
         else if(at_bool_binding()) bool_binding();
         else { begin_local(); sum("init"); end_local(); }
     }
