@@ -6,6 +6,9 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 # 只交付建置所需原始碼，將受比對的舊種子留在測試端。
 mkdir -p "$work/source/tools" "$work/source/bootstrap" "$work/bin"
+mkdir -p "$work/source/src/struct_stage"
+cp "$root/src/grapheme_data.rs" "$work/source/src/"
+cp "$root/src/struct_stage/native_decimal.c" "$root/src/struct_stage/native_text.c" "$work/source/src/struct_stage/"
 cp "$root/VERSION" "$work/source/"
 cp -R "$root/bootstrap/lexer" "$root/bootstrap/stage0" "$work/source/bootstrap/"
 cp "$root/bootstrap/compiler.voil" "$root/bootstrap/digits.voil" "$work/source/bootstrap/"
@@ -526,3 +529,8 @@ for body in 'async fn leaf()->int{return 42} fn main()->int{return leaf()}' 'fn 
     printf '%s\n' "$body" > "$work/project/bad.voil"
     if "$cli" check "$work/project/bad.voil" 2>"$work/err"; then exit 1; fi
 done
+
+# 在無 rustc 的 PATH 下重用公開四入口驗收，包含原生與靜態封裝。
+python=$(command -v python3)
+env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對M7十進位.py" "$cli"
+env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對M7格式化.py" "$cli"

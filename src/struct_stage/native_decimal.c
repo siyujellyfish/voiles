@@ -9,7 +9,7 @@ typedef __int128 DecimalSigned;
 
 static int decimal_zero(int64_t v) { return v==0 || v==DEC_NEG_ZERO; }
 static int decimal_infinite(int64_t v) { return v==DEC_INF || v==-DEC_INF; }
-static int decimal_unequal(int64_t a,int64_t b) {
+static inline int decimal_unequal(int64_t a,int64_t b) {
     return a==DEC_NAN || b==DEC_NAN || (a!=b && !(decimal_zero(a) && decimal_zero(b)));
 }
 static int64_t decimal_negate(int64_t v) {
@@ -45,7 +45,7 @@ static int64_t decimal_round(DecimalMagnitude n,int exp,int sticky,int negative,
     int64_t encoded=(int64_t)(exp+398)*DEC_RADIX+coeff;
     return negative ? -encoded : encoded;
 }
-static int64_t decimal_math(int64_t a,char op,int64_t b,const char *site) {
+static inline int64_t decimal_math(int64_t a,char op,int64_t b,const char *site) {
     if (op=='~') return decimal_negate(b);
     if (a==DEC_NAN || b==DEC_NAN) return DEC_NAN;
     if (op=='-') { b=decimal_negate(b); op='+'; }

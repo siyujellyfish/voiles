@@ -94,6 +94,7 @@ int main(int argc,char **argv) {
         Span expected=parameter_types.items[j], actual=argument_types.items[i];
         if(expected.n!=actual.n || (expected.n && !same(expected,actual))) error("實參型別不符");
     }
+    for(size_t i=0;i<calls.count;i++) if(contains(&decimal_functions,calls.items[i])) error("需要 float 呼叫位置");
     for(size_t i=0;i<nullary_calls.count;i++)
         if(contains(&unary_functions,nullary_calls.items[i])) error("實參數量不符");
     int module=list_functions.count && !contains(&functions,(Span){"main",4});
@@ -108,13 +109,31 @@ int main(int argc,char **argv) {
     if(check && (module || host_imported)) error("需要可執行的一般入口");
     if(fflush(out) || fseek(out,0,SEEK_SET)) error("無法完成種子輸出");
     if(!check && !rust) {
+        if(!host_imported && !digits) {
+            fputs("#define SEED_SITE \"",stdout);
+            for(const unsigned char *p=(const unsigned char *)file;*p;p++) printf("\\%03o",*p);
+            puts("\"");
+        }
         puts("#include \"seed_runtime.h\"");
+        if(uses_decimal || uses_text) {
+            puts("#include <inttypes.h>");
+            puts("static void fail(const char *site,const char *reason) { fprintf(stderr, \"%s: %s\\n\",site,reason); exit(1); }");
+            puts("#define raise_fault(site,kind) (fail(SEED_SITE,\"運算失敗\"),INT64_C(0))");
+            puts("#include \"native_decimal.c\"");
+            if(uses_text) {
+                puts("static const char *fault_site;");
+                puts("#include \"seed_tables.h\"");
+                puts("#include \"native_text.c\"");
+            }
+            puts("#undef raise_fault");
+        }
         emit_record_types(stdout);
         for(size_t i=0;i<functions.count;i++) {
             if(contains(&list_functions,functions.items[i])) continue;
             fputs("static int64_t v_",stdout);
             fwrite(functions.items[i].p,1,functions.items[i].n,stdout);
             fputs("(SeedMachine *, unsigned",stdout);
+            if(contains(&decimal_functions,functions.items[i])) fputs(", int64_t, int64_t",stdout);
             for(size_t j=0;j<unary_functions.count;j++) if(same(unary_functions.items[j],functions.items[i])) {
                 SeedRecord *r=record_type(parameter_types.items[j]);
                 if(r) printf(", SeedRecord%zu",(size_t)(r-records)); else fputs(", int64_t",stdout);
@@ -129,10 +148,15 @@ int main(int argc,char **argv) {
     if(!check && !rust) {
         if(host_imported) puts("int64_t voiles_seed_entry(SeedMachine *s) { return v_main(s,0); }");
         else if(digits) puts("int64_t voiles_digits_main(SeedMachine *s) { return v_main(s,0); }");
+        else if(!entry && !module && uses_text)
+            puts("int main(int argc,char **argv) { arg_count=argc-1; arg_values=argv+1; SeedMachine s={0}; return seed_result(v_main(&s,0)); }");
         else if(!entry && !module) puts("int main(void) { SeedMachine s={0}; return seed_result(v_main(&s,0)); }");
     }
     int failed=fflush(stdout)!=0;
     release_record_types();
+    free(mutable_slots.items);
+    free(text_locals.items); free(moved_text.items);
+    free(decimal_functions.items); free(decimal_locals.items);
     free(tokens); free(module_data); free(list_results.items); free(list_flags);
     free(list_functions.items); free(writable_ints.items);
     free(unary_functions.items); free(unary_calls.items); free(nullary_calls.items);

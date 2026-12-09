@@ -10,7 +10,7 @@ typedef struct { Span *items; size_t count, capacity; } Names;
 static const char *file, *source, *cursor;
 static int rust, host_imported;
 static FILE *out;
-static Names functions, calls, locals;
+static Names functions, calls, locals, mutable_slots;
 static Span pending_local;
 static struct { size_t ints, vars, constants, moves; } scope_base[192];
 
@@ -220,7 +220,19 @@ static inline void integer_literal(void) {
     fprintf(out,rust ? "%" PRIu64 "i64" : "INT64_C(%" PRIu64 ")",v);
 }
 
+static inline int at(const char *token) { return starts(token); }
+static int seed_returns_bool;
+#include "decimal_input.h"
+#include "text_input.h"
 static inline void local_value(Span n) {
+    if(text_name(n)) {
+        if(take(".")) {
+            expect("to_int"); expect("("); expect(")");
+            fprintf(out,"parse_int(local_%zu,SEED_SITE)",text_id(n));
+        } else text_byte(n);
+        return;
+    }
+    if(decimal_name(n)) error("float 不可作為 int");
     for(size_t i=0;i<locals.count;i++) {
         if(same(locals.items[i],n)) {
             SeedRecord *r=record_type(local_record_type(locals.items[i]));
@@ -277,6 +289,7 @@ static inline void begin_local(void) {
     int mutable=take("var");
     if(!mutable) expect("const");
     pending_local=name();
+    if(mutable && !rust) append(&mutable_slots,pending_local);
     if(bool_name(pending_local) || contains(&locals,pending_local)) error("重複區域名稱");
     expect(":"); expect("int"); expect("=");
     if(rust) {
@@ -343,7 +356,12 @@ static inline void atom(void) {
     space();
     if(digit(*cursor)) { integer_literal(); return; }
     Span n=name();
-    if(is(n,"host")) {
+    if(!rust && (is(n,"len") || is(n,"stdout")) && starts("(") && uses_text) {
+        expect("(");
+        size_t id=text_id(name());
+        expect(")");
+        fprintf(out,is(n,"len") ? "length(local_%zu,SEED_SITE)" : "print_text(stdout,local_%zu,SEED_SITE)",id);
+    } else if(is(n,"host")) {
         if(!host_imported) error("缺少 import host");
         expect("."); n=name(); int arity=host_arity(n); expect("(");
         fputs(rust?"s.":"s->host(s->context,\"",out); write_span(n);
@@ -354,12 +372,11 @@ static inline void atom(void) {
     else scalar_call(n,0);
 }
 
-static inline int at(const char *token) { return starts(token); }
 static inline int at_end(void) { space(); return !*cursor; }
 static inline void import_host(void) { expect("import"); expect("host"); host_imported=1; }
-static int seed_returns_bool;
 #include "list_body.h"
 static inline void begin_function(void) {
+    decimal_result=0;
     int asynchronous=!rust && take("async");
     expect("fn"); Span n=name();
     if(asynchronous) {
@@ -375,6 +392,7 @@ static inline void begin_function(void) {
         if(asynchronous) error("種子僅支援無參數直接等待");
         if(is(n,"main")) error("main 不接受參數");
         parameter=name(); expect(":");
+        if(!rust && take("float")) { decimal_signature(n,parameter); return; }
         if(take("list")) { list_signature(n,parameter); return; }
         if(!take("int")) {
             param_type=name();
@@ -407,6 +425,11 @@ static inline void check_slot(const char *local) {
 #include "native_integer.h"
 static inline void term(const char *local) {
     check_slot(local);
+    if(decimal_result && !strcmp(local,"result")) {
+        fputs("int64_t result=",out);
+        decimal_expression(); fputs(";\n",out);
+        return;
+    }
     if(element && !strcmp(local,"result")) { list_result(); return; }
     if(rust) { atom(); return; }
     fprintf(out,"int64_t %s; {\n",local);
@@ -473,7 +496,7 @@ static inline int at_boolean_group(void) {
 }
 static inline int at_boolean_condition(void) {
     Span n=peek_word();
-    if(at_boolean_group() || at("not") || at("true") || at("false") || bool_name(n)) return 1;
+    if(decimal_operand() || at_boolean_group() || at("not") || at("true") || at("false") || bool_name(n)) return 1;
     if(!n.n) return 0;
     const char *saved=cursor;
     cursor=n.p+n.n;
@@ -515,6 +538,11 @@ static inline void condition_operand(void) {
         boolean_expression(); expect(")");
         fputs(rust ? ")" : "grouped = done || part; } part = grouped;\n",out);
         --condition_depth;
+    } else if(decimal_operand()) {
+        fputs("int64_t lhs=",out);
+        decimal_expression(); expect("!=");
+        fputs("; part=decimal_unequal(lhs,",out);
+        decimal_expression(); fputs(");\n",out);
     } else if(at_boolean_condition()) {
         if(!rust) fputs("part = ",out);
         boolean_operand();
@@ -567,3 +595,4 @@ static inline void branch(void) {
 }
 static inline void alternative(void) {expect("else"); fputs("} else {\n",out);}
 static inline void close_block(void) { fputs("}\n",out); }
+#include "native_statements.h"

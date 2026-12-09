@@ -10,7 +10,7 @@ Linux 上執行 `sh tools/bootstrap-stage0.sh target/seed-cc`，即可從原始�
 
 `target/seed-cc/compiler` 提供種子子集的 `check`、`run`、`test`、`build`、`pack`。例如 `target/seed-cc/compiler run examples/入門/多檔/main.voil` 會輸出 42。run 與 test 以系統 cc 在暫存目錄建置，保留完整整數回傳值。具名匯入限單一純量模組的一個函式，直接 await 限無參數整數結果。
 
-種子建置會交付 `lexer`、`compiler`、`voiles` 與執行期標頭。重建編譯器時，`lexer` 產生精簡記號，`compiler` 以 `--tokens` 讀入記號並從原始檔取出詞值。此路徑限自舉使用的單檔子集，允許 `import host`，不支援註解或跨檔匯入。記號檔只含分類與位元組位置，需與對應來源一起使用。
+種子建置會交付 `lexer`、`compiler`、`voiles`、執行期標頭、Unicode 區間表和十進位、文字執行期原始碼。搬移種子時請保留整個輸出目錄。重建編譯器時，`lexer` 產生精簡記號，`compiler` 以 `--tokens` 讀入記號並從原始檔取出詞值。此路徑限自舉使用的單檔子集，允許 `import host`，不支援註解或跨檔匯入。記號檔只含分類與位元組位置，需與對應來源一起使用。
 
 以下命令從儲存庫根目錄執行，完整 CLI 目前需要系統 cc 與 stable Rust。bootstrap 工具會建立新的輸出目錄。
 
