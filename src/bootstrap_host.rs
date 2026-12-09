@@ -126,7 +126,7 @@ impl Machine {
     fn enter(&mut self, depth: usize) -> Result<(), Fault> {
         self.parser_depth = depth;
         self.steps += 1;
-        if depth >= 192 || self.steps > 500_000 {
+        if depth >= 192 || self.steps > 650_000 {
             return Err(Fault::Limit);
         }
         Ok(())
@@ -148,6 +148,12 @@ impl Machine {
         })
     }
     fn at(&self, text: &str) -> R { Ok(i64::from(self.matched_width(text) != 0)) }
+    fn native_target(&self) -> R { Ok(0) }
+    fn native_action(&self, _: &str) -> R {
+        Err(Fault::Syntax("原生發射動作需要 C 宿主".into()))
+    }
+    fn native_term(&self, slot: &str) -> R { self.native_action(slot) }
+    fn native_add(&self, slot: &str) -> R { self.native_action(slot) }
     fn at_end(&self) -> R { Ok(i64::from(matches!(self.token(), TokenKind::End))) }
     fn at_integer(&self) -> R { Ok(i64::from(matches!(self.token(), TokenKind::Integer(_)))) }
     fn at_bool_binding(&self) -> R {
@@ -2512,7 +2518,7 @@ impl Machine {
             return Err(Fault::Syntax("預期自舉宿主函式".into()));
         };
         if self.module.is_some() { return Err(Fault::Syntax("一般模組不能使用自舉宿主".into())); }
-        if !matches!(name.as_str(), "mark_bool_return" | "is_bool_return" | "at_bool_group_or_call" | "bool_call" | "at_simple_local" | "simple_local" | "at_bool_value" | "bool_value" | "at" | "at_end" | "at_integer" | "at_call" | "at_module_call" | "at_field" | "at_field_write" | "at_list_local" | "at_nested_list_local" | "at_nested_dict_local" | "at_dict_local" | "at_dict_borrow" | "at_len" | "at_list_append" | "at_list_pop" | "at_dict_set" | "expect" |
+        if !matches!(name.as_str(), "native_target" | "native_action" | "native_term" | "native_add" | "mark_bool_return" | "is_bool_return" | "at_bool_group_or_call" | "bool_call" | "at_simple_local" | "simple_local" | "at_bool_value" | "bool_value" | "at" | "at_end" | "at_integer" | "at_call" | "at_module_call" | "at_field" | "at_field_write" | "at_list_local" | "at_nested_list_local" | "at_nested_dict_local" | "at_dict_local" | "at_dict_borrow" | "at_len" | "at_list_append" | "at_list_pop" | "at_dict_set" | "expect" |
                     "emit" | "name" | "function" | "parameter" | "parameter_type" | "value" |
                     "finish_function" | "call" | "argument" | "finish_call" |
                     "at_typed_int_call" | "typed_int_call" |

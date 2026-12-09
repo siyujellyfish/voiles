@@ -4,14 +4,24 @@
 #include "native_build.h"
 #include "seed_runtime.h"
 #include "parser_host.h"
-extern int64_t voiles_native_parser(SeedMachine *);
 extern int64_t voiles_seed_entry(SeedMachine *);
 
 
 static int returns_bool;
 
 static int64_t dispatch(void *context,const char *op,const char *arg) {
-    (void)context;
+    if(!strcmp(op,"native_target")) return !rust;
+    if(!rust) {
+        if(!strcmp(op,"native_action")) {
+            char action[64];
+            if(!arg || snprintf(action,sizeof action,"seed_%s",arg)>=(int)sizeof action)
+                error("未知原生發射動作");
+            return parser_dispatch(context,action,NULL);
+        }
+        if(!strcmp(op,"native_term")) { term(arg); return 0; }
+        if(!strcmp(op,"native_add")) { additive_term(arg); return 0; }
+        return parser_dispatch(context,op,arg);
+    }
     if(!strcmp(op,"at")) return at(arg);
     if(!strcmp(op,"at_end")) return at_end();
     static struct {size_t ints, vars, constants;} bases[192];
@@ -112,8 +122,8 @@ static int64_t dispatch(void *context,const char *op,const char *arg) {
 }
 
 static void parse_program(void) {
-    SeedMachine s={.host=rust ? dispatch : parser_dispatch};
-    int64_t status=rust ? voiles_seed_entry(&s) : voiles_native_parser(&s);
+    SeedMachine s={.host=dispatch};
+    int64_t status=voiles_seed_entry(&s);
     if(status!=0 || !at_end()) error("編譯器來源未完成解析");
 }
 #include "seed_driver.h"

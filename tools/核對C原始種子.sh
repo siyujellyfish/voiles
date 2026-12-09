@@ -460,3 +460,13 @@ for change in '1d' '1s/^1 /2 /' '2s/^2 /1 /' '1s/ 0 / 1 /' '1s/ 6$/ 5/' '1p' '$d
     test ! -s "$work/bad.c"
     test -s "$work/err"
 done
+
+# 移除小型解析器的連結依賴後，compiler.voil 的原生控制流程須影響產物。
+sed 's/host.native_action("return_end")/host.native_action("unknown")/' "$root/bootstrap/compiler.voil" > "$work/probe-compiler.voil"
+"$work/seed/compiler" emit-c "$work/probe-compiler.voil" > "$work/probe-compiler.c"
+env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror -I"$src" "$work/probe-compiler.c" "$src/compiler_host.c" -o "$work/probe-compiler"
+if "$work/probe-compiler" emit-c "$work/app.voil" > "$work/bad.c" 2>"$work/err"; then exit 1; fi
+test ! -s "$work/bad.c"
+grep -q '此階段無法執行該宿主操作' "$work/err"
+"$work/probe-compiler" emit-rust "$root/bootstrap/compiler.voil" > "$work/unaffected.rs"
+cmp "$work/unaffected.rs" "$root/bootstrap/compiler_seed.inc"
