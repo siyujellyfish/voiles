@@ -71,8 +71,12 @@ def compile_stage(output, previous, standalone):
         seed_dir = output / "stage0"
         subprocess.run(["sh", ROOT / "tools/bootstrap-stage0.sh", seed_dir], check=True)
         compiler_source = output / "compiler.rs"
+        compiler_input = ROOT / "bootstrap/compiler.voil"
+        token_file = output / "compiler.tokens"
+        with token_file.open("w", encoding="utf-8") as tokens:
+            subprocess.run([seed_dir / "lexer", compiler_input, "--compact"], stdout=tokens, check=True)
         with compiler_source.open("w", encoding="utf-8") as generated:
-            subprocess.run([seed_dir / "compiler", "emit-rust", ROOT / "bootstrap/compiler.voil"],
+            subprocess.run([seed_dir / "compiler", "emit-rust", compiler_input, "--tokens", token_file],
                            stdout=generated, check=True)
         env["VOILES_COMPILER_RS"] = str(compiler_source)
         kernel = ["--cfg", "voiles_source_seed"]

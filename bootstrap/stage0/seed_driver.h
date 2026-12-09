@@ -32,11 +32,20 @@ int main(int argc,char **argv) {
     if(argc==5 && (!strcmp(argv[1],"build") || !strcmp(argv[1],"pack")) && !strcmp(argv[3],"-o"))
         return native_build(argv[2],argv[4],!strcmp(argv[1],"pack"));
 #endif
-    int digits=argc==3 && !strcmp(argv[1],"emit-digits-c");
-    if(argc!=3 || (!digits && strcmp(argv[1],"emit-c") && strcmp(argv[1],"emit-rust"))) {
-        fputs("用法：voiles-seed emit-c|emit-rust 檔案.voil\n",stderr); return 2;
+    int supplied=argc==5 && !strcmp(argv[3],"--tokens");
+    int digits=argc>=3 && !strcmp(argv[1],"emit-digits-c");
+    if((argc!=3 && !supplied) || (!digits && strcmp(argv[1],"emit-c") && strcmp(argv[1],"emit-rust"))) {
+        fputs("用法：voiles-seed emit-c|emit-rust 檔案.voil [--tokens 精簡記號檔]\n",stderr); return 2;
     }
     file=argv[2]; char *data=load(file); source=cursor=data;
+    if(supplied) {
+        char *rows=load(argv[4]);
+        read_tokens(rows);
+        free(rows);
+        const char *saved=cursor;
+        if(take("import") && !at("host")) error("記號輸入限單一來源");
+        cursor=saved;
+    }
     rust=!strcmp(argv[1],"emit-rust");
     out=tmpfile(); if(!out) {perror("tmpfile");return 1;}
     int entry=!rust && !digits && parse_imported_entry();
@@ -91,7 +100,7 @@ int main(int argc,char **argv) {
     }
     int failed=fflush(stdout)!=0;
     release_record_types();
-    free(module_data); free(list_results.items); free(list_flags);
+    free(tokens); free(module_data); free(list_results.items); free(list_flags);
     free(list_functions.items); free(writable_ints.items);
     free(unary_functions.items); free(unary_calls.items); free(nullary_calls.items);
     fclose(out); free(bool_vars.items); free(bool_consts.items); free(locals.items); free(calls.items); free(functions.items); free(data);

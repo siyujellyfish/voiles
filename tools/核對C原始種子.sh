@@ -6,7 +6,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 # 只交付建置所需原始碼，將受比對的舊種子留在測試端。
 mkdir -p "$work/source/tools" "$work/source/bootstrap" "$work/bin"
-cp -R "$root/bootstrap/stage0" "$work/source/bootstrap/"
+cp -R "$root/bootstrap/lexer" "$root/bootstrap/stage0" "$work/source/bootstrap/"
 cp "$root/bootstrap/compiler.voil" "$root/bootstrap/digits.voil" "$work/source/bootstrap/"
 cp "$root/tools/bootstrap-stage0.sh" "$work/source/tools/"
 for tool in cc as ld sh cmp mktemp mkdir mv dirname rm rmdir cp; do
@@ -442,6 +442,21 @@ cp "$scanner" "$work/renamed/scanner.voil"
 for change in 's/import scanner/import missing/' 's/scanner.scan(/scanner.unknown(/' 's/data.move()/data/' 's/,lines,stream/,lines/' 's/token.kind/token.invalid/' 's/scanner.Token/scanner.Unknown/'; do
     sed "$change" "$entry" > "$work/renamed/main.voil"
     if "$work/seed/compiler" emit-c "$work/renamed/main.voil" > "$work/bad.c" 2>"$work/err"; then exit 1; fi
+    test ! -s "$work/bad.c"
+    test -s "$work/err"
+done
+
+# 已交付的重建編譯器須消耗精簡記號。錯誤輸入不得回退到原始掃描。
+input=$root/bootstrap/compiler.voil
+"$work/seed/lexer" "$input" --compact > "$work/valid.tokens"
+for mode in emit-c emit-rust; do
+    "$work/seed/compiler" "$mode" "$input" > "$work/direct"
+    "$work/seed/compiler" "$mode" "$input" --tokens "$work/valid.tokens" > "$work/derived"
+    cmp "$work/direct" "$work/derived"
+done
+for change in '1d' '1s/^1 /2 /' '2s/^2 /1 /' '1s/ 0 / 1 /' '1s/ 6$/ 5/' '1p' '$d' '$p' '1s/ 6$/ 18446744073709551616/' '1s/ 6$/ 999999/'; do
+    sed "$change" "$work/valid.tokens" > "$work/invalid.tokens"
+    if "$work/seed/compiler" emit-c "$input" --tokens "$work/invalid.tokens" > "$work/bad.c" 2>"$work/err"; then exit 1; fi
     test ! -s "$work/bad.c"
     test -s "$work/err"
 done
