@@ -40,18 +40,28 @@ link_compiler() {
 }
 cp "$work/2/parser.c" "$work/parser.c"
 link_compiler "$work"
+cp "$src/seed_runtime.h" "$work/seed_runtime.h"
+"$work/compiler" build "$root/bootstrap/lexer/main.voil" -o "$work/lexer"
 mkdir "$work/rebuilt"
-"$work/compiler" emit-c "$src/parser.voil" > "$work/rebuilt/parser.c"
-"$work/compiler" emit-c "$root/bootstrap/compiler.voil" > "$work/rebuilt/compiler.c"
-"$work/compiler" emit-digits-c "$root/bootstrap/digits.voil" > "$work/rebuilt/digits.c"
+rebuild() {
+    unit=$1
+    input=$2
+    mode=$3
+    "$work/lexer" "$input" --compact > "$work/$unit.tokens"
+    "$work/compiler" "$mode" "$input" --tokens "$work/$unit.tokens" > "$work/rebuilt/$unit.c"
+}
+rebuild parser "$src/parser.voil" emit-c
+rebuild compiler "$root/bootstrap/compiler.voil" emit-c
+rebuild digits "$root/bootstrap/digits.voil" emit-digits-c
 cmp "$work/digits.c" "$work/rebuilt/digits.c"
 cmp "$work/parser.c" "$work/rebuilt/parser.c"
 cmp "$work/compiler.c" "$work/rebuilt/compiler.c"
 link_compiler "$work/rebuilt"
 cmp "$work/compiler" "$work/rebuilt/compiler"
-"$work/compiler" emit-rust "$root/bootstrap/compiler.voil" > "$work/from-compiler.rs"
+"$work/rebuilt/compiler" emit-rust "$root/bootstrap/compiler.voil" --tokens "$work/compiler.tokens" > "$work/from-compiler.rs"
 "$previous" emit-rust "$root/bootstrap/compiler.voil" > "$work/from-seed.rs"
 cmp "$work/from-compiler.rs" "$work/from-seed.rs"
 cp "$src/seed_runtime.h" "$out/seed_runtime.h"
-mv "$work/compiler" "$out/compiler" || { rm -f -- "$out/seed_runtime.h"; exit 1; }
+mv "$work/rebuilt/compiler" "$out/compiler" || { rm -f -- "$out/seed_runtime.h"; exit 1; }
 mv "$work/2/voiles" "$out/voiles" || { rm -f -- "$out/compiler" "$out/seed_runtime.h"; exit 1; }
+mv "$work/lexer" "$out/lexer" || { rm -f -- "$out/voiles" "$out/compiler" "$out/seed_runtime.h"; exit 1; }

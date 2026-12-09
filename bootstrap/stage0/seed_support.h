@@ -28,7 +28,24 @@ static inline void error(const char *reason) {
 static inline int first(char c) { return (c>='a'&&c<='z') || (c>='A'&&c<='Z') || c=='_'; }
 static inline int digit(char c) { return c>='0' && c<='9'; }
 static inline int word(char c) { return first(c) || digit(c); }
+static inline int same(Span a,Span b) { return a.n==b.n && !memcmp(a.p,b.p,a.n); }
+static inline int is(Span a,const char *s) { return same(a,(Span){s,strlen(s)}); }
+static inline int keyword(Span result) {
+    static const char *const words[]={
+        "fn","const","var","share","if","else","return","true","false","struct",
+        "async","while","for","import","and","or","not","is","none","break",
+        "continue","try","except"
+    };
+    for(size_t i=0;i<sizeof words/sizeof words[0];i++)
+        if(is(result,words[i])) return 1;
+    return 0;
+}
+#include "token_input.h"
 static inline void space(void) {
+    if(tokens) {
+        cursor=source+current_token()->start;
+        return;
+    }
     for (;;) {
         cursor += strspn(cursor," \t\r\n");
         if (*cursor!='#') return;
@@ -39,25 +56,30 @@ static inline int take(const char *token) {
     space();
     size_t size=strlen(token);
     if (strncmp(cursor,token,size) || (word(token[0]) && word(cursor[size]))) return 0;
+    if(tokens) {
+        const SeedToken *t=current_token();
+        size_t end=t->start+size;
+        /* Comparisons consist of two adjacent symbol tokens. */
+        while(t->end<end && t->kind==5 && t[1].kind==5 && t->end==t[1].start) ++t;
+        if(t->end!=end) return 0;
+    }
     cursor+=size;
     return 1;
 }
 static inline void expect(const char *s) { if (!take(s)) error(s); }
-static inline int same(Span a,Span b) { return a.n==b.n && !memcmp(a.p,b.p,a.n); }
-static inline int is(Span a,const char *s) { return same(a,(Span){s,strlen(s)}); }
 static inline Span name(void) {
     space();
+    if(tokens) {
+        const SeedToken *t=current_token();
+        if(t->kind!=2) error("需要識別字記號");
+        cursor=source+t->end;
+        return (Span){source+t->start,t->end-t->start};
+    }
     if (!first(*cursor)) error("預期名稱");
     const char *start=cursor++;
     while (word(*cursor)) ++cursor;
     Span result={start,(size_t)(cursor-start)};
-    static const char *const words[]={
-        "fn","const","var","share","if","else","return","true","false","struct",
-        "async","while","for","import","and","or","not","is","none","break",
-        "continue","try","except"
-    };
-    for(size_t i=0;i<sizeof words/sizeof words[0];i++)
-        if(is(result,words[i])) error("關鍵字不能作為名稱");
+    if(keyword(result)) error("關鍵字不能作為名稱");
     return result;
 }
 static inline int contains(const Names *names,Span n) {
@@ -86,6 +108,7 @@ static inline int host_arity(Span n) {
 static inline void string_literal(void) {
     space();
     const char *start=cursor;
+    const char *limit=tokens ? source+current_token()->end : NULL;
     if (*cursor++!='"') { --cursor; error("需要字串"); }
     while(*cursor && *cursor!='"') {
         unsigned char c=(unsigned char)*cursor++;
@@ -97,6 +120,7 @@ static inline void string_literal(void) {
     }
     if(!*cursor) error("字串未結束");
     ++cursor;
+    if(limit && cursor!=limit) error("字串記號未完整消耗");
     /* C11 的三字元組可能改寫字串；以分段輸出問號避免轉譯。 */
     if(rust) write_span((Span){start,(size_t)(cursor-start)});
     else {
@@ -117,7 +141,10 @@ static inline Span peek_word(void) {
     const char *saved=cursor;
     space();
     const char *start=cursor;
-    if(first(*cursor)) while(word(*cursor)) ++cursor;
+    if(tokens) {
+        const SeedToken *t=current_token();
+        if(t->kind==1 || t->kind==2) cursor=source+t->end;
+    } else if(first(*cursor)) while(word(*cursor)) ++cursor;
     Span result={start,(size_t)(cursor-start)};
     cursor=saved;
     return result;
@@ -175,7 +202,8 @@ static inline uint64_t unsigned_literal(void) {
     if(!digit(*cursor)) error("需要十進位整數");
     uint64_t v=0;
     if(*cursor=='0' && digit(cursor[1])) error("種子只支援標準十進位拼字");
-    while(digit(*cursor)) {
+    const char *limit=tokens ? source+current_token()->end : NULL;
+    while(limit ? cursor<limit : digit(*cursor)) {
         unsigned d=(unsigned)(*cursor++-'0');
         if(v>((uint64_t)INT64_MAX-d)/10) error("整數溢位");
 #ifdef VOILES_SEED_DIGITS
