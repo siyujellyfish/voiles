@@ -149,15 +149,23 @@ static int parse_imported_entry(void) {
         for(size_t i=0;i<seed_bool_calls.count;i++)
             if(!contains(&functions,seed_bool_calls.items[i])) error("模組內有未知布林呼叫");
         imported_count=functions.count;
-        imported_symbol=symbol;
-        imported_alias=alias;
+        append(&imported_symbols,symbol);
+        append(&imported_aliases,alias);
     }
     file=entry_file;
     source=entry_source;
     cursor=body;
     free(path);
     if(symbol.n) {
-        if(at("import")) error("種子只支援一個匯入");
+        while(take("import")) {
+            symbol=name(); expect("from");
+            if(!same(module,name())) error("種子只支援一個來源模組");
+            alias=take("as") ? name() : symbol;
+            if(symbol.p[0]=='_' || !contains(&functions,symbol)) error("未知或私有函式");
+            if(is(alias,"main") || contains(&imported_aliases,alias)) error("重複或無效匯入名稱");
+            append(&imported_symbols,symbol);
+            append(&imported_aliases,alias);
+        }
         return 0;
     }
     entry_main(module);

@@ -95,7 +95,8 @@ int main(int argc,char **argv) {
         if(expected.n!=actual.n || (expected.n && !same(expected,actual))) error("實參型別不符");
     }
     for(size_t i=0;i<nullary_calls.count;i++)
-        if(contains(&unary_functions,nullary_calls.items[i])) error("實參數量不符");
+        if(signature_for(nullary_calls.items[i]) || contains(&unary_functions,nullary_calls.items[i])) error("實參數量不符");
+    resolve_arguments(0);
     int module=list_functions.count && !contains(&functions,(Span){"main",4});
     if(!module && !contains(&functions,(Span){"main",4})) error("缺少 main");
     for(size_t i=0;i<list_functions.count;i++) if(contains(&calls,list_functions.items[i])) error("清單函式不可當作整數呼叫");
@@ -109,12 +110,15 @@ int main(int argc,char **argv) {
     if(fflush(out) || fseek(out,0,SEEK_SET)) error("無法完成種子輸出");
     if(!check && !rust) {
         puts("#include \"seed_runtime.h\"");
+        resolve_arguments(1);
         emit_record_types(stdout);
         for(size_t i=0;i<functions.count;i++) {
             if(contains(&list_functions,functions.items[i])) continue;
             fputs("static int64_t v_",stdout);
             fwrite(functions.items[i].p,1,functions.items[i].n,stdout);
             fputs("(SeedMachine *, unsigned",stdout);
+            SeedArguments *sig=signature_for(functions.items[i]);
+            if(sig) for(size_t k=0;k<sig->names.count;k++) fputs(", int64_t",stdout);
             for(size_t j=0;j<unary_functions.count;j++) if(same(unary_functions.items[j],functions.items[i])) {
                 SeedRecord *r=record_type(parameter_types.items[j]);
                 if(r) printf(", SeedRecord%zu",(size_t)(r-records)); else fputs(", int64_t",stdout);
@@ -132,7 +136,10 @@ int main(int argc,char **argv) {
         else if(!entry && !module) puts("int main(void) { SeedMachine s={0}; return seed_result(v_main(&s,0)); }");
     }
     int failed=fflush(stdout)!=0;
+    release_arguments(signatures); release_arguments(applications);
     release_record_types();
+    free(scalar_vars.items);
+    free(imported_symbols.items); free(imported_aliases.items);
     free(tokens); free(module_data); free(list_results.items); free(list_flags);
     free(list_functions.items); free(writable_ints.items);
     free(unary_functions.items); free(unary_calls.items); free(nullary_calls.items);

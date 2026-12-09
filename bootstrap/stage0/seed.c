@@ -7,9 +7,8 @@ static void sum(const char *slot) {
 }
 static void body(void) {
     begin_body();
-    while(at_bool_binding() || at("var") || at("const")) {
-        if(at_record_binding()) record_binding();
-        else if(at_bool_binding()) bool_binding();
+    while(scalar_statement_start() || at_bool_binding() || at("var") || at("const")) {
+        if(scalar_statement_start() || at_record_binding() || at_bool_binding()) simple_statement();
         else { begin_local(); sum("init"); end_local(); }
     }
     if(at("return")) {

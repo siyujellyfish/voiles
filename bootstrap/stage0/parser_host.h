@@ -3,9 +3,9 @@ static int64_t parser_dispatch(void *context,const char *op,const char *arg) {
     if(!strcmp(op,"at")) return at(arg);
     if(!strcmp(op,"at_end")) return at_end();
     if(!strcmp(op,"is_bool_return")) return seed_returns_bool;
-    if(!strcmp(op,"at_simple_local")) return at_bool_binding() || at_record_binding();
+    if(!strcmp(op,"at_simple_local")) return scalar_statement_start() || at_bool_binding() || at_record_binding();
     if(!strcmp(op,"at_bool_value")) return at_boolean_condition();
-    if(!strcmp(op,"simple_local")) { if(at_record_binding()) record_binding(); else bool_binding(); }
+    if(!strcmp(op,"simple_local")) simple_statement();
     else if(!strcmp(op,"seed_record")) seed_record();
     else if(!strcmp(op,"seed_bool_result")) boolean_result();
     else if(!strcmp(op,"seed_bool_branch")) boolean_branch();

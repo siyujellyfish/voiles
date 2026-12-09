@@ -4,11 +4,11 @@ voiles 是採明確型別、所有權與借用規則的程式語言。主線可�
 
 ## 從主線建置並執行
 
-Linux 上執行 `sh tools/bootstrap-stage0.sh target/seed-cc`，即可從原始碼與系統 `cc` 建出小型 voiles 種子。產物 `target/seed-cc/voiles` 的 `emit-c` 接受種子子集，可重新編譯 `bootstrap/stage0/parser.voil`；種子子集的一般程式也可直接透過 `build` 或 `pack` 產生原生執行檔，例如 `target/seed-cc/voiles pack main.voil -o ./app`。種子也支援 bool 常值與區域綁定、可變賦值、布林條件與 not／and／or 短路求值，以及無參數 bool 函式的返回與呼叫。來源編譯器也可重新生成兩個 voiles 編譯器來源的 C，重新連結出的編譯器與前一代逐位元組一致。種子支援無參數及單一 int 形參的 int／bool 函式、十進位整數、已初始化的 int 區域宣告及讀取、加減法、整數相等與大小比較及雙臂返回；完整語言仍由下方 CLI 提供。
+Linux 上執行 `sh tools/bootstrap-stage0.sh target/seed-cc`，即可從原始碼與系統 `cc` 建出小型 voiles 種子。產物 `target/seed-cc/voiles` 的 `emit-c` 接受種子子集，可重新編譯 `bootstrap/stage0/parser.voil`；種子子集的一般程式也可直接透過 `build` 或 `pack` 產生原生執行檔，例如 `target/seed-cc/voiles pack main.voil -o ./app`。種子也支援 bool 常值與區域綁定、可變賦值、布林條件與 not／and／or 短路求值，以及無參數 bool 函式的返回與呼叫。來源編譯器也可重新生成兩個 voiles 編譯器來源的 C，重新連結出的編譯器與前一代逐位元組一致。種子原生後端支援多個 int／bool 形參、位置或具名引數、巢狀呼叫、十進位整數、已初始化的 int 區域宣告及讀取、加減法、整數相等與大小比較及雙臂返回；完整語言仍由下方 CLI 提供。
 
 種子的 C 後端可編譯 `bootstrap/digits.voil` 的整數欄位結構、具名建構與移交。自舉時會重新產生並連結這份數字核心，供來源編譯器解析十進位字面值。執行 `target/seed-cc/compiler build bootstrap/lexer/main.voil -o ./lexer` 可從同目錄的掃描器模組建出獨立詞法器。使用 `./lexer bootstrap/compiler.voil --compact` 輸出省略換行記號的位元組區間。移除 `--compact` 可保留頂層換行。
 
-`target/seed-cc/compiler` 提供種子子集的 `check`、`run`、`test`、`build`、`pack`。例如 `target/seed-cc/compiler run examples/入門/多檔/main.voil` 會輸出 42。run 與 test 以系統 cc 在暫存目錄建置，保留完整整數回傳值。具名匯入限單一純量模組的一個函式，直接 await 限無參數整數結果。
+`target/seed-cc/compiler` 提供種子子集的 `check`、`run`、`test`、`build`、`pack`。例如 `target/seed-cc/compiler run examples/入門/多檔/main.voil` 會輸出 42。run 與 test 以系統 cc 在暫存目錄建置，保留完整整數回傳值。可從同一純量模組具名匯入多個函式。直接 await 支援 int 參數及 int 結果。純量程式可使用半開區間 for、while、迴圈內的 if、break、continue 和整數重新賦值。具名實參先依書寫順序求值，再按參數名稱綁定，原生發射使用 GNU C 的陳述式運算式。
 
 種子建置會交付 `lexer`、`compiler`、`voiles` 與執行期標頭。重建編譯器時，`lexer` 產生精簡記號，`compiler` 以 `--tokens` 讀入記號並從原始檔取出詞值。此路徑限自舉使用的單檔子集，允許 `import host`，不支援註解或跨檔匯入。記號檔只含分類與位元組位置，需與對應來源一起使用。
 

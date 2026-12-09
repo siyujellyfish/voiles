@@ -18,11 +18,17 @@ static inline void seed_enter(SeedMachine *machine, unsigned depth) {
     }
 }
 
+static const char *seed_location;
+static inline void seed_arithmetic_error(const char *message) {
+    if(seed_location) fputs(seed_location,stderr);
+    fputs(message,stderr);
+    exit(1);
+}
+
 static inline int64_t seed_add(int64_t left, int64_t right) {
     if ((right > 0 && left > INT64_MAX - right) ||
         (right < 0 && left < INT64_MIN - right)) {
-        fputs("自舉編譯整數溢位\n", stderr);
-        exit(1);
+        seed_arithmetic_error("自舉編譯整數溢位\n");
     }
     return left + right;
 }
@@ -30,8 +36,7 @@ static inline int64_t seed_add(int64_t left, int64_t right) {
 static inline int64_t seed_sub(int64_t left, int64_t right) {
     if ((right > 0 && left < INT64_MIN + right) ||
         (right < 0 && left > INT64_MAX + right)) {
-        fputs("自舉編譯整數溢位\n", stderr);
-        exit(1);
+        seed_arithmetic_error("自舉編譯整數溢位\n");
     }
     return left - right;
 }
@@ -45,15 +50,14 @@ static inline int64_t seed_index(SeedInts input,int64_t index) {
 
 static inline int64_t seed_div(int64_t a,int64_t b) {
     if(!b || (a==INT64_MIN && b==-1)) {
-        fputs("自舉編譯整數除法錯誤\n",stderr);
-        exit(1);
+        seed_arithmetic_error("自舉編譯整數除法錯誤\n");
     }
     return a/b;
 }
 
 static inline int64_t seed_mul(int64_t a,int64_t b) {
     int64_t result;
-    if(__builtin_mul_overflow(a,b,&result)) { fputs("自舉編譯整數溢位\n",stderr); exit(1); }
+    if(__builtin_mul_overflow(a,b,&result)) { seed_arithmetic_error("自舉編譯整數溢位\n"); }
     return result;
 }
 
@@ -70,7 +74,7 @@ static inline int64_t seed_mod(int64_t a,int64_t b) {
 }
 
 static inline int64_t seed_pow(int64_t a,int64_t b) {
-    if(b<0) { fputs("整數指數不可為負數\n",stderr); exit(1); }
+    if(b<0) { seed_arithmetic_error("整數指數不可為負數\n"); }
     int64_t result=1;
     while(b) {
         if(b&1) result=seed_mul(result,a);
