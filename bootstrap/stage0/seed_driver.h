@@ -29,15 +29,42 @@ static void digit_exports(void) {
 }
 int main(int argc,char **argv) {
 #ifdef VOILES_SEED_NATIVE_BUILD
-    if(argc==5 && (!strcmp(argv[1],"build") || !strcmp(argv[1],"pack")) && !strcmp(argv[3],"-o"))
-        return native_build(argv[2],argv[4],!strcmp(argv[1],"pack"));
+#ifdef VOILES_VERSION
+    if(argc==2 && !strcmp(argv[1],"--version")) {
+        puts("voiles " VOILES_VERSION);
+        return 0;
+    }
 #endif
+    if(argc==2 && !strcmp(argv[1],"--help")) {
+        puts("voiles 種子子集：check <入口.voil> | run <入口.voil> [-- 引數…] | test [目錄]\n"
+             "build|pack <入口.voil> -o <執行檔> | emit-c|emit-rust <來源.voil> [--tokens 記號檔]");
+        return 0;
+    }
+    if(argc>=3 && !strcmp(argv[1],"run") && (argc==3 || !strcmp(argv[3],"--")))
+        return native_command(argv[2],NULL,RUN,argc==3 ? NULL : argv+4);
+    if((argc==2 || argc==3) && !strcmp(argv[1],"test")) {
+        char *path=join_path(argc==2 ? "." : argv[2],"test.voil");
+        if(!path) {perror("malloc");return 1;}
+        int result=native_command(path,NULL,TEST,NULL);
+        free(path);
+        return result;
+    }
+    if(argc==5 && (!strcmp(argv[1],"build") || !strcmp(argv[1],"pack")) && !strcmp(argv[3],"-o"))
+        return native_command(argv[2],argv[4],!strcmp(argv[1],"pack") ? PACK : BUILD,NULL);
+#endif
+    int single=argc==2 && argv[1][0]!='-';
+    int check=single || (argc==3 && !strcmp(argv[1],"check"));
+    const char *input=single ? argv[1] : (argc>=3 ? argv[2] : NULL);
+    if(check) {
+        const char *ext=strrchr(input,'.');
+        if(!ext || strcmp(ext,".voil")) { fputs("入口必須使用 .voil 副檔名\n",stderr); return 2; }
+    }
     int supplied=argc==5 && !strcmp(argv[3],"--tokens");
     int digits=argc>=3 && !strcmp(argv[1],"emit-digits-c");
-    if((argc!=3 && !supplied) || (!digits && strcmp(argv[1],"emit-c") && strcmp(argv[1],"emit-rust"))) {
+    if((argc!=3 && !supplied && !single) || (!check && !digits && strcmp(argv[1],"emit-c") && strcmp(argv[1],"emit-rust"))) {
         fputs("用法：voiles-seed emit-c|emit-rust 檔案.voil [--tokens 精簡記號檔]\n",stderr); return 2;
     }
-    file=argv[2]; char *data=load(file); source=cursor=data;
+    file=input; char *data=load(file); source=cursor=data;
     if(supplied) {
         char *rows=load(argv[4]);
         read_tokens(rows);
@@ -50,6 +77,11 @@ int main(int argc,char **argv) {
     out=tmpfile(); if(!out) {perror("tmpfile");return 1;}
     int entry=!rust && !digits && parse_imported_entry();
     if(!entry) parse_program();
+    for(size_t i=0;i<awaited_calls.count;i++)
+        if(!contains(&async_functions,awaited_calls.items[i])) error("等待需要 async 函式");
+    for(size_t i=0;i<immediate_calls.count;i++)
+        if(contains(&async_functions,immediate_calls.items[i])) error("async 呼叫需要直接等待");
+    free(async_functions.items); free(awaited_calls.items); free(immediate_calls.items);
     for(size_t i=0;i<seed_bool_calls.count;i++)
         if(!contains(&seed_bool_functions,seed_bool_calls.items[i])) error("呼叫需要 bool 返回函式");
     for(size_t i=0;i<calls.count;i++)
@@ -73,8 +105,9 @@ int main(int argc,char **argv) {
         if(host_imported) error("數字核心不可依賴 host");
         digit_exports();
     }
+    if(check && (module || host_imported)) error("需要可執行的一般入口");
     if(fflush(out) || fseek(out,0,SEEK_SET)) error("無法完成種子輸出");
-    if(!rust) {
+    if(!check && !rust) {
         puts("#include \"seed_runtime.h\"");
         emit_record_types(stdout);
         for(size_t i=0;i<functions.count;i++) {
@@ -91,12 +124,12 @@ int main(int argc,char **argv) {
         }
     }
     char buf[8192]; size_t n;
-    while((n=fread(buf,1,sizeof buf,out))) if(fwrite(buf,1,n,stdout)!=n) error("無法寫入輸出");
+    while(!check && (n=fread(buf,1,sizeof buf,out))) if(fwrite(buf,1,n,stdout)!=n) error("無法寫入輸出");
     if(ferror(out)) error("無法讀取種子產物");
-    if(!rust) {
+    if(!check && !rust) {
         if(host_imported) puts("int64_t voiles_seed_entry(SeedMachine *s) { return v_main(s,0); }");
         else if(digits) puts("int64_t voiles_digits_main(SeedMachine *s) { return v_main(s,0); }");
-        else if(!entry && !module) puts("int main(void) { SeedMachine s={0}; return (uint8_t)v_main(&s,0); }");
+        else if(!entry && !module) puts("int main(void) { SeedMachine s={0}; return seed_result(v_main(&s,0)); }");
     }
     int failed=fflush(stdout)!=0;
     release_record_types();

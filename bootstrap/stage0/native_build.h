@@ -31,12 +31,16 @@ static int invoke(char *const args[],int output) {
     while(waitpid(pid,&status,0)==-1) if(errno!=EINTR) {perror("waitpid");return 1;}
     return !WIFEXITED(status) || WEXITSTATUS(status)!=0;
 }
-static int native_build(char *input,char *output,int standalone) {
+typedef enum { BUILD, PACK, RUN, TEST } NativeMode;
+
+static int native_command(char *input,char *output,NativeMode mode,char **arguments) {
     const char *ext=strrchr(input,'.');
     if(!ext || strcmp(ext,".voil")) {fputs("入口必須使用 .voil 副檔名\n",stderr);return 1;}
     char *self=realpath("/proc/self/exe",NULL);
-    char *dest=strdup(output);
-    char *parent=dest ? realpath(parent_dir(dest),NULL) : NULL;
+    char *dest=output ? strdup(output) : NULL;
+    const char *temp=getenv("TMPDIR");
+    char *parent=output ? (dest ? realpath(parent_dir(dest),NULL) : NULL)
+                        : realpath(temp && *temp ? temp : "/tmp",NULL);
     char *dir=parent ? join_path(parent,".voiles-seed-XXXXXX") : NULL;
     free(parent);
     if(!self || !dir || !mkdtemp(dir)) {
@@ -52,11 +56,24 @@ static int native_build(char *input,char *output,int standalone) {
     if(invoke(generate,fd)) goto done;
     if(close(fd)<0) {fd=-1;perror(source_path);goto done;}
     fd=-1;
+    const char *flag=mode==PACK ? "-static" : mode==RUN ? "-DVOILES_RUN" :
+                     mode==TEST ? "-DVOILES_TEST" : NULL;
     char *cc[]={"cc","-std=c11","-O2","-I",parent_dir(self),"-x","c","-o",exe,
-                source_path,standalone ? "-static" : NULL,NULL};
+                source_path,(char *)flag,NULL};
     if(invoke(cc,-1)) goto done;
-    if(link(exe,output)<0) {perror(output);goto done;}
-    failed=0;
+    if(output) {
+        if(link(exe,output)<0) {perror(output);goto done;}
+        failed=0;
+    } else {
+        size_t count=0;
+        while(arguments && arguments[count]) ++count;
+        char **command=calloc(count+2,sizeof *command);
+        if(!command) {perror("calloc");goto done;}
+        command[0]=exe;
+        for(size_t i=0;i<count;i++) command[i+1]=arguments[i];
+        failed=invoke(command,-1);
+        free(command);
+    }
 done:
     if(fd>=0) close(fd);
     if(exe) unlink(exe);

@@ -43,9 +43,40 @@ static inline int64_t seed_index(SeedInts input,int64_t index) {
     return input.data[index];
 }
 
+static inline int64_t seed_div(int64_t a,int64_t b) {
+    if(!b || (a==INT64_MIN && b==-1)) {
+        fputs("自舉編譯整數除法錯誤\n",stderr);
+        exit(1);
+    }
+    return a/b;
+}
+
 static inline int64_t seed_mul(int64_t a,int64_t b) {
     int64_t result;
     if(__builtin_mul_overflow(a,b,&result)) { fputs("自舉編譯整數溢位\n",stderr); exit(1); }
+    return result;
+}
+
+static inline int64_t seed_floor_div(int64_t a,int64_t b) {
+    int64_t q=seed_div(a,b);
+    return q-((a<0)!=(b<0) && a%b!=0);
+}
+
+static inline int64_t seed_mod(int64_t a,int64_t b) {
+    if(b==-1) return 0;
+    if(!b) return seed_div(a,b);
+    int64_t r=a%b;
+    return r && (r<0)!=(b<0) ? r+b : r;
+}
+
+static inline int64_t seed_pow(int64_t a,int64_t b) {
+    if(b<0) { fputs("整數指數不可為負數\n",stderr); exit(1); }
+    int64_t result=1;
+    while(b) {
+        if(b&1) result=seed_mul(result,a);
+        b/=2;
+        if(b) a=seed_mul(a,a);
+    }
     return result;
 }
 
@@ -75,6 +106,17 @@ static inline SeedInts seed_read_bytes(const char *path) {
         exit(1);
     }
     return bytes;
+}
+
+static inline int seed_result(int64_t value) {
+#ifdef VOILES_RUN
+    return printf("%lld\n",(long long)value)<0;
+#elif defined(VOILES_TEST)
+    if(value) fprintf(stderr,"測試失敗（回傳 %lld）\n",(long long)value);
+    return value!=0;
+#else
+    return (uint8_t)value;
+#endif
 }
 
 #endif

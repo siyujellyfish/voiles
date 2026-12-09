@@ -19,13 +19,17 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 src=$root/bootstrap/stage0
+IFS= read -r version < "$root/VERSION"
+case "$version" in
+    ''|*[!A-Za-z0-9.+-]*) echo "無效的 VERSION" >&2; exit 1 ;;
+esac
 cc -std=c11 -O2 -Wall -Wextra -Werror "$src/seed.c" -o "$work/seed"
 previous=$work/seed
 for generation in 1 2; do
     dir=$work/$generation
     mkdir "$dir"
     "$previous" emit-c "$src/parser.voil" > "$dir/parser.c"
-    (cd "$dir" && cc -std=c11 -O2 -Wall -Wextra -Werror -I"$src" parser.c "$src/stage.c" -o voiles)
+    (cd "$dir" && cc -std=c11 -O2 -Wall -Wextra -Werror -I"$src" "-DVOILES_VERSION=\"$version\"" parser.c "$src/stage.c" -o voiles)
     previous=$dir/voiles
 done
 cmp "$work/1/parser.c" "$work/2/parser.c"
@@ -35,7 +39,7 @@ cmp "$work/1/voiles" "$work/2/voiles"
 link_compiler() {
     dir=$1
     (cd "$dir" &&
-        cc -std=c11 -O2 -Wall -Wextra -Werror -DVOILES_SEED_DIGITS -I"$src" compiler.c digits.c "$src/compiler_host.c" -o compiler)
+        cc -std=c11 -O2 -Wall -Wextra -Werror -DVOILES_SEED_DIGITS "-DVOILES_VERSION=\"$version\"" -I"$src" compiler.c digits.c "$src/compiler_host.c" -o compiler)
 }
 cp "$work/2/parser.c" "$work/parser.c"
 link_compiler "$work"

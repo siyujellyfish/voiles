@@ -6,6 +6,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 # 只交付建置所需原始碼，將受比對的舊種子留在測試端。
 mkdir -p "$work/source/tools" "$work/source/bootstrap" "$work/bin"
+cp "$root/VERSION" "$work/source/"
 cp -R "$root/bootstrap/lexer" "$root/bootstrap/stage0" "$work/source/bootstrap/"
 cp "$root/bootstrap/compiler.voil" "$root/bootstrap/digits.voil" "$work/source/bootstrap/"
 cp "$root/tools/bootstrap-stage0.sh" "$work/source/tools/"
@@ -470,3 +471,58 @@ test ! -s "$work/bad.c"
 grep -q '此階段無法執行該宿主操作' "$work/err"
 "$work/probe-compiler" emit-rust "$root/bootstrap/compiler.voil" > "$work/unaffected.rs"
 cmp "$work/unaffected.rs" "$root/bootstrap/compiler_seed.inc"
+
+# run、test 要保留完整的 int，build、pack 才取程序退出碼。
+mkdir "$work/project" "$work/tmp"
+cli=$work/seed/compiler
+test "$("$cli" --version)" = "voiles $(cat "$root/VERSION")"
+"$cli" "$root/bootstrap/digits.voil"
+printf 'fn main()->int{ return 0 - 513 }\n' > "$work/project/main.voil"
+env -i PATH=/missing "$cli" check "$work/project/main.voil" > "$work/actual"
+test ! -s "$work/actual"
+env -i PATH="$work/bin" TMPDIR="$work/tmp" "$cli" run "$work/project/main.voil" > "$work/actual"
+test "$(cat "$work/actual")" = -513
+printf 'fn main()->int{ return 256 }\n' > "$work/project/test.voil"
+if env -i PATH="$work/bin" TMPDIR="$work/tmp" "$cli" test "$work/project" 2>"$work/err"; then exit 1; fi
+grep -q '256' "$work/err"
+printf 'fn main()->int{ return 0 }\n' > "$work/project/test.voil"
+(cd "$work/project" && env -i PATH="$work/bin" TMPDIR="$work/tmp" "$cli" test)
+printf 'fn main()->int{ return missing() }\n' > "$work/project/main.voil"
+for command in check run; do
+    if env -i PATH="$work/bin" TMPDIR="$work/tmp" "$cli" "$command" "$work/project/main.voil" > "$work/actual" 2>"$work/err"; then exit 1; fi
+    test ! -s "$work/actual"
+    test -s "$work/err"
+done
+env -i PATH="$work/bin" TMPDIR="$work/tmp" "$cli" run "$entry" -- "$work/data" --compact > "$work/actual"
+cp "$work/compact" "$work/run-rows"
+echo 0 >> "$work/run-rows"
+cmp "$work/run-rows" "$work/actual"
+test -z "$(ls -A "$work/tmp")"
+env -i PATH="$work/bin" "$cli" run "$root/examples/入門/多檔/main.voil" > "$work/actual"
+test "$(cat "$work/actual")" = 42
+for expr in '2 + 5 * 8' '(2 + 5) * 6' '252 / 2 / 3' '(-7) / 3 + 44' '2 * (1 + (2 * 10))' '2 ** 3 ** 2 - 470' '-2 ** 2 + 46' '-7 // 3 + 45' '7 % -3 + 44' '-9223372036854775808 + 9223372036854775807 + 43'; do
+    printf 'fn main()->int{ return %s }\n' "$expr" > "$work/project/main.voil"
+    env -i PATH="$work/bin" "$cli" run "$work/project/main.voil" > "$work/actual"
+    test "$(cat "$work/actual")" = 42
+done
+for expr in '1 / 0' '1 % 0' '2 ** -1' '9223372036854775807 * 2' '(-9223372036854775807 - 1) / -1'; do
+    printf 'fn main()->int{ return %s }\n' "$expr" > "$work/project/main.voil"
+    "$cli" check "$work/project/main.voil"
+    if "$cli" run "$work/project/main.voil" > "$work/actual" 2>"$work/err"; then exit 1; fi
+    test ! -s "$work/actual"
+    grep -q '整數' "$work/err"
+done
+printf 'fn _hidden()->int{return 2} fn value()->int{return _hidden()}' > "$work/project/numbers.voil"
+for call in '_hidden()' 'value()' 'start(1)'; do
+    printf 'import value from numbers as start\nfn main()->int{return %s}\n' "$call" > "$work/project/main.voil"
+    if "$cli" check "$work/project/main.voil" > "$work/actual" 2>"$work/err"; then exit 1; fi
+    test ! -s "$work/actual"
+    test -s "$work/err"
+done
+printf '%s\n' 'fn main()->int{return await parent()}' 'async fn parent()->int{return await leaf()}' 'async fn leaf()->int{return 42}' > "$work/project/main.voil"
+env -i PATH="$work/bin" "$cli" run "$work/project/main.voil" > "$work/actual"
+test "$(cat "$work/actual")" = 42
+for body in 'async fn leaf()->int{return 42} fn main()->int{return leaf()}' 'fn leaf()->int{return 42} fn main()->int{return await leaf()}'; do
+    printf '%s\n' "$body" > "$work/project/bad.voil"
+    if "$cli" check "$work/project/bad.voil" 2>"$work/err"; then exit 1; fi
+done
