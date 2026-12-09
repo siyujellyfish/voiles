@@ -121,12 +121,21 @@ static void entry_main(Span module) {
 static int parse_imported_entry(void) {
     const char *saved=cursor;
     if(!take("import") || at("host")) { cursor=saved; return 0; }
-    Span module=name(), symbol={0}, alias={0};
+    Span module=name();
     if(take("from")) {
-        symbol=module;
+        Span symbol=module;
         module=name();
-        alias=take("as") ? name() : symbol;
-        if(symbol.p[0]=='_' || is(alias,"main")) error("無效的匯入名稱");
+        for(;;) {
+            Span alias=take("as") ? name() : symbol;
+            if(symbol.p[0]=='_' || is(alias,"main") || contains(&imported_aliases,alias))
+                error("無效或重複的匯入名稱");
+            append(&imported_symbols,symbol);
+            append(&imported_aliases,alias);
+            if(!take("import")) break;
+            symbol=name();
+            expect("from");
+            entry_reference(module);
+        }
     }
     const char *entry_file=file, *entry_source=source, *body=cursor;
     const char *slash=strrchr(file,'/');
@@ -141,25 +150,23 @@ static int parse_imported_entry(void) {
     if(at("import")) error("種子只支援單層匯入");
     parse_program();
     if(contains(&functions,(Span){"main",4})) error("匯入模組不可包含 main");
-    if(symbol.n) {
-        if(!contains(&functions,symbol) || list_functions.count || record_count)
-            error("具名匯入需要純量函式模組");
+    if(imported_symbols.count) {
+        if(list_functions.count || record_count || decimal_functions.count)
+            error("具名匯入需要整數、布林或字串函式模組");
+        for(size_t i=0;i<imported_symbols.count;i++)
+            if(!contains(&functions,imported_symbols.items[i])) error("未知模組函式");
         for(size_t i=0;i<calls.count;i++)
             if(!contains(&functions,calls.items[i])) error("模組內有未知呼叫");
         for(size_t i=0;i<seed_bool_calls.count;i++)
             if(!contains(&functions,seed_bool_calls.items[i])) error("模組內有未知布林呼叫");
         imported_count=functions.count;
-        imported_symbol=symbol;
-        imported_alias=alias;
+
     }
     file=entry_file;
     source=entry_source;
     cursor=body;
     free(path);
-    if(symbol.n) {
-        if(at("import")) error("種子只支援一個匯入");
-        return 0;
-    }
+    if(imported_symbols.count) return 0;
     entry_main(module);
     return 1;
 }

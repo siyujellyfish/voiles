@@ -1,5 +1,42 @@
 static Names text_locals, moved_text;
 static int uses_text;
+static Names shared_text, aliases, owners, invalid_aliases;
+static int writable_slot(size_t index);
+static unsigned loop_depth;
+static int loop_continues[192];
+static Names multi_parameters, text_results, parameters, consuming, read_calls, named_arguments;
+static int text_result;
+static inline void scalar_call(Span target,int boolean);
+static unsigned result_depth;
+
+static int declaration_in(const Names *names,Span n) {
+    for(size_t i=0;i<names->count;i++) if(names->items[i].p==n.p) return 1;
+    return 0;
+}
+
+static size_t owner_slot(size_t id) {
+    for(size_t i=0;i<aliases.count;i++)
+        if(aliases.items[i].p==locals.items[id].p) return local_index(owners.items[i]);
+    return id;
+}
+
+static void invalidate_borrows(size_t id) {
+    for(size_t i=0;i<aliases.count;i++) {
+        if(owners.items[i].p!=locals.items[id].p ||
+           !declaration_in(&locals,aliases.items[i]) ||
+           declaration_in(&invalid_aliases,aliases.items[i])) continue;
+        append(&invalid_aliases,aliases.items[i]);
+    }
+}
+
+static void transfer_text(size_t id) {
+    if(owner_slot(id)!=id || id<shared_text.count) error("不可移交借用或共享字串");
+    if(declaration_in(&parameters,locals.items[id]) || declaration_in(&multi_parameters,locals.items[id]))
+        append(&consuming,functions.items[functions.count-1]);
+    invalidate_borrows(id);
+    append(&moved_text,locals.items[id]);
+    fprintf(out,"take(&local_%zu)",id);
+}
 
 static int text_name(Span n) {
     for(size_t i=0;i<locals.count;i++)
@@ -14,7 +51,8 @@ static size_t text_id(Span n) {
     if(!text_name(n)) error("需要字串");
     for(size_t i=0;i<moved_text.count;i++)
         if(moved_text.items[i].p==locals.items[id].p) error("字串已移交");
-    return id;
+    if(declaration_in(&invalid_aliases,locals.items[id])) error("借用已失效");
+    return owner_slot(id);
 }
 
 static void text_index(void) {
@@ -113,6 +151,45 @@ static void text_literal(int formatted) {
     fputs("finish(&buf,SEED_SITE); })",out);
 }
 
+static void text_expression(void) {
+    if(++result_depth>128) error("字串運算過深");
+    if(at("\"")) text_literal(0);
+    else {
+        Span origin=name();
+        if(at("(")) {
+            if(!contains(&text_results,origin)) error("需要已宣告的字串函式");
+            scalar_call(origin,0);
+        } else {
+            size_t id=text_id(origin);
+            if(take(".")) {
+                expect("move"); expect("("); expect(")");
+                transfer_text(local_index(origin));
+            } else {
+                fputs("({ int64_t pos=",out);
+                text_index();
+                if(take("=")) {
+                    if(!writable_slot(local_index(origin))) error("需要可變字串");
+                    if(id==local_index(origin)) invalidate_borrows(id);
+                    fputs("; AUTO_TEXT replacement=",out);
+                    text_expression();
+                    fprintf(out,"; replace_text(&local_%zu,pos,replacement,SEED_SITE); })",id);
+                } else fprintf(out,"; grapheme(local_%zu,pos,SEED_SITE); })",id);
+            }
+        }
+    }
+    --result_depth;
+}
+
+static int at_borrow(void) {
+    const char *saved=cursor;
+    Span n=peek_word();
+    if(!n.n) return 0;
+    cursor=n.p+n.n;
+    int found=take(".") && at("borrow");
+    cursor=saved;
+    return found;
+}
+
 static void text_binding(void) {
     int mutable=take("var");
     if(!mutable) expect("const");
@@ -135,18 +212,22 @@ static void text_binding(void) {
             formatted=1;
         }
         text_literal(formatted);
-    } else {
-        size_t id=text_id(name());
-        if(at("[")) {
-            fprintf(out,"grapheme(local_%zu,",id);
-            text_index();
-            fputs(",SEED_SITE)",out);
-        } else {
-            expect("."); expect("move"); expect("("); expect(")");
-            append(&moved_text,locals.items[id]);
-            fprintf(out,"take(&local_%zu)",id);
+    } else if(at_borrow()) {
+        Span origin=name();
+        size_t id=text_id(origin);
+        expect("."); expect("borrow"); expect("("); expect(")");
+        if(id!=local_index(origin) || (mutable && !writable_slot(id)))
+            error("借用來源不可變或已是借用");
+        for(size_t i=0;i<aliases.count;i++) {
+            if(owners.items[i].p==locals.items[id].p && declaration_in(&locals,aliases.items[i]) &&
+               !declaration_in(&invalid_aliases,aliases.items[i]) &&
+               (mutable || writable_slot(local_index(aliases.items[i]))))
+                error("字串借用衝突");
         }
-    }
+        append(&aliases,n);
+        append(&owners,locals.items[id]);
+        fputs("NULL",out);
+    } else text_expression();
     fputs(";\n",out);
     append(&locals,n); append(&text_locals,n);
 }

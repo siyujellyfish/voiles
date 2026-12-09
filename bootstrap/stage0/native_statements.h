@@ -5,8 +5,44 @@ static int writable_slot(size_t index) {
     return 0;
 }
 
+/* Look ahead over balanced blocks without interpreting braces in strings. */
+static void skip_block(void) {
+    unsigned depth=0;
+    do {
+        space();
+        if(!*cursor) error("缺少區塊結尾");
+        if(tokens && *cursor!='{' && *cursor!='}') { cursor=source+current_token()->end; continue; }
+        if(*cursor=='"') {
+            ++cursor;
+            while(*cursor && *cursor!='"') {
+                if(*cursor=='\\' && cursor[1]) ++cursor;
+                ++cursor;
+            }
+            if(!*cursor) error("字串未結束");
+        } else if(*cursor=='{') ++depth;
+        else if(*cursor=='}') {
+            if(!depth) error("缺少區塊");
+            --depth;
+            ++cursor;
+            if(!depth) return;
+            continue;
+        }
+        ++cursor;
+    } while(1);
+}
+
+static int has_continuation(void) {
+    const char *saved=cursor;
+    skip_block();
+    if(take("else")) skip_block();
+    int more=!at("}");
+    cursor=saved;
+    return more;
+}
+
 static int at_native_statement(void) {
     if(rust) return 0;
+    if(at("if")) return has_continuation();
     if(at("for") || at("while")) return 1;
     Span n=peek_word();
     if(!contains(&locals,n)) return 0;
@@ -23,7 +59,9 @@ static void native_assignment(void) {
     if(!writable_slot(id)) error("賦值需要可變名稱");
     if(text_name(n)) {
         if(at("[")) {
-            text_id(n);
+            size_t owner=text_id(n);
+            if(owner==id) invalidate_borrows(id);
+            id=owner;
             fprintf(out,"{ int64_t position=");
             text_index(); expect("=");
             fputs("; AUTO_TEXT rhs=",out);
@@ -32,14 +70,12 @@ static void native_assignment(void) {
             fprintf(out,"; AUTO_TEXT replaced=replace_text(&local_%zu,position,rhs,SEED_SITE); (void)replaced; }\n",id);
         } else {
             expect("=");
+            if(owner_slot(id)!=id) error("不可重綁字串借用");
+            invalidate_borrows(id);
             fputs("{ AUTO_TEXT rhs=",out);
-            if(at("\"")) text_literal(0);
-            else {
-                size_t other=text_id(name());
-                fprintf(out,"grapheme(local_%zu,",other);
-                text_index();
-                fputs(",SEED_SITE)",out);
-            }
+            text_expression();
+            for(size_t i=0;i<moved_text.count;i++)
+                if(moved_text.items[i].p==locals.items[id].p) moved_text.items[i]=(Span){0};
             fprintf(out,"; store(&local_%zu,take(&rhs)); }\n",id);
         }
     } else if(decimal_name(n)) {
@@ -56,10 +92,51 @@ static void native_assignment(void) {
 }
 
 static void native_simple(void);
+static int flow_block(void);
+static void flow_if(void) {
+    expect("if"); expect("(");
+    fputs("{\n",out);
+    boolean_expression(); expect(")");
+    fputs("if(done || part){\n",out);
+    flow_block();
+    if(take("else")) {
+        fputs("} else {\n",out);
+        flow_block();
+    }
+    fputs("} }\n",out);
+}
+
+static int flow_block(void) {
+    int exits=0;
+    size_t previous_moves=moved_text.count;
+    begin_body();
+    while(!at("}")) {
+        if(at("if")) { flow_if(); continue; }
+        if(loop_depth && (at("break") || at("continue"))) {
+            if(take("break")) { exits=1; fputs("break;\n",out); }
+            else { loop_continues[loop_depth-1]=1; expect("continue"); fputs("continue;\n",out); }
+            break;
+        }
+        if(at("return") && !seed_returns_bool && !decimal_result && !text_result) {
+            exits=1;
+            expect("return");
+            fputs("{\n",out); native_sum(0); fputs("return operand_0; }\n",out);
+            break;
+        }
+        if(at("var") || at("const") || at_bool_binding() || at_native_statement()) native_simple();
+        else error("種子迴圈不支援此陳述");
+    }
+    if(moved_text.count!=previous_moves || moved_records.count!=scope_base[nesting-1].moves)
+        error("迴圈不允許跨迭代移交");
+    size_t expired=invalid_aliases.count;
+    end_body();
+    invalid_aliases.count=expired;
+    return exits;
+}
+
 static void native_loop(void) {
     if(nesting>=191) error("迴圈巢狀過深");
     size_t base=locals.count;
-    size_t previous_moves=moved_text.count;
     if(take("for")) {
         Span index=name();
         if(contains(&locals,index) || bool_name(index)) error("重複索引名稱");
@@ -77,25 +154,22 @@ static void native_loop(void) {
         fputs("if(!(done || part)) break;\n",out);
     }
     fputs("seed_enter(s,depth);\n",out);
-    begin_body();
-    while(!at("}")) {
-        if(at("return") && !seed_returns_bool && !decimal_result) {
-            expect("return");
-            fputs("{\n",out); native_sum(0); fputs("return operand_0; }\n",out);
-            break;
-        }
-        if(at("var") || at("const") || at_bool_binding() || at_native_statement()) native_simple();
-        else error("種子迴圈不支援此陳述");
+    size_t expired=invalid_aliases.count;
+    loop_continues[loop_depth++]=0;
+    int exits=flow_block();
+    --loop_depth;
+    if(!exits || loop_continues[loop_depth]) {
+        for(size_t i=expired;i<invalid_aliases.count;i++)
+            if(declaration_in(&locals,invalid_aliases.items[i]))
+                error("迴圈下一次迭代會讀到失效的借用");
     }
-    if(moved_text.count!=previous_moves || moved_records.count!=scope_base[nesting-1].moves)
-        error("迴圈不允許跨迭代移交");
-    end_body();
     locals.count=base;
     fputs("} }\n",out);
 }
 
 static void native_simple(void) {
-    if(at("while") || at("for")) native_loop();
+    if(at("if")) flow_if();
+    else if(at("while") || at("for")) native_loop();
     else if(at_text_binding()) text_binding();
     else if(at_decimal_binding()) decimal_binding();
     else if(at_record_binding()) record_binding();
