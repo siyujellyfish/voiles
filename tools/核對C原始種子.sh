@@ -346,3 +346,62 @@ for body in 'return consume(pair.move()) + pair.value' 'return consume(2)' 'retu
     if "$work/seed/compiler" emit-c "$work/invalid-record.voil" > "$work/bad.c" 2>"$work/err"; then exit 1; fi
     test ! -s "$work/bad.c"
 done
+
+# 編譯完整模組。對清單與串流分別核對手算的半開位元組區間。
+scanner=$root/bootstrap/lexer/scanner.voil
+for driver in "$work/standalone-parser" "$work/seed/compiler"; do
+    env -i PATH="$work/bin" "$driver" emit-c "$scanner" > "$driver.scanner.c"
+done
+cmp "$work/standalone-parser.scanner.c" "$work/seed/compiler.scanner.c"
+cat > "$work/seed/scan_probe.c" <<'C'
+#include "compiler.scanner.c"
+int main(int argc,char **argv) {
+    (void)argv;
+    SeedMachine machine={0};
+    SeedInts input={malloc(4096*sizeof(int64_t)),0};
+    if(!input.data) return 1;
+    int c;
+    while((c=getchar())!=EOF) {
+        if(input.count>=4096) return 1;
+        input.data[input.count++]=c;
+    }
+    SeedList0 tokens=v_scan(&machine,0,input,argc==1,argc>1);
+    if(argc>1 && tokens.count) return 1;
+    for(size_t i=0;i<tokens.count;i++) {
+        SeedRecord0 t=tokens.data[i];
+        printf("%lld %lld %lld\n",(long long)t.f0,(long long)t.f1,(long long)t.f2);
+    }
+    free(tokens.data);
+    return 0;
+}
+C
+env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror "$work/seed/scan_probe.c" -o "$work/scan"
+printf 'fn x(\n12) -> "a"\r\n中\377"z' > "$work/data"
+cat > "$work/rows" <<'ROWS'
+1 0 2
+2 3 4
+5 4 5
+3 6 8
+5 8 9
+6 10 12
+4 13 16
+7 16 18
+5 18 21
+8 21 22
+8 22 24
+9 24 24
+ROWS
+"$work/scan" < "$work/data" > "$work/actual"
+cmp "$work/rows" "$work/actual"
+sed '/^7 /d' "$work/rows" > "$work/compact"
+"$work/scan" stream < "$work/data" > "$work/actual"
+cmp "$work/compact" "$work/actual"
+printf '9 0 0\n' > "$work/empty"
+"$work/scan" </dev/null > "$work/actual"
+cmp "$work/empty" "$work/actual"
+for change in 's/lines:bool/lines:int/' 's/return tokens.move()/return tokens/' 's/kind=kind/kind=stream/' 's/first{ b = first/first{ first = b/'; do
+    sed "$change" "$scanner" > "$work/invalid.voil"
+    if "$work/seed/compiler" emit-c "$work/invalid.voil" > "$work/bad.c" 2>"$work/err"; then exit 1; fi
+    test ! -s "$work/bad.c"
+    test -s "$work/err"
+done
