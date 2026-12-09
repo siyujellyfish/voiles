@@ -9,6 +9,8 @@ static char *load(const char *path) {
     if(memchr(data,0,(size_t)size)) {fprintf(stderr,"%s: 來源含 NUL\n",path); exit(1);}
     data[size]=0; return data;
 }
+#include "module_entry.h"
+
 /* Export the same named two-field ABI used by the later numeric kernel. */
 static void digit_exports(void) {
     const char *operations[]={"binary","octal","decimal","hexadecimal"};
@@ -37,7 +39,8 @@ int main(int argc,char **argv) {
     file=argv[2]; char *data=load(file); source=cursor=data;
     rust=!strcmp(argv[1],"emit-rust");
     out=tmpfile(); if(!out) {perror("tmpfile");return 1;}
-    parse_program();
+    int entry=!rust && !digits && parse_imported_entry();
+    if(!entry) parse_program();
     for(size_t i=0;i<seed_bool_calls.count;i++)
         if(!contains(&seed_bool_functions,seed_bool_calls.items[i])) error("呼叫需要 bool 返回函式");
     for(size_t i=0;i<calls.count;i++)
@@ -84,10 +87,11 @@ int main(int argc,char **argv) {
     if(!rust) {
         if(host_imported) puts("int64_t voiles_seed_entry(SeedMachine *s) { return v_main(s,0); }");
         else if(digits) puts("int64_t voiles_digits_main(SeedMachine *s) { return v_main(s,0); }");
-        else if(!module) puts("int main(void) { SeedMachine s={0}; return (uint8_t)v_main(&s,0); }");
+        else if(!entry && !module) puts("int main(void) { SeedMachine s={0}; return (uint8_t)v_main(&s,0); }");
     }
     int failed=fflush(stdout)!=0;
     release_record_types();
+    free(module_data); free(list_results.items); free(list_flags);
     free(list_functions.items); free(writable_ints.items);
     free(unary_functions.items); free(unary_calls.items); free(nullary_calls.items);
     fclose(out); free(bool_vars.items); free(bool_consts.items); free(locals.items); free(calls.items); free(functions.items); free(data);
