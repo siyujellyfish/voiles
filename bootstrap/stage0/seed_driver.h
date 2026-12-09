@@ -52,7 +52,9 @@ int main(int argc,char **argv) {
     }
     for(size_t i=0;i<nullary_calls.count;i++)
         if(contains(&unary_functions,nullary_calls.items[i])) error("實參數量不符");
-    if(!contains(&functions,(Span){"main",4})) error("缺少 main");
+    int module=list_functions.count && !contains(&functions,(Span){"main",4});
+    if(!module && !contains(&functions,(Span){"main",4})) error("缺少 main");
+    for(size_t i=0;i<list_functions.count;i++) if(contains(&calls,list_functions.items[i])) error("清單函式不可當作整數呼叫");
     for(size_t i=0;i<calls.count;i++)
         if(!contains(&functions,calls.items[i])) error("呼叫未宣告函式");
     if(digits) {
@@ -64,6 +66,7 @@ int main(int argc,char **argv) {
         puts("#include \"seed_runtime.h\"");
         emit_record_types(stdout);
         for(size_t i=0;i<functions.count;i++) {
+            if(contains(&list_functions,functions.items[i])) continue;
             fputs("static int64_t v_",stdout);
             fwrite(functions.items[i].p,1,functions.items[i].n,stdout);
             fputs("(SeedMachine *, unsigned",stdout);
@@ -81,10 +84,11 @@ int main(int argc,char **argv) {
     if(!rust) {
         if(host_imported) puts("int64_t voiles_seed_entry(SeedMachine *s) { return v_main(s,0); }");
         else if(digits) puts("int64_t voiles_digits_main(SeedMachine *s) { return v_main(s,0); }");
-        else puts("int main(void) { SeedMachine s={0}; return (uint8_t)v_main(&s,0); }");
+        else if(!module) puts("int main(void) { SeedMachine s={0}; return (uint8_t)v_main(&s,0); }");
     }
     int failed=fflush(stdout)!=0;
     release_record_types();
+    free(list_functions.items); free(writable_ints.items);
     free(unary_functions.items); free(unary_calls.items); free(nullary_calls.items);
     fclose(out); free(bool_vars.items); free(bool_consts.items); free(locals.items); free(calls.items); free(functions.items); free(data);
     return failed;

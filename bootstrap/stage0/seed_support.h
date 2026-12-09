@@ -311,6 +311,7 @@ static inline int at(const char *token) { return starts(token); }
 static inline int at_end(void) { space(); return !*cursor; }
 static inline void import_host(void) { expect("import"); expect("host"); host_imported=1; }
 static int seed_returns_bool;
+#include "list_body.h"
 static inline void begin_function(void) {
     expect("fn"); Span n=name();
     if (record_type(n) || contains(&functions,n)) error("重複函式");
@@ -321,6 +322,7 @@ static inline void begin_function(void) {
     if(!take(")")) {
         if(is(n,"main")) error("main 不接受參數");
         parameter=name(); expect(":");
+        if(take("list")) { list_signature(n,parameter); return; }
         if(!take("int")) {
             param_type=name();
             if(rust || !record_type(param_type)) error("未支援的參數型別");
@@ -350,6 +352,7 @@ static inline void check_slot(const char *local) {
 }
 static inline void term(const char *local) {
     check_slot(local);
+    if(element && !strcmp(local,"result")) { list_result(); return; }
     if(!rust) fprintf(out,"int64_t %s = ",local);
     atom(); if(!rust) fputs(";\n",out);
 }
@@ -368,6 +371,10 @@ static inline void begin_body(void) {
     scope_base[nesting].moves=moved_records.count;
     scope_base[nesting].ints=locals.count; scope_base[nesting].vars=bool_vars.count;
     scope_base[nesting].constants=bool_consts.count; comparison_op[nesting++]=NULL; expect("{");
+    if(element) {
+        scope_base[nesting-1].constants=0;
+        list_statements(0);
+    }
 }
 static inline void end_body(void) {
     if(!nesting) error("種子區塊邊界錯誤");

@@ -63,6 +63,7 @@ static void emit_record_types(FILE *stream) {
         for(size_t j=0;j<records[i].fields.count;j++) fprintf(stream," int64_t f%zu;",j);
         if(!records[i].fields.count) fputs(" unsigned char empty;",stream);
         fprintf(stream," } SeedRecord%zu;\n",i);
+        fprintf(stream,"typedef struct { SeedRecord%zu *data; size_t count, capacity; } SeedList%zu;\n",i,i);
     }
 }
 static void release_record_types(void) {
