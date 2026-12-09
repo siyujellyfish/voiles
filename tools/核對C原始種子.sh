@@ -405,3 +405,43 @@ for change in 's/lines:bool/lines:int/' 's/return tokens.move()/return tokens/' 
     test ! -s "$work/bad.c"
     test -s "$work/err"
 done
+
+# 由真正的入口載入同層模組，執行時只提供輸入檔。
+entry=$root/bootstrap/lexer/main.voil
+for driver in "$work/standalone-parser" "$work/seed/compiler"; do
+    env -i PATH="$work/bin" "$driver" emit-c "$entry" > "$driver.entry.c"
+done
+cmp "$work/standalone-parser.entry.c" "$work/seed/compiler.entry.c"
+for mode in build pack; do
+    lexer=$work/lexer-$mode
+    env -i PATH="$work/bin" "$work/seed/compiler" "$mode" "$entry" -o "$lexer"
+    env -i PATH=/missing "$lexer" "$work/data" > "$work/actual"
+    cmp "$work/rows" "$work/actual"
+    env -i PATH=/missing "$lexer" "$work/data" --compact > "$work/actual"
+    cmp "$work/compact" "$work/actual"
+    "$lexer" "$root/bootstrap/compiler.voil" > "$work/full-rows"
+    sed '/^7 /d' "$work/full-rows" > "$work/expected-stream"
+    "$lexer" "$root/bootstrap/compiler.voil" --compact > "$work/actual"
+    cmp "$work/expected-stream" "$work/actual"
+    if "$lexer" "$work/missing" > "$work/actual" 2>"$work/err"; then exit 1; fi
+    test ! -s "$work/actual"
+    test -s "$work/err"
+    if "$lexer" > "$work/actual" 2>"$work/err"; then exit 1; fi
+done
+mkdir "$work/renamed"
+sed 's/scanner/other/g;s/\.scan(/.collect(/;s/return 0/return 17/' "$entry" > "$work/renamed/main.voil"
+sed 's/fn scan(/fn collect(/;s/kind = 3/kind = 6/' "$scanner" > "$work/renamed/other.voil"
+"$work/seed/compiler" build "$work/renamed/main.voil" -o "$work/changed-lexer"
+rm "$work/renamed/other.voil"
+status=0
+"$work/changed-lexer" "$work/data" > "$work/actual" || status=$?
+test "$status" = 17
+sed 's/^3 /6 /' "$work/rows" > "$work/changed-rows"
+cmp "$work/changed-rows" "$work/actual"
+cp "$scanner" "$work/renamed/scanner.voil"
+for change in 's/import scanner/import missing/' 's/scanner.scan(/scanner.unknown(/' 's/data.move()/data/' 's/,lines,stream/,lines/' 's/token.kind/token.invalid/' 's/scanner.Token/scanner.Unknown/'; do
+    sed "$change" "$entry" > "$work/renamed/main.voil"
+    if "$work/seed/compiler" emit-c "$work/renamed/main.voil" > "$work/bad.c" 2>"$work/err"; then exit 1; fi
+    test ! -s "$work/bad.c"
+    test -s "$work/err"
+done

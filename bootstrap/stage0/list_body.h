@@ -1,6 +1,7 @@
 /* The seed accepts a consumed integer buffer, boolean flags and one
    record-list result. Scalar conditions share the normal seed checker. */
-static Names list_functions, writable_ints;
+static Names list_functions, writable_ints, list_results;
+static size_t *list_flags;
 static Span input_name, output_name;
 static SeedRecord *element;
 static size_t element_id;
@@ -27,6 +28,11 @@ static void list_signature(Span fn,Span input) {
     if(!element) error("清單需要已宣告的結構");
     expect("]");
     element_id=(size_t)(element-records);
+    append(&list_results,element->name);
+    size_t *flags=realloc(list_flags,list_functions.count*sizeof *flags);
+    if(!flags) error("記憶體不足");
+    list_flags=flags;
+    list_flags[list_functions.count-1]=bool_consts.count;
     fprintf(out,"SeedList%zu v_",element_id);
     write_span(fn);
     fputs("(SeedMachine *s, unsigned depth, SeedInts input",out);

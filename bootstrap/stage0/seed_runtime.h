@@ -58,4 +58,23 @@ static inline void *seed_reserve(void *data,size_t *capacity,size_t count,size_t
     return next;
 }
 
+static inline SeedInts seed_read_bytes(const char *path) {
+    FILE *stream=fopen(path,"rb");
+    if(!stream) { perror(path); exit(1); }
+    SeedInts bytes={0};
+    size_t capacity=0;
+    int byte;
+    while((byte=fgetc(stream))!=EOF) {
+        bytes.data=seed_reserve(bytes.data,&capacity,(size_t)bytes.count,sizeof *bytes.data);
+        bytes.data[bytes.count++]=byte;
+    }
+    int failed=ferror(stream);
+    if(fclose(stream) || failed) {
+        free(bytes.data);
+        fprintf(stderr,"無法讀取 %s\n",path);
+        exit(1);
+    }
+    return bytes;
+}
+
 #endif
