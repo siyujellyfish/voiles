@@ -148,6 +148,7 @@ static int parse_imported_entry(void) {
     file=path;
     source=cursor=module_data=load(path);
     if(at("import")) error("種子只支援單層匯入");
+    scan_scalar_signatures();
     parse_program();
     if(contains(&functions,(Span){"main",4})) error("匯入模組不可包含 main");
     if(imported_symbols.count) {

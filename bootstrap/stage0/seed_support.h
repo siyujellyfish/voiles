@@ -437,6 +437,11 @@ static inline void begin_function(void) {
     if ((imported_count && contains(&imported_aliases,n)) || record_type(n) || contains(&functions,n)) error("重複函式");
     append(&functions,n);
     locals.count=0;
+    if(!rust && !host_imported) {
+        bool_vars.count=bool_consts.count=0;
+        SeedSignature *sig=signature_of(n);
+        if(sig && sig->scalar) { scalar_declaration(sig,asynchronous); return; }
+    }
     expect("(");
     Span parameter={0}, param_type={0};
     if(!take(")")) {
