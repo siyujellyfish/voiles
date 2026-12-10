@@ -688,3 +688,46 @@ for body in 'var p:Pair=Pair(n=true) return 0' 'var p:Pair=Pair(b=1) return 0' '
     if "$cli" check "$work/project/bad.voil" 2>"$work/err"; then exit 1; fi
     test -s "$work/err"
 done
+
+# 純量容器鍵、值分別維持強型別；借用 bool 不得落入 int 槽。
+for body in \
+    'var flags:list[bool]=[false] flags.append(true) with flags[1] as x { if(x){return 42}else{return 0} }' \
+    'var d:dict{bool,bool}={true:false} d.set(false,true) with d[false] as x { if(x){return 42}else{return 0} }' \
+    'var d:dict{int,int}={1:10} d.set(1+1,42) with d[2] as x {return x}' \
+    'var d:dict{int,bool}={1:false} d.set(2,true) with d[2] as x {if(x){return 42}else{return 0}}' \
+    'var d:dict{bool,int}={false:1} d.set(true,42) with d[true] as x {return x}' \
+    'var d:dict{str,bool}={"a":false} d.set("b",true) with d["b"] as x {if(x){return 42}else{return 0}}'; do
+    printf '%s\n' "fn main()->int{$body}" > "$work/project/main.voil"
+    "$cli" check "$work/project/main.voil"
+    env -i PATH="$work/bin" "$cli" run "$work/project/main.voil" > "$work/actual"
+    test "$(cat "$work/actual")" = 42
+    for mode in build pack; do
+        rm -f "$work/typed-app"
+        env -i PATH="$work/bin" "$cli" "$mode" "$work/project/main.voil" -o "$work/typed-app"
+        status=0
+        "$work/typed-app" || status=$?
+        test "$status" -eq 42
+    done
+done
+for body in \
+    'var a:list[bool]=[1] return 0' \
+    'var a:list[bool]=[true] with a[0] as b {return b}' \
+    'var a:list[bool]=[true] with a[0] as b {b=false} return 0' \
+    'var a:list[bool]=[true] with a[0] as b {a.append(false)} return 0' \
+    'var a:list[bool]=[true] with a[0] as b {} if(b){return 1}else{return 0}' \
+    'var d:dict{int,int}={} d.set(true,42) return 0' \
+    'var d:dict{bool,int}={} d.set(1,42) return 0' \
+    'var d:dict{str,bool}={"a":42} return 0' \
+    'var d:dict{bool,bool}={true:false} with d[0] as b {return 0}' \
+    'var d:dict{int,bool}={} var x:dict{int,int}=d.move() return 0'; do
+    printf '%s\n' "fn main()->int{$body}" > "$work/project/bad.voil"
+    for mode in check run build pack; do
+        rm -f "$work/typed-invalid"
+        set -- "$work/project/bad.voil"
+        case "$mode" in build|pack) set -- "$@" -o "$work/typed-invalid";; esac
+        if env -i PATH="$work/bin" "$cli" "$mode" "$@" > "$work/actual" 2> "$work/err"; then exit 1; fi
+        test ! -e "$work/typed-invalid"
+        test ! -s "$work/actual"
+        test -s "$work/err"
+    done
+done
