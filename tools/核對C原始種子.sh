@@ -639,3 +639,24 @@ for body in 'return f(a=1,a=2)' 'return f(a=true,b=2)' \
     test ! -s "$work/actual"
     test -s "$work/err"
 done
+
+# 純值結構欄位的型別、const 權限與獨立複本。
+schema='struct Pair{var n:int=0 var b:bool=false const fixed:int=9}'
+printf '%s\n' "$schema" 'fn value()->int{return 40}' 'fn main()->int{ var p:Pair=Pair(b=true,n=value()+2) var copy:Pair=p p.n=0 p.b=false if(copy.b or p.b){return copy.n}else{return 1} }' > "$work/project/main.voil"
+"$cli" check "$work/project/main.voil"
+env -i PATH="$work/bin" "$cli" run "$work/project/main.voil" > "$work/actual"
+test "$(cat "$work/actual")" = 42
+for mode in build pack; do
+    rm -f "$work/record-app"
+    env -i PATH="$work/bin" "$cli" "$mode" "$work/project/main.voil" -o "$work/record-app"
+    status=0
+    "$work/record-app" || status=$?
+    test "$status" -eq 42
+done
+for body in 'var p:Pair=Pair(n=true) return 0' 'var p:Pair=Pair(b=1) return 0' 'var p:Pair=Pair() p.b=1 return 0' \
+    'var p:Pair=Pair() p.fixed=1 return 0' 'const p:Pair=Pair() p.n=1 return 0' \
+    'var p:Pair=Pair() return p.b' 'var p:Pair=Pair() if(p.n){return 1}else{return 0}'; do
+    printf '%s\n' "$schema" "fn main()->int{$body}" > "$work/project/bad.voil"
+    if "$cli" check "$work/project/bad.voil" 2>"$work/err"; then exit 1; fi
+    test -s "$work/err"
+done

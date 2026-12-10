@@ -20,7 +20,7 @@ static void digit_exports(void) {
         while(j<unary_functions.count && !same(unary_functions.items[j],n)) ++j;
         if(j==unary_functions.count || contains(&seed_bool_functions,n)) error("缺少整數累加函式");
         SeedRecord *r=record_type(parameter_types.items[j]);
-        if(!r || r->fields.count!=2) error("數字核心需要兩個整數欄位");
+        if(!r || r->fields.count!=2 || r->bool_fields.count) error("數字核心需要兩個整數欄位");
         size_t value=field_index(r,(Span){"value",5}), digit=field_index(r,(Span){"digit",5});
         fprintf(out,"int64_t seed_digit_%s(int64_t value,int64_t digit) { SeedMachine s={0}; "
                     "return v_%s(&s,0,(SeedRecord%zu){.f%zu=value,.f%zu=digit}); }\n",
