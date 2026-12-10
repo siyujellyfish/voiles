@@ -1,5 +1,16 @@
 /* Integer collections use the same owned nodes as the public C backend. */
 static Names integer_lists, text_dicts, nested_lists, nested_dicts, borrowed_nodes, moved_nodes, selections;
+/* 1～4 保留既有整數及巢狀清單的種類；其餘是純量布林清單與字典。 */
+enum { BOOL_LIST=5, BOOL_BOOL_DICT, INT_INT_DICT, INT_BOOL_DICT, BOOL_INT_DICT, STR_BOOL_DICT };
+static Names scalar_collections[STR_BOOL_DICT+1];
+
+static int dict_kind(int kind) { return kind==2 || kind==4 || kind>=BOOL_BOOL_DICT; }
+static int text_key_kind(int kind) { return kind==2 || kind==4 || kind==STR_BOOL_DICT; }
+static int bool_key_kind(int kind) { return kind==BOOL_BOOL_DICT || kind==BOOL_INT_DICT; }
+static int bool_value_kind(int kind) {
+    return kind==BOOL_LIST || kind==BOOL_BOOL_DICT || kind==INT_BOOL_DICT || kind==STR_BOOL_DICT;
+}
+static int nested_kind(int kind) { return kind==3 || kind==4; }
 static int uses_nodes;
 
 static int collection_kind(Span n) {
@@ -9,6 +20,8 @@ static int collection_kind(Span n) {
     if(declaration_in(&text_dicts,d)) return 2;
     if(declaration_in(&nested_lists,d)) return 3;
     if(declaration_in(&nested_dicts,d)) return 4;
+    for(int kind=BOOL_LIST;kind<=STR_BOOL_DICT;kind++)
+        if(declaration_in(&scalar_collections[kind],d)) return kind;
     return 0;
 }
 
@@ -52,18 +65,37 @@ static void nested_insert(size_t id,int dict) {
     else fprintf(out,"add_item(local_%zu,NULL,move_node(&child),SEED_SITE); }\n",id);
 }
 
-static void collection_insert(size_t id,int dict,int literal) {
-    fputs("{\n",out);
-    if(dict) {
+/* 所有鍵在值之前求值，先完成暫存再寫入容器。 */
+static void collection_key(int kind) {
+    if(text_key_kind(kind)) {
         fputs("AUTO_TEXT key=",out);
         if(at("\"")) text_literal(0);
         else fprintf(out,"retain(local_%zu)",text_id(name()));
-        expect(literal?":":",");
         fputs(";\n",out);
+    } else {
+        fputs("int64_t key; {\n",out);
+        if(bool_key_kind(kind)) {
+            boolean_expression();
+            fputs("key=done || part; }\n",out);
+        } else {
+            native_sum(0);
+            fputs("key=operand_0; }\n",out);
+        }
     }
-    native_sum(0);
-    if(dict) fprintf(out,"set_key(local_%zu,0,take(&key),node(INTEGER,operand_0,SEED_SITE),SEED_SITE); }\n",id);
-    else fprintf(out,"add_item(local_%zu,NULL,node(INTEGER,operand_0,SEED_SITE),SEED_SITE); }\n",id);
+}
+static void collection_insert(size_t id,int kind,int literal) {
+    fputs("{\n",out);
+    if(dict_kind(kind)) {
+        collection_key(kind);
+        expect(literal?":":",");
+    }
+    int boolean=bool_value_kind(kind);
+    if(boolean) boolean_expression(); else native_sum(0);
+    const char *tag=boolean?"BOOLEAN":"INTEGER", *value=boolean?"done || part":"operand_0";
+    if(dict_kind(kind))
+        fprintf(out,"set_key(local_%zu,%s,%s,node(%s,%s,SEED_SITE),SEED_SITE); }\n",id,
+                text_key_kind(kind)?"0":"key",text_key_kind(kind)?"take(&key)":"NULL",tag,value);
+    else fprintf(out,"add_item(local_%zu,NULL,node(%s,%s,SEED_SITE),SEED_SITE); }\n",id,tag,value);
 }
 
 static int at_collection_binding(void) {
@@ -83,15 +115,27 @@ static void collection_binding(void) {
     Span n=name();
     if(contains(&locals,n) || bool_name(n)) error("重複容器名稱");
     expect(":");
-    int dict=take("dict");
-    if(dict) { expect("{"); expect("str"); expect(","); }
-    else { expect("list"); expect("["); }
+    int dict=take("dict"), key_type=0;
+    if(dict) {
+        expect("{");
+        if(take("str")) key_type=1;
+        else if(take("int")) key_type=2;
+        else { expect("bool"); key_type=3; }
+        expect(",");
+    } else { expect("list"); expect("["); }
     int nested=take("list");
     if(nested) expect("[");
-    expect("int");
-    if(nested) expect("]");
+    int boolean=take("bool");
+    if(!boolean) expect("int");
+    if(nested) {
+        if(boolean || (dict && key_type!=1)) error("巢狀容器型別尚未移植");
+        expect("]");
+    }
     expect(dict?"}":"]");
-    int kind=nested?(dict?4:3):(dict?2:1);
+    int kind=nested?(dict?4:3):!dict?(boolean?BOOL_LIST:1):
+             key_type==1?(boolean?STR_BOOL_DICT:2):
+             key_type==2?(boolean?INT_BOOL_DICT:INT_INT_DICT):
+                         (boolean?BOOL_BOOL_DICT:BOOL_INT_DICT);
     expect("=");
     uses_nodes=uses_text=1;
     size_t id=locals.count;
@@ -101,7 +145,7 @@ static void collection_binding(void) {
         if(!take(dict?"}":"]")) {
             do {
                 if(nested) nested_insert(id,dict);
-                else collection_insert(id,dict,1);
+                else collection_insert(id,kind,1);
             } while(take(","));
             expect(dict?"}":"]");
         }
@@ -110,7 +154,7 @@ static void collection_binding(void) {
         fputs(";\n",out);
     }
     append(&locals,n);
-    append(nested?(dict?&nested_dicts:&nested_lists):(dict?&text_dicts:&integer_lists),n);
+    append(kind>=BOOL_LIST?&scalar_collections[kind]:nested?(dict?&nested_dicts:&nested_lists):(dict?&text_dicts:&integer_lists),n);
     if(mutable) append(&mutable_slots,n);
 }
 
@@ -118,10 +162,9 @@ static void collection_method(void) {
     Span n=name();
     size_t id=collection_slot(n,1);
     int kind=collection_kind(n);
-    if(kind>2) error("巢狀容器只支援唯讀選取");
-    int dict=kind==2;
-    expect("."); expect(dict?"set":"append"); expect("(");
-    collection_insert(id,dict,0);
+    if(nested_kind(kind)) error("巢狀容器只支援唯讀選取");
+    expect("."); expect(dict_kind(kind)?"set":"append"); expect("(");
+    collection_insert(id,kind,0);
     expect(")");
 }
 
@@ -133,11 +176,10 @@ static int native_with(void) {
     expect("[");
     fputs("{\n",out);
     int kind=collection_kind(n);
-    if(kind==2 || kind==4) {
-        fputs("AUTO_TEXT key=",out);
-        if(at("\"")) text_literal(0);
-        else fprintf(out,"retain(local_%zu)",text_id(name()));
-        fprintf(out,"; AUTO_NODE selected=SEED_CHECK(select_key(local_%zu,0,key,SEED_SITE));\n",id);
+    if(dict_kind(kind)) {
+        collection_key(kind);
+        fprintf(out,"AUTO_NODE selected=SEED_CHECK(select_key(local_%zu,%s,%s,SEED_SITE));\n",id,
+                text_key_kind(kind)?"0":"key",text_key_kind(kind)?"key":"NULL");
     } else {
         native_sum(0);
         fprintf(out,"AUTO_NODE selected=SEED_CHECK(select_index(local_%zu,operand_0,SEED_SITE));\n",id);
@@ -145,14 +187,23 @@ static int native_with(void) {
     expect("]"); expect("as");
     Span alias=name();
     if(contains(&locals,alias) || bool_name(alias)) error("重複元素名稱");
-    append(&selections,locals.items[id]); append(&locals,alias);
-    if(kind>2) {
-        append(&integer_lists,alias);
-        append(&borrowed_nodes,alias);
-        fprintf(out,"Node *local_%zu=selected;\n",base);
-    } else fprintf(out,"int64_t local_%zu=scalar(selected,SEED_SITE);\n",base);
+    append(&selections,locals.items[id]);
+    size_t bool_base=bool_consts.count;
+    if(bool_value_kind(kind)) {
+        append(&bool_consts,alias);
+        fputs("int64_t b_",out); write_span(alias);
+        fputs("=scalar(selected,SEED_SITE);\n",out);
+    } else {
+        append(&locals,alias);
+        if(nested_kind(kind)) {
+            append(&integer_lists,alias);
+            append(&borrowed_nodes,alias);
+            fprintf(out,"Node *local_%zu=selected;\n",base);
+        } else fprintf(out,"int64_t local_%zu=scalar(selected,SEED_SITE);\n",base);
+    }
     int terminal=flow_block();
     locals.count=base;
+    bool_consts.count=bool_base;
     --selections.count;
     fputs("}\n",out);
     return terminal;

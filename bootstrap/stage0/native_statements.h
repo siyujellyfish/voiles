@@ -145,17 +145,18 @@ static int native_try(void) {
     return body_returns && handler_returns;
 }
 
-static void flow_if(void) {
+static int flow_if(void) {
     expect("if"); expect("(");
     fputs("{\n",out);
     boolean_expression(); expect(")");
     fputs("if(done || part){\n",out);
-    flow_block();
+    int then_exits=flow_block(), else_exits=0;
     if(take("else")) {
         fputs("} else {\n",out);
-        flow_block();
+        else_exits=flow_block();
     }
     fputs("} }\n",out);
+    return then_exits && else_exits;
 }
 
 static int flow_block(void) {
@@ -171,7 +172,10 @@ static int flow_block(void) {
             if(native_try()) { exits=1; break; }
             continue;
         }
-        if(at("if")) { flow_if(); continue; }
+        if(at("if")) {
+            if(flow_if() && at("}")) { exits=1; break; }
+            continue;
+        }
         if(loop_depth && (at("break") || at("continue"))) {
             if(take("break")) { exits=1; fputs("break;\n",out); }
             else { loop_continues[loop_depth-1]=1; expect("continue"); fputs("continue;\n",out); }
