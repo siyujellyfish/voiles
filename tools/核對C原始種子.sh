@@ -570,3 +570,31 @@ grep -q '失效的借用' "$work/err"
 for suite in M7例外 M7直接等待 M7字串; do
     env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對$suite.py" "$cli"
 done
+
+# A fault in an imported function must name the defining module and operator,
+# even if the entry has another handler that selects the shared fault runtime.
+cat > "$work/project/math.voil" <<'SOURCE'
+fn crash()->int{
+    return 1/0
+}
+SOURCE
+for entry in \
+    'fn main()->int{return crash()}' \
+    'fn handled()->int{try{return 2/0}except EvaluationError{return 42}} fn main()->int{return crash()}'; do
+    printf '%s\n' 'import crash from math as crash' "$entry" > "$work/project/main.voil"
+    "$cli" check "$work/project/main.voil"
+    if env -i PATH="$work/bin" "$cli" run "$work/project/main.voil" > "$work/actual" 2> "$work/err"; then exit 1; fi
+    test ! -s "$work/actual"
+    grep -Fq 'math.voil:2:13:' "$work/err"
+    cp "$work/err" "$work/expected-fault"
+    for mode in build pack; do
+        rm -f "$work/site-app"
+        env -i PATH="$work/bin" "$cli" "$mode" "$work/project/main.voil" -o "$work/site-app"
+        if "$work/site-app" > "$work/actual" 2> "$work/err"; then exit 1; fi
+        test ! -s "$work/actual"
+        cmp "$work/expected-fault" "$work/err"
+    done
+done
+printf '%s\n' 'import crash from math as crash' 'fn main()->int{try{return crash()}except EvaluationError{return 42}}' > "$work/project/main.voil"
+env -i PATH="$work/bin" "$cli" run "$work/project/main.voil" > "$work/actual"
+test "$(cat "$work/actual")" = 42

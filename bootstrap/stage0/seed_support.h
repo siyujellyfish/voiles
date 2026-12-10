@@ -520,6 +520,7 @@ static inline void term(const char *local) {
 }
 static inline void additive_term(const char *local) {
     check_slot(local);
+    space(); const char *position=cursor;
     int subtract=at("-");
     expect(subtract ? "-" : "+");
     if(rust) {
@@ -529,6 +530,7 @@ static inline void additive_term(const char *local) {
     } else {
         fputs("{\n",out);
         native_product(0);
+        emit_arithmetic_site(position);
         fprintf(out,"%s = seed_%s(%s,operand_0); }\n",local,subtract?"sub":"add",local);
     }
 }
