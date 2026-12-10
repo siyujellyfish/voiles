@@ -44,7 +44,8 @@ jobs:
       - name: 種子公開語言差距稽核（靜態接受及拒絕）
         run: |
           sh tools/bootstrap-stage0.sh target/seed-audit
-          python3 tools/核對種子公開差距.py target/p02/voiles target/seed-audit/compiler
+          python3 tools/測試種子差距稽核.py
+          python3 tools/核對種子公開差距.py target/p02/voiles target/seed-audit/compiler --guard-rejections
 
   bootstrap:
     name: 詞法記號驅動的兩代重建
