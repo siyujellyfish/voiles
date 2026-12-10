@@ -731,3 +731,12 @@ for body in \
         test -s "$work/err"
     done
 done
+
+# 唯讀選取內兩臂都返回時，控制流必須正確終止；單臂返回不足以證明。
+printf '%s\n' 'fn main()->int{ var a:list[int]=[42] with a[0] as n { if(n>0){return n}else{return 0} } }' > "$work/project/main.voil"
+"$cli" check "$work/project/main.voil"
+env -i PATH="$work/bin" "$cli" run "$work/project/main.voil" > "$work/actual"
+test "$(cat "$work/actual")" = 42
+printf '%s\n' 'fn main()->int{ var a:list[int]=[42] with a[0] as n { if(n>0){return n} } }' > "$work/project/bad.voil"
+if "$cli" check "$work/project/bad.voil" > "$work/actual" 2>"$work/err"; then exit 1; fi
+test -s "$work/err"
