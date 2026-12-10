@@ -62,7 +62,7 @@ static void text_index(void) {
     if(digit(*cursor)) integer_literal();
     else {
         Span n=name();
-        if(text_name(n) || decimal_name(n) || local_record_type(locals.items[local_index(n)]).n)
+        if(text_name(n) || decimal_name(n) || optional_int_name(n) || collection_kind(n) || local_record_type(locals.items[local_index(n)]).n)
             error("索引需要 int");
         fprintf(out,"local_%zu",local_index(n));
     }

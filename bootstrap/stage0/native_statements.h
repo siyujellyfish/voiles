@@ -43,7 +43,7 @@ static int has_continuation(void) {
 static int at_native_statement(void) {
     if(rust) return 0;
     if(at("if") || at("try") || at("with")) return has_continuation();
-    if(at_collection_binding() || collection_kind(peek_word())) return 1;
+    if(at_optional_binding() || at_collection_binding() || collection_kind(peek_word())) return 1;
     if(at("for") || at("while")) return 1;
     Span n=peek_word();
     if(!contains(&locals,n)) return 0;
@@ -63,7 +63,12 @@ static void native_assignment(void) {
     size_t id=local_index(n);
     if(!writable_slot(id)) error("賦值需要可變名稱");
     SeedRecord *record=record_type(local_record_type(locals.items[id]));
-    if(record) {
+    if(optional_int_name(n)) {
+        expect("=");
+        fputs("{\n",out);
+        optional_node();
+        fprintf(out,"put_node(&local_%zu,move_node(&candidate)); }\n",id);
+    } else if(record) {
         require_live_record(locals.items[id]);
         expect(".");
         Span field=name();
@@ -145,14 +150,44 @@ static int native_try(void) {
     return body_returns && handler_returns;
 }
 
+/* 首版縮限僅授權直接缺失比較後、緊接分支的單一裸名稱 return。
+   證明不流入任意運算、函式呼叫、重新賦值或下一個陳述。 */
+static Span optional_return_proof;
+static Span optional_condition(int *present) {
+    if(rust || host_imported) return (Span){0};
+    const char *saved=cursor;
+    int negate=take("not");
+    if(negate && !take("(")) goto no_match;
+    Span n=peek_word();
+    if(!optional_int_name(n)) goto no_match;
+    cursor=n.p+n.n;
+    int unequal=take("!=");
+    if(!unequal && !take("==")) goto no_match;
+    if(!take("none")) goto no_match;
+    if(negate && !take(")")) goto no_match;
+    if(!at(")")) goto no_match;
+    *present=unequal!=negate;
+    return locals.items[local_index(n)];
+no_match:
+    cursor=saved;
+    return (Span){0};
+}
+
 static int flow_if(void) {
     expect("if"); expect("(");
     fputs("{\n",out);
-    boolean_expression(); expect(")");
+    int present=0;
+    Span optional=optional_condition(&present);
+    if(optional.n) {
+        fprintf(out,"int done=0,part=local_%zu->tag%sMISSING;\n",local_index(optional),present?"!=":"==");
+    } else boolean_expression();
+    expect(")");
     fputs("if(done || part){\n",out);
+    if(optional.n && present) optional_return_proof=optional;
     int then_exits=flow_block(), else_exits=0;
     if(take("else")) {
         fputs("} else {\n",out);
+        if(optional.n && !present) optional_return_proof=optional;
         else_exits=flow_block();
     }
     fputs("} }\n",out);
@@ -162,7 +197,22 @@ static int flow_if(void) {
 static int flow_block(void) {
     int exits=0;
     size_t previous_moves=moved_text.count;
+    Span proof=optional_return_proof;
+    optional_return_proof=(Span){0};
     begin_body();
+    if(proof.n && !seed_returns_bool && !decimal_result && !text_result && at("return")) {
+        const char *saved=cursor;
+        expect("return");
+        Span n=peek_word();
+        if(same(n,proof)) {
+            cursor=n.p+n.n;
+            if(at("}")) {
+                fprintf(out,"return SEED_CHECK(scalar(local_%zu,SEED_SITE));\n",local_index(proof));
+                exits=1;
+            }
+        }
+        if(!exits) cursor=saved;
+    }
     while(!at("}")) {
         if(at("with")) {
             if(native_with()) { exits=1; break; }
@@ -238,6 +288,7 @@ static void native_loop(void) {
 
 static void native_simple(void) {
     if(at("with")) native_with();
+    else if(at_optional_binding()) optional_binding();
     else if(at_collection_binding()) collection_binding();
     else if(collection_kind(peek_word())) collection_method();
     else if(at("try")) native_try();

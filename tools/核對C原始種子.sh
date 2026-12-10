@@ -740,3 +740,46 @@ test "$(cat "$work/actual")" = 42
 printf '%s\n' 'fn main()->int{ var a:list[int]=[42] with a[0] as n { if(n>0){return n} } }' > "$work/project/bad.voil"
 if "$cli" check "$work/project/bad.voil" > "$work/actual" 2>"$work/err"; then exit 1; fi
 test -s "$work/err"
+
+# Optional[int] 的缺失標籤與縮限證明不等同整數零，也不能逃逸。
+for body in \
+    'var x:Optional[int]=none x=42 if(x!=none){return x} return 0' \
+    'var x:Optional[int]=0 if(x==none){return 1} return 42' \
+    'var a:list[Optional[int]]=[none,42] with a[1] as x {if(not (x==none)){return x}} return 0' \
+    'var a:list[Optional[int]]=[] a.append(none) a.append(42) with a[1] as x {if(x==none){return 0}else{return x}}' \
+    'var d:dict{str,Optional[int]}={"a":none} d.set("a",42) with d["a"] as x {if(x!=none){return x}} return 0' \
+    'const a:list[Optional[int]]=[none,7] return len(a)+40'; do
+    printf '%s\n' "fn main()->int{$body}" > "$work/project/main.voil"
+    "$cli" check "$work/project/main.voil"
+    env -i PATH="$work/bin" "$cli" run "$work/project/main.voil" > "$work/actual"
+    test "$(cat "$work/actual")" = 42
+    for mode in build pack; do
+        rm -f "$work/optional-app"
+        env -i PATH="$work/bin" "$cli" "$mode" "$work/project/main.voil" -o "$work/optional-app"
+        status=0
+        "$work/optional-app" || status=$?
+        test "$status" -eq 42
+    done
+done
+for body in \
+    'var x:Optional[int]=false return 0' \
+    'var x:Optional[int]=42 return x' \
+    'var x:Optional[int]=42 if(x!=none){var k:int=0 return x} return 0' \
+    'var x:Optional[int]=42 if(x!=none){x=none return x} return 0' \
+    'var x:Optional[int]=42 if(x==none){return x} return 0' \
+    'const x:Optional[int]=none x=42 return 0' \
+    'var a:list[Optional[int]]=[42] with a[0] as x {return x}' \
+    'var a:list[Optional[int]]=[42] with a[0] as x {x=none} return 0' \
+    'var a:list[Optional[int]]=[true] return 0' \
+    'var x:Optional[int]=42 var s:str="*" return s[x][0]'; do
+    printf '%s\n' "fn main()->int{$body}" > "$work/project/bad.voil"
+    for mode in check run build pack; do
+        rm -f "$work/optional-invalid"
+        set -- "$work/project/bad.voil"
+        case "$mode" in build|pack) set -- "$@" -o "$work/optional-invalid";; esac
+        if env -i PATH="$work/bin" "$cli" "$mode" "$@" > "$work/actual" 2> "$work/err"; then exit 1; fi
+        test ! -e "$work/optional-invalid"
+        test ! -s "$work/actual"
+        test -s "$work/err"
+    done
+done
