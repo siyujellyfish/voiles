@@ -16,13 +16,27 @@ static int decimal_name(Span n) {
     return 0;
 }
 
+static int record_decimal_field(void) {
+    if(rust) return 0;
+    Span n=peek_word();
+    if(!contains(&locals,n)) return 0;
+    size_t id=local_index(n);
+    SeedRecord *r=record_type(local_record_type(locals.items[id]));
+    if(!r) return 0;
+    const char *saved=cursor;
+    cursor=n.p+n.n;
+    int found=take(".") && contains(&r->decimal_fields,peek_word());
+    cursor=saved;
+    return found;
+}
+
 static int decimal_operand(void) {
     if(rust) return 0;
     const char *saved=cursor;
     while(take("-")) {}
     space();
     Span n=peek_word();
-    int found=is(n,"float") || decimal_name(n) || contains(&decimal_functions,n);
+    int found=is(n,"float") || decimal_name(n) || contains(&decimal_functions,n) || record_decimal_field();
     if(digit(*cursor)) {
         while(digit(*cursor)) ++cursor;
         found=*cursor=='.' && digit(cursor[1]);
@@ -31,7 +45,7 @@ static int decimal_operand(void) {
     return found;
 }
 
-static void decimal_literal(void) {
+static int64_t decimal_literal_value(void) {
     DecimalMagnitude coeff=0;
     int significant=0, sticky=0, exponent=0;
     space();
@@ -53,8 +67,11 @@ static void decimal_literal(void) {
             }
         }
     }
-    int64_t encoded=decimal_round(coeff,exponent,sticky,0,"");
-    fprintf(out,"INT64_C(%" PRId64 ")",encoded);
+    return decimal_round(coeff,exponent,sticky,0,"");
+}
+
+static void decimal_literal(void) {
+    fprintf(out,"INT64_C(%" PRId64 ")",decimal_literal_value());
 }
 
 static void decimal_expression(void);
@@ -72,7 +89,13 @@ static void decimal_atom(void) {
         else { expect("infinity"); fputs("DEC_INF",out); }
         expect("("); expect(")");
     } else if(digit(*cursor)) decimal_literal();
-    else {
+    else if(record_decimal_field()) {
+        Span n=name(); size_t id=local_index(n);
+        require_live_record(locals.items[id]);
+        SeedRecord *r=record_type(local_record_type(locals.items[id]));
+        expect(".");
+        fprintf(out,"local_%zu.f%zu",id,field_index(r,name()));
+    } else {
         Span n=name();
         if(decimal_name(n)) fprintf(out,"local_%zu",local_index(n));
         else {
