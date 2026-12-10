@@ -81,7 +81,7 @@ def inspect(reference, seed, source, expected, env, all_modes):
                 raise RuntimeError(f"公開執行期反例基準失效：{ref_run!r}")
             wanted = ref_run
         else:
-            if ref_run != (0, f"{expected}\\n", ""):
+            if ref_run != (0, f"{expected}\n", ""):
                 raise RuntimeError(f"公開執行結果基準失效：{ref_run!r}")
             wanted = (expected % 256, "", "")
         outcomes["run"] = "一致" if seed_run == ref_run else "執行結果或診斷不同"
