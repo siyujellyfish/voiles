@@ -1,15 +1,16 @@
 /* Integer collections use the same owned nodes as the public C backend. */
 static Names integer_lists, text_dicts, nested_lists, nested_dicts, borrowed_nodes, moved_nodes, selections;
 /* 1～4 保留既有整數及巢狀清單的種類；其餘是純量布林清單與字典。 */
-enum { BOOL_LIST=5, BOOL_BOOL_DICT, INT_INT_DICT, INT_BOOL_DICT, BOOL_INT_DICT, STR_BOOL_DICT };
-static Names scalar_collections[STR_BOOL_DICT+1];
+enum { BOOL_LIST=5, BOOL_BOOL_DICT, INT_INT_DICT, INT_BOOL_DICT, BOOL_INT_DICT, STR_BOOL_DICT, OPTIONAL_INT_LIST, STR_OPTIONAL_INT_DICT };
+static Names scalar_collections[STR_OPTIONAL_INT_DICT+1];
 
-static int dict_kind(int kind) { return kind==2 || kind==4 || kind>=BOOL_BOOL_DICT; }
-static int text_key_kind(int kind) { return kind==2 || kind==4 || kind==STR_BOOL_DICT; }
+static int dict_kind(int kind) { return kind==2 || kind==4 || (kind>=BOOL_BOOL_DICT && kind<=STR_BOOL_DICT) || kind==STR_OPTIONAL_INT_DICT; }
+static int text_key_kind(int kind) { return kind==2 || kind==4 || kind==STR_BOOL_DICT || kind==STR_OPTIONAL_INT_DICT; }
 static int bool_key_kind(int kind) { return kind==BOOL_BOOL_DICT || kind==BOOL_INT_DICT; }
 static int bool_value_kind(int kind) {
     return kind==BOOL_LIST || kind==BOOL_BOOL_DICT || kind==INT_BOOL_DICT || kind==STR_BOOL_DICT;
 }
+static int optional_value_kind(int kind) { return kind==OPTIONAL_INT_LIST || kind==STR_OPTIONAL_INT_DICT; }
 static int nested_kind(int kind) { return kind==3 || kind==4; }
 static int uses_nodes;
 
@@ -20,7 +21,7 @@ static int collection_kind(Span n) {
     if(declaration_in(&text_dicts,d)) return 2;
     if(declaration_in(&nested_lists,d)) return 3;
     if(declaration_in(&nested_dicts,d)) return 4;
-    for(int kind=BOOL_LIST;kind<=STR_BOOL_DICT;kind++)
+    for(int kind=BOOL_LIST;kind<=STR_OPTIONAL_INT_DICT;kind++)
         if(declaration_in(&scalar_collections[kind],d)) return kind;
     return 0;
 }
@@ -83,11 +84,50 @@ static void collection_key(int kind) {
         }
     }
 }
+/* 初值先求值，再建立或提交節點；none 使用獨立標籤。 */
+static void optional_node(void) {
+    if(take("none")) fputs("AUTO_NODE candidate=node(MISSING,0,SEED_SITE);\n",out);
+    else {
+        native_sum(0);
+        fputs("AUTO_NODE candidate=node(INTEGER,operand_0,SEED_SITE);\n",out);
+    }
+}
+
+static int at_optional_binding(void) {
+    if(rust || host_imported) return 0;
+    const char *saved=cursor;
+    int found=0;
+    if(take("var") || take("const")) { (void)name(); found=take(":") && at("Optional"); }
+    cursor=saved;
+    return found;
+}
+
+static void optional_binding(void) {
+    int mutable=take("var");
+    if(!mutable) expect("const");
+    Span n=name();
+    if(contains(&locals,n) || bool_name(n)) error("重複 Optional 名稱");
+    expect(":"); expect("Optional"); expect("["); expect("int"); expect("]"); expect("=");
+    uses_nodes=uses_text=1;
+    size_t id=locals.count;
+    fprintf(out,"AUTO_NODE local_%zu=NULL; {\n",id);
+    optional_node();
+    fprintf(out,"put_node(&local_%zu,move_node(&candidate)); }\n",id);
+    append(&locals,n); append(&optional_ints,n);
+    if(mutable) append(&mutable_slots,n);
+}
+
 static void collection_insert(size_t id,int kind,int literal) {
     fputs("{\n",out);
     if(dict_kind(kind)) {
         collection_key(kind);
         expect(literal?":":",");
+    }
+    if(optional_value_kind(kind)) {
+        optional_node();
+        if(dict_kind(kind)) fprintf(out,"set_key(local_%zu,0,take(&key),move_node(&candidate),SEED_SITE); }\n",id);
+        else fprintf(out,"add_item(local_%zu,NULL,move_node(&candidate),SEED_SITE); }\n",id);
+        return;
     }
     int boolean=bool_value_kind(kind);
     if(boolean) boolean_expression(); else native_sum(0);
@@ -125,14 +165,20 @@ static void collection_binding(void) {
     } else { expect("list"); expect("["); }
     int nested=take("list");
     if(nested) expect("[");
-    int boolean=take("bool");
-    if(!boolean) expect("int");
+    int optional=take("Optional"), boolean=0;
+    if(optional) {
+        if(nested || (dict && key_type!=1)) error("Optional 容器型別尚未移植");
+        expect("["); expect("int"); expect("]");
+    } else {
+        boolean=take("bool");
+        if(!boolean) expect("int");
+    }
     if(nested) {
         if(boolean || (dict && key_type!=1)) error("巢狀容器型別尚未移植");
         expect("]");
     }
     expect(dict?"}":"]");
-    int kind=nested?(dict?4:3):!dict?(boolean?BOOL_LIST:1):
+    int kind=optional?(dict?STR_OPTIONAL_INT_DICT:OPTIONAL_INT_LIST):nested?(dict?4:3):!dict?(boolean?BOOL_LIST:1):
              key_type==1?(boolean?STR_BOOL_DICT:2):
              key_type==2?(boolean?INT_BOOL_DICT:INT_INT_DICT):
                          (boolean?BOOL_BOOL_DICT:BOOL_INT_DICT);
@@ -195,7 +241,10 @@ static int native_with(void) {
         fputs("=scalar(selected,SEED_SITE);\n",out);
     } else {
         append(&locals,alias);
-        if(nested_kind(kind)) {
+        if(optional_value_kind(kind)) {
+            append(&optional_ints,alias);
+            fprintf(out,"Node *local_%zu=selected;\n",base);
+        } else if(nested_kind(kind)) {
             append(&integer_lists,alias);
             append(&borrowed_nodes,alias);
             fprintf(out,"Node *local_%zu=selected;\n",base);
