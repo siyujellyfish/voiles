@@ -41,6 +41,11 @@ jobs:
       - name: 重測免 rustc 的公開來源矩陣
         run: python3 tools/核對免Rust廣域矩陣.py target/p02/voiles
 
+      - name: 種子公開語言差距稽核（靜態接受及拒絕）
+        run: |
+          sh tools/bootstrap-stage0.sh target/seed-audit
+          python3 tools/核對種子公開差距.py target/p02/voiles target/seed-audit/compiler
+
   bootstrap:
     name: 詞法記號驅動的兩代重建
     needs: build
