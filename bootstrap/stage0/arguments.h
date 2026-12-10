@@ -3,6 +3,8 @@
 typedef struct {
     Span function;
     Names names, types;
+    int scalar;
+    Span result;
 } SeedSignature;
 static SeedSignature *signatures;
 static size_t signature_count;
@@ -12,6 +14,103 @@ static SeedSignature *signature_of(Span n) {
     for(size_t i=0;i<signature_count;i++)
         if(same(signatures[i].function,n)) return &signatures[i];
     return NULL;
+}
+
+static void skip_block(void);
+
+/* Collect only ordinary scalar headers. The real parser still validates
+   each declaration and body; the table makes forward calls typed before
+   argument emission. Resource signatures keep their existing path. */
+static int scan_scalar_header(void) {
+    const char *saved=cursor;
+    SeedSignature sig={.function=name(),.scalar=1};
+    if(!take("(") || at(")")) goto skip;
+    do {
+        if(at(")")) break;
+        Span n=name(), kind;
+        if(!take(":")) goto skip;
+        if(take("int")) kind=(Span){"int",3};
+        else if(take("bool")) kind=(Span){"bool",4};
+        else goto skip;
+        if(contains(&sig.names,n)) error("重複形參");
+        append(&sig.names,n);
+        append(&sig.types,kind);
+    } while(take(","));
+    if(!sig.names.count || !take(")") || !take("->")) goto skip;
+    if(take("int")) sig.result=(Span){"int",3};
+    else if(take("bool")) sig.result=(Span){"bool",4};
+    else goto skip;
+    if(!at("{")) goto skip;
+    if(signature_of(sig.function)) error("重複函式");
+    SeedSignature *next=realloc(signatures,(signature_count+1)*sizeof *next);
+    if(!next) error("記憶體不足");
+    signatures=next;
+    signatures[signature_count++]=sig;
+    return 1;
+skip:
+    free(sig.names.items); free(sig.types.items);
+    cursor=saved;
+    return 0;
+}
+
+static void scan_scalar_signatures(void) {
+    if(rust || tokens || at("import")) return;
+    const char *saved=cursor;
+    for(;;) {
+        space();
+        if(!*cursor) break;
+        if(take("fn")) { (void)scan_scalar_header(); continue; }
+        if(*cursor=='{') { skip_block(); continue; }
+        if(*cursor=='"') {
+            ++cursor;
+            while(*cursor && *cursor!='"') {
+                if(*cursor=='\\' && cursor[1]) ++cursor;
+                ++cursor;
+            }
+            if(!*cursor) error("字串未結束");
+            ++cursor;
+        } else if(word(*cursor)) {
+            while(word(*cursor)) ++cursor;
+        } else ++cursor;
+    }
+    cursor=saved;
+}
+
+static void scalar_declaration(SeedSignature *sig,int asynchronous) {
+    if(is(sig->function,"main")) error("main 不接受參數");
+    if(shared_text.count) error("共享字串子集僅支援無參數函式");
+    expect("(");
+    for(size_t i=0;i<sig->names.count;i++) {
+        if(i) expect(",");
+        Span n=name();
+        if(!same(n,sig->names.items[i])) error("形參名稱不符");
+        expect(":");
+        if(is(sig->types.items[i],"bool")) {
+            if(asynchronous) error("直接等待引數需要 int");
+            expect("bool");
+            append(&bool_consts,n);
+        } else {
+            expect("int");
+            append(&locals,n);
+        }
+    }
+    (void)take(",");
+    expect(")"); expect("->");
+    seed_returns_bool=is(sig->result,"bool");
+    if(seed_returns_bool) {
+        if(asynchronous) error("種子僅支援整數等待結果");
+        expect("bool");
+        append(&seed_bool_functions,sig->function);
+    } else expect("int");
+    fputs("static int64_t v_",out); write_span(sig->function);
+    fputs("(SeedMachine *s, unsigned depth",out);
+    size_t slot=0;
+    for(size_t i=0;i<sig->names.count;i++) {
+        if(is(sig->types.items[i],"bool")) {
+            fputs(", int64_t b_",out); write_span(sig->names.items[i]);
+        } else fprintf(out,", int64_t local_%zu",slot++);
+    }
+    fputs(") {\nseed_enter(s, depth);\n",out);
 }
 
 static void multi_signature(Span n,Span parameter,Span type) {
@@ -104,10 +203,16 @@ static void multi_call(SeedSignature *sig) {
             fputs(";\n",out);
         } else {
             fprintf(out,"int64_t arg_%zu; {\n",slot);
-            native_sum(0);
-            fprintf(out,"arg_%zu=operand_0; }\n",slot);
+            if(is(sig->types.items[slot],"bool")) {
+                boolean_expression();
+                fprintf(out,"arg_%zu=done || part; }\n",slot);
+            } else {
+                native_sum(0);
+                fprintf(out,"arg_%zu=operand_0; }\n",slot);
+            }
         }
     }
+    if(sig->scalar) (void)take(",");
     expect(")");
     fputs("v_",out); write_span(sig->function); fputs("(s,depth+1",out);
     for(size_t i=0;i<sig->types.count;i++)
