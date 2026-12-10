@@ -59,45 +59,71 @@ def inspect(reference, seed, source, expected, env, all_modes):
     actual = call(seed, "check")
     status = classify_check(expected, baseline, actual)
     detail = {"reference_check": baseline, "seed_check": actual}
-    if not all_modes or status not in (
-        "檢查接受一致", "靜態拒絕一致", "拒絕診斷不同"
-    ):
+    if not all_modes:
+        return status, detail
+
+    # 即使 check 或 run 不一致，仍獨立量測後續入口；不執行拒絕案例的產物。
+    detail["entry_outcomes"] = {"check": status}
+    outcomes = detail["entry_outcomes"]
+    ref_run = call(reference, "run")
+    seed_run = call(seed, "run")
+    detail["reference_run"] = ref_run
+    detail["seed_run"] = seed_run
+    if expected == "reject":
+        if not rejected(ref_run):
+            raise RuntimeError(f"公開反例 run 基準失效：{ref_run!r}")
+        outcomes["run"] = ("一致" if seed_run == ref_run else
+                           "拒絕診斷不同" if rejected(seed_run) else "反例入口不一致")
+        wanted = None
+    else:
+        if expected == "runtime":
+            if not rejected(ref_run):
+                raise RuntimeError(f"公開執行期反例基準失效：{ref_run!r}")
+            wanted = ref_run
+        else:
+            if ref_run != (0, f"{expected}\\n", ""):
+                raise RuntimeError(f"公開執行結果基準失效：{ref_run!r}")
+            wanted = (expected % 256, "", "")
+        outcomes["run"] = "一致" if seed_run == ref_run else "執行結果或診斷不同"
+
+    for mode in ("build", "pack"):
+        ref_exe = root / ("reference-" + mode)
+        seed_exe = root / ("seed-" + mode)
+        ref_built = call(reference, mode, ref_exe)
+        seed_built = call(seed, mode, seed_exe)
+        detail["reference_" + mode] = ref_built
+        detail["seed_" + mode] = seed_built
+        detail["reference_" + mode + "_artifact"] = ref_exe.is_file()
+        detail["seed_" + mode + "_artifact"] = seed_exe.is_file()
+        if expected == "reject":
+            if not rejected(ref_built) or ref_exe.exists():
+                raise RuntimeError(f"公開反例 {mode} 基準失效：{ref_built!r}")
+            outcomes[mode] = ("反例入口不一致" if not rejected(seed_built) or seed_exe.exists()
+                              else "一致" if seed_built == ref_built else "拒絕診斷不同")
+            continue
+        if ref_built != (0, "", "") or not ref_exe.is_file():
+            raise RuntimeError(f"公開 {mode} 基準失效：{ref_built!r}")
+        ref_product = invoke([ref_exe], root, env)
+        detail["reference_product_" + mode] = ref_product
+        if ref_product != wanted:
+            raise RuntimeError(f"公開 {mode} 產物基準失效：{ref_product!r}")
+        if seed_built != ref_built or not seed_exe.is_file():
+            outcomes[mode] = mode + " 建置落差"
+            continue
+        seed_product = invoke([seed_exe], root, env)
+        detail["product_" + mode] = seed_product
+        outcomes[mode] = "一致" if seed_product == ref_product else mode + " 產物落差"
+
+    if status in ("反例誤接受", "檢查異常", "正例遭拒絕"):
         return status, detail
     if expected == "reject":
-        equal = status == "靜態拒絕一致"
-        for mode in ("run", "build", "pack"):
-            exe = root / ("seed-" + mode) if mode != "run" else None
-            got = call(seed, mode, exe)
-            detail["seed_" + mode] = got
-            if not rejected(got) or (exe is not None and exe.exists()):
-                return "反例入口不一致", detail
-            equal = equal and got == baseline
+        if "反例入口不一致" in outcomes.values():
+            return "反例入口不一致", detail
+        equal = status == "靜態拒絕一致" and all(outcomes[m] == "一致" for m in ("run", "build", "pack"))
         return ("四入口靜態拒絕一致" if equal else "拒絕診斷不同"), detail
-
-    ref_run = call(reference, "run")
-    detail["reference_run"] = ref_run
-    if expected == "runtime":
-        if not rejected(ref_run):
-            raise RuntimeError(f"公開執行期反例基準失效：{ref_run!r}")
-        wanted = ref_run
-    else:
-        if ref_run != (0, f"{expected}\n", ""):
-            raise RuntimeError(f"公開執行結果基準失效：{ref_run!r}")
-        wanted = (expected % 256, "", "")
-    seed_run = call(seed, "run")
-    detail["seed_run"] = seed_run
-    if seed_run != ref_run:
-        return "執行結果或診斷不同", detail
-    for mode in ("build", "pack"):
-        exe = root / ("seed-" + mode)
-        built = call(seed, mode, exe)
-        detail["seed_" + mode] = built
-        if built != (0, "", "") or not exe.is_file():
-            return mode + " 建置落差", detail
-        executed = invoke([exe], root, env)
-        detail["product_" + mode] = executed
-        if executed != wanted:
-            return mode + " 產物落差", detail
+    for mode in ("run", "build", "pack"):
+        if outcomes[mode] != "一致":
+            return outcomes[mode], detail
     return "四入口及原生結果一致", detail
 
 
@@ -109,6 +135,8 @@ def main():
                         help="另執行 run、build、pack 及兩種實體產物")
     parser.add_argument("--strict", action="store_true",
                         help="只允許四入口與診斷一致，須搭配 --all-modes")
+    parser.add_argument("--guard-rejections", action="store_true",
+                        help="反例誤接受或檢查異常時失敗，合法來源缺口仍只報告")
     args = parser.parse_args()
     if args.strict and not args.all_modes:
         parser.error("--strict 必須搭配 --all-modes")
@@ -144,6 +172,8 @@ def main():
                                  ensure_ascii=False), flush=True)
     print(json.dumps({"mode": "all" if args.all_modes else "check", "total": len(cases),
                       "counts": dict(counts)}, ensure_ascii=False), flush=True)
+    if args.guard_rejections and any(counts[k] for k in ("反例誤接受", "檢查異常", "反例入口不一致")):
+        raise SystemExit("種子反例或檢查安全守門失敗")
     if args.strict and counts["四入口靜態拒絕一致"] + counts["四入口及原生結果一致"] != len(cases):
         raise SystemExit("種子仍有公開來源差距")
 
