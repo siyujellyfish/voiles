@@ -223,9 +223,20 @@ static inline void integer_literal(void) {
 static inline int at(const char *token) { return starts(token); }
 static int seed_returns_bool;
 #include "decimal_input.h"
+/* Optional[int] 的宣告身分與普通整數分開，不得由 C 隱含轉型。 */
+static Names optional_ints;
+static int optional_int_name(Span n) {
+    if(!contains(&locals,n)) return 0;
+    Span declaration=locals.items[local_index(n)];
+    for(size_t i=0;i<optional_ints.count;i++)
+        if(optional_ints.items[i].p==declaration.p) return 1;
+    return 0;
+}
+static int collection_kind(Span n);
 #include "text_input.h"
 #include "containers.h"
 static inline void local_value(Span n) {
+    if(optional_int_name(n)) error("Optional 需要有效缺失比較縮限");
     if(collection_kind(n)) {
         if(collection_kind(n)!=1) error("需要整數清單");
         size_t id=collection_slot(n,1);
