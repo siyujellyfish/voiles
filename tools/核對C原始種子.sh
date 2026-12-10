@@ -640,6 +640,34 @@ for body in 'return f(a=1,a=2)' 'return f(a=true,b=2)' \
     test -s "$work/err"
 done
 
+# 巢狀清單及字典的內層只借用，不移交所有權。
+for decl in 'var rows:list[list[int]] = [[1],[40,2]]' 'var rows:dict{str,list[int]} = {"a":[1],"b":[40,2]}'; do
+    case "$decl" in
+        *dict*) key='"b"' ;;
+        *) key=1 ;;
+    esac
+    printf '%s\n' "fn main()->int{ $decl" "with rows[$key] as row { with row[0] as first { with row[1] as second { return first+second } } } }" > "$work/project/main.voil"
+    "$cli" check "$work/project/main.voil"
+    env -i PATH="$work/bin" "$cli" run "$work/project/main.voil" > "$work/actual"
+    test "$(cat "$work/actual")" = 42
+    for mode in build pack; do
+        rm -f "$work/nested-app"
+        env -i PATH="$work/bin" "$cli" "$mode" "$work/project/main.voil" -o "$work/nested-app"
+        status=0
+        "$work/nested-app" || status=$?
+        test "$status" -eq 42
+    done
+    for body in 'row.append(3) return 0' 'var bad:list[int] = row.move() return 0'; do
+        printf '%s\n' "fn main()->int{ $decl" "with rows[$key] as row { $body } }" > "$work/project/bad.voil"
+        if "$cli" check "$work/project/bad.voil" 2>"$work/err"; then exit 1; fi
+        test -s "$work/err"
+    done
+done
+printf '%s\n' 'fn main()->int{ var rows:list[list[int]] = [[]] with rows[0] as row { with row[0] as n { return n } } }' > "$work/project/main.voil"
+"$cli" check "$work/project/main.voil"
+if env -i PATH="$work/bin" "$cli" run "$work/project/main.voil" > "$work/actual" 2>"$work/err"; then exit 1; fi
+test -s "$work/err"
+
 # 純值結構欄位的型別、const 權限與獨立複本。
 schema='struct Pair{var n:int=0 var b:bool=false const fixed:int=9}'
 printf '%s\n' "$schema" 'fn value()->int{return 40}' 'fn main()->int{ var p:Pair=Pair(b=true,n=value()+2) var copy:Pair=p p.n=0 p.b=false if(copy.b or p.b){return copy.n}else{return 1} }' > "$work/project/main.voil"
