@@ -154,7 +154,7 @@ int main(int argc,char **argv) {
             const char *operations[]={"add","sub","mul","div","mod","floor_div","pow"};
             const char *symbols="+-*/%F^";
             for(size_t i=0;i<sizeof operations/sizeof operations[0];i++)
-                printf("#define seed_%s(a,b) SEED_CHECK(arithmetic((a),'%c',(b),SEED_SITE))\n",operations[i],symbols[i]);
+                printf("#define seed_%s(a,b) SEED_CHECK(arithmetic((a),'%c',(b),seed_site))\n",operations[i],symbols[i]);
             puts("#define parse_int(a,b) SEED_CHECK(parse_int(a,b))");
             puts("#define byte_at(a,b,c,d) SEED_CHECK(byte_at(a,b,c,d))");
             puts("#define grapheme(a,b,c) SEED_CHECK(grapheme(a,b,c))");
