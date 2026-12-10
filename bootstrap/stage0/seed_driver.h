@@ -89,7 +89,10 @@ int main(int argc,char **argv) {
             append(&shared_text,n); append(&text_locals,n); append(&mutable_slots,n);
         }
     }
-    if(!entry) parse_program();
+    if(!entry) {
+        if(!digits) scan_scalar_signatures();
+        parse_program();
+    }
     for(size_t i=0;i<awaited_calls.count;i++)
         if(!contains(&async_functions,awaited_calls.items[i])) error("等待需要 async 函式");
     for(size_t i=0;i<immediate_calls.count;i++)

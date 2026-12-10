@@ -598,3 +598,44 @@ done
 printf '%s\n' 'import crash from math as crash' 'fn main()->int{try{return crash()}except EvaluationError{return 42}}' > "$work/project/main.voil"
 env -i PATH="$work/bin" "$cli" run "$work/project/main.voil" > "$work/actual"
 test "$(cat "$work/actual")" = 42
+
+# Reuse the public scalar matrix after typed forward signatures are available.
+python3 "$root/tools/核對M7純量呼叫.py" "$cli"
+cat > "$work/project/main.voil" <<'SOURCE'
+fn main()->int{
+    var total:int=0
+    const bound:int=4
+    for i in 1..bound{
+        var j:int=0
+        while(j < 5){
+            j=j+1
+            if(j==2){continue}
+            if(j==4){break}
+            total=total+i
+        }
+    }
+    return await finish(extra=choose(enabled=true,n=30),base=total,)
+}
+fn choose(n:int,enabled:bool,)->int{if(enabled){return n}else{return 0}}
+async fn finish(base:int,extra:int)->int{return base+extra}
+SOURCE
+for compiler in "$work/standalone-parser" "$cli"; do
+    "$compiler" emit-c "$work/project/main.voil" > "$compiler.loops.c"
+done
+cmp "$work/standalone-parser.loops.c" "$cli.loops.c"
+env -i PATH="$work/bin" "$cli" run "$work/project/main.voil" > "$work/actual"
+test "$(cat "$work/actual")" = 42
+printf '%s\n' 'fn diff(a:int,b:int)->int{return a-b}' 'fn main()->int{return diff(b=1/0,a=2**-1)}' > "$work/project/main.voil"
+if "$cli" run "$work/project/main.voil" > "$work/actual" 2>"$work/err"; then exit 1; fi
+test ! -s "$work/actual"
+grep -Fq 'main.voil:2:' "$work/err"
+grep -q '整數除法錯誤' "$work/err"
+for body in 'return f(a=1,a=2)' 'return f(a=true,b=2)' \
+    'for i in 0..2{i=1} return 0' 'for i in 0..2{} return i' \
+    'const n:int=0 while(false){n=1} return n' 'return await job(false)' \
+    'return job(1)' 'while(false){var n:int=2} const n:int=1 n=2 return n'; do
+    printf '%s\n' 'fn f(a:int,b:int)->int{return a+b}' 'async fn job(x:int)->int{return x}' "fn main()->int{$body}" > "$work/project/bad.voil"
+    if "$cli" emit-c "$work/project/bad.voil" > "$work/actual" 2>"$work/err"; then exit 1; fi
+    test ! -s "$work/actual"
+    test -s "$work/err"
+done
