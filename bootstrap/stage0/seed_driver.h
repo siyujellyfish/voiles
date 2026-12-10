@@ -208,7 +208,7 @@ int main(int argc,char **argv) {
     for(size_t i=0;i<signature_count;i++) {
         free(signatures[i].names.items); free(signatures[i].types.items);
     }
-    free(integer_lists.items); free(text_dicts.items); free(moved_nodes.items); free(selections.items);
+    free(integer_lists.items); free(text_dicts.items); free(nested_lists.items); free(nested_dicts.items); free(borrowed_nodes.items); free(moved_nodes.items); free(selections.items);
     free(signatures); free(multi_parameters.items);
     free(text_results.items); free(parameters.items); free(consuming.items);
     free(read_calls.items); free(named_arguments.items);
