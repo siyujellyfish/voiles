@@ -1,8 +1,8 @@
-/* Seed record values contain initialized int fields only. Keep source spans for
+/* Seed record values contain initialized int/bool fields only. Keep source spans for
    type identity, independently of the generated C field and variable names. */
 typedef struct {
     Span name;
-    Names fields;
+    Names fields, bool_fields, const_fields;
     Names defaults; /* Empty span means that the constructor must supply it. */
 } SeedRecord;
 static SeedRecord *records;
@@ -47,11 +47,16 @@ static void seed_record(void) {
         if(!immutable) expect("var");
         Span f=name();
         if(contains(&r->fields,f)) error("重複欄位");
-        append(&r->fields,f); expect(":"); expect("int");
+        append(&r->fields,f); expect(":");
+        int boolean=take("bool");
+        if(boolean) append(&r->bool_fields,f); else expect("int");
+        if(immutable) append(&r->const_fields,f);
         Span value={0};
         if(take("=")) {
             space(); value.p=cursor;
-            (void)unsigned_literal();
+            if(boolean) {
+                if(!take("true")) expect("false");
+            } else (void)unsigned_literal();
             value.n=(size_t)(cursor-value.p);
         } else if(immutable) error("const 欄位需要預設值");
         append(&r->defaults,value);
@@ -69,6 +74,7 @@ static void emit_record_types(FILE *stream) {
 static void release_record_types(void) {
     for(size_t i=0;i<record_count;i++) {
         free(records[i].fields.items); free(records[i].defaults.items);
+        free(records[i].bool_fields.items); free(records[i].const_fields.items);
     }
     free(records); free(record_bindings.items); free(binding_types.items);
     free(moved_records.items); free(parameter_types.items); free(argument_types.items);

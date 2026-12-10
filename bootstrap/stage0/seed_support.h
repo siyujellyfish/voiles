@@ -246,7 +246,10 @@ static inline void local_value(Span n) {
             SeedRecord *r=record_type(local_record_type(locals.items[i]));
             if(r) {
                 require_live_record(locals.items[i]); expect(".");
-                fprintf(out,"local_%zu.f%zu",i,field_index(r,name())); return;
+                Span field=name();
+                size_t slot=field_index(r,field);
+                if(contains(&r->bool_fields,field)) error("bool 欄位不可作為 int");
+                fprintf(out,"local_%zu.f%zu",i,slot); return;
             }
             if(rust) { fputs("v_",out); write_span(n); }
             else fprintf(out,"local_%zu",i);
@@ -265,33 +268,51 @@ static inline int at_record_binding(void) {
     cursor=saved; return result;
 }
 static inline void record_binding(void) {
-    if(!take("var")) expect("const");
+    int mutable=take("var");
+    if(!mutable) expect("const");
     Span n=name(); expect(":");
     if(contains(&locals,n) || bool_name(n)) error("重複區域名稱");
     Span type=name();
     SeedRecord *r=record_type(type);
     expect("=");
-    if(!r || !same(name(),type)) error("需要相同型別的建構子");
+    Span origin=name();
+    if(!r) error("未知結構型別");
     size_t id=locals.count;
-    fprintf(out,"SeedRecord%zu local_%zu={0};\n",(size_t)(r-records),id);
-    Names supplied={0}; expect("(");
-    if(!take(")")) {
-        do {
-            Span f=name(); size_t slot=field_index(r,f); expect("=");
-            if(contains(&supplied,f)) error("重複建構引數");
-            append(&supplied,f); fprintf(out,"local_%zu.f%zu=",id,slot);
-            space(); if(digit(*cursor)) integer_literal(); else local_value(name());
-            fputs(";\n",out);
-        } while(take(","));
-        expect(")");
+    if(!same(origin,type)) {
+        size_t from=local_index(origin);
+        if(!same(local_record_type(locals.items[from]),type)) error("結構複製型別不符");
+        require_live_record(locals.items[from]);
+        if(at(".")) error("本批僅支援純值複製");
+        fprintf(out,"SeedRecord%zu local_%zu=local_%zu;\n",(size_t)(r-records),id,from);
+    } else {
+        fprintf(out,"SeedRecord%zu local_%zu={0};\n",(size_t)(r-records),id);
+        Names supplied={0}; expect("(");
+        if(!take(")")) {
+            do {
+                Span f=name(); size_t slot=field_index(r,f); expect("=");
+                if(contains(&supplied,f)) error("重複建構引數");
+                append(&supplied,f);
+                fputs("{\n",out);
+                int boolean=contains(&r->bool_fields,f);
+                if(boolean) boolean_expression(); else native_sum(0);
+                fprintf(out,"local_%zu.f%zu=%s; }\n",id,slot,boolean?"done || part":"operand_0");
+            } while(take(",") && !at(")"));
+            expect(")");
+        }
+        for(size_t j=0;j<r->fields.count;j++) if(!contains(&supplied,r->fields.items[j])) {
+            Span value=r->defaults.items[j];
+            if(!value.n) error("種子結構欄位需要初始化");
+            if(contains(&r->bool_fields,r->fields.items[j]))
+                fprintf(out,"local_%zu.f%zu=%d;\n",id,j,is(value,"true"));
+            else {
+                fprintf(out,"local_%zu.f%zu=INT64_C(",id,j);
+                write_span(value); fputs(");\n",out);
+            }
+        }
+        free(supplied.items);
     }
-    for(size_t j=0;j<r->fields.count;j++) if(!contains(&supplied,r->fields.items[j])) {
-        Span value=r->defaults.items[j];
-        if(!value.n) error("種子結構欄位需要初始化");
-        fprintf(out,"local_%zu.f%zu=INT64_C(",id,j); write_span(value); fputs(");\n",out);
-    }
-    free(supplied.items);
     append(&locals,n); append(&record_bindings,n); append(&binding_types,type);
+    if(mutable) append(&mutable_slots,n);
 }
 static inline void begin_local(void) {
     int mutable=take("var");
@@ -595,9 +616,22 @@ static inline int at_boolean_group(void) {
     cursor=saved;
     return boolean;
 }
+static inline int record_bool_field(void) {
+    if(rust) return 0;
+    Span n=peek_word();
+    if(!contains(&locals,n)) return 0;
+    size_t id=local_index(n);
+    SeedRecord *r=record_type(local_record_type(locals.items[id]));
+    if(!r) return 0;
+    const char *saved=cursor;
+    cursor=n.p+n.n;
+    int found=take(".") && contains(&r->bool_fields,peek_word());
+    cursor=saved;
+    return found;
+}
 static inline int at_boolean_condition(void) {
     Span n=peek_word();
-    if(decimal_operand() || at_boolean_group() || at("not") || at("true") || at("false") || bool_name(n)) return 1;
+    if(decimal_operand() || record_bool_field() || at_boolean_group() || at("not") || at("true") || at("false") || bool_name(n)) return 1;
     if(!n.n) return 0;
     const char *saved=cursor;
     cursor=n.p+n.n;
@@ -608,6 +642,15 @@ static inline int at_boolean_condition(void) {
     return standalone;
 }
 static inline void boolean_operand(void) {
+    if(record_bool_field()) {
+        Span n=name();
+        size_t id=local_index(n);
+        require_live_record(locals.items[id]);
+        SeedRecord *r=record_type(local_record_type(locals.items[id]));
+        expect(".");
+        fprintf(out,"local_%zu.f%zu",id,field_index(r,name()));
+        return;
+    }
     if(at("true") || at("false") || bool_name(peek_word())) {emit_bool_value(); return;}
     scalar_call(name(),1);
 }

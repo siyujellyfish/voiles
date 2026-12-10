@@ -50,6 +50,10 @@ static int at_native_statement(void) {
     const char *saved=cursor;
     cursor=n.p+n.n;
     int found=at("[") || (at("=") && !at("=="));
+    if(local_record_type(locals.items[local_index(n)]).n && take(".")) {
+        (void)name();
+        found=at("=") && !at("==");
+    }
     cursor=saved;
     return found;
 }
@@ -58,7 +62,19 @@ static void native_assignment(void) {
     Span n=name();
     size_t id=local_index(n);
     if(!writable_slot(id)) error("賦值需要可變名稱");
-    if(text_name(n)) {
+    SeedRecord *record=record_type(local_record_type(locals.items[id]));
+    if(record) {
+        require_live_record(locals.items[id]);
+        expect(".");
+        Span field=name();
+        size_t slot=field_index(record,field);
+        if(contains(&record->const_fields,field)) error("const 欄位不可賦值");
+        expect("=");
+        fputs("{\n",out);
+        int boolean=contains(&record->bool_fields,field);
+        if(boolean) boolean_expression(); else native_sum(0);
+        fprintf(out,"local_%zu.f%zu=%s; }\n",id,slot,boolean?"done || part":"operand_0");
+    } else if(text_name(n)) {
         if(at("[")) {
             size_t owner=text_id(n);
             if(owner==id) invalidate_borrows(id);
