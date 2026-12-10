@@ -822,3 +822,44 @@ for body in \
         test -s "$work/err"
     done
 done
+
+# 容器一般簽章、前向呼叫、具名引數及移交返回，不使用掃描器 ABI。
+cat > "$work/project/container-functions" <<'SOURCE'
+fn main()->int{
+    var a:list[int]=make()
+    var b:list[int]=pass(a.move())
+    return read(n=2,a=b.move())
+}
+fn make()->list[int]{var a:list[int]=[40,2] return a.move()}
+fn pass(a:list[int])->list[int]{return a.move()}
+fn read(a:list[int],n:int)->int{with a[0] as x {return x+n}}
+SOURCE
+cp "$work/project/container-functions" "$work/project/main.voil"
+"$cli" check "$work/project/main.voil"
+env -i PATH="$work/bin" "$cli" run "$work/project/main.voil" > "$work/actual"
+test "$(cat "$work/actual")" = 42
+for mode in build pack; do
+    rm -f "$work/container-fn-app"
+    env -i PATH="$work/bin" "$cli" "$mode" "$work/project/main.voil" -o "$work/container-fn-app"
+    status=0
+    "$work/container-fn-app" || status=$?
+    test "$status" -eq 42
+done
+for body in \
+    'var a:list[int]=make() return read(a,2)' \
+    'var a:list[int]=make() var b:list[int]=pass(a.move()) return len(a)' \
+    'var a:list[bool]=[true] return read(a.move(),2)' \
+    'var a:list[int]=make() with a[0] as x {return read(a.move(),2)}' \
+    'return make()' \
+    'var a:list[bool]=make() return 0'; do
+    { sed '1,/^}/d' "$work/project/container-functions"; printf '%s\n' "fn main()->int{$body}"; } > "$work/project/bad.voil"
+    for mode in check run build pack; do
+        rm -f "$work/container-fn-invalid"
+        set -- "$work/project/bad.voil"
+        case "$mode" in build|pack) set -- "$@" -o "$work/container-fn-invalid";; esac
+        if env -i PATH="$work/bin" "$cli" "$mode" "$@" > "$work/actual" 2> "$work/err"; then exit 1; fi
+        test ! -e "$work/container-fn-invalid"
+        test ! -s "$work/actual"
+        test -s "$work/err"
+    done
+done

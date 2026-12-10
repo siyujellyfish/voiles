@@ -368,6 +368,7 @@ static inline void checked_call(Span target,int boolean,int awaited) {
     SeedSignature *sig=signature_of(target);
     if(!rust && !host_imported) fputs("SEED_CHECK(",out);
     if(sig) {
+        if(collection_type_kind(sig->result)) error("容器結果不可當作純量");
         multi_call(sig);
         if(!host_imported) fputs(")",out);
         return;
@@ -467,7 +468,7 @@ static inline int at_end(void) { space(); return !*cursor; }
 static inline void import_host(void) { expect("import"); expect("host"); host_imported=1; }
 #include "list_body.h"
 static inline void begin_function(void) {
-    decimal_result=text_result=0;
+    decimal_result=text_result=collection_result=0;
     int asynchronous=!rust && take("async");
     expect("fn"); Span n=name();
     if(asynchronous) {
@@ -545,6 +546,14 @@ static inline void check_slot(const char *local) {
 #include "native_integer.h"
 static inline void term(const char *local) {
     check_slot(local);
+    if(collection_result && !strcmp(local,"result")) {
+        fputs("Node *result=",out);
+        if(at_collection_call()) collection_call(collection_result);
+        else node_move(name(),collection_result);
+        if(!at("}")) error("容器返回後需要結束區塊");
+        fputs(";\n",out);
+        return;
+    }
     if(text_result && !strcmp(local,"result")) {
         fputs("Text *result=",out);
         text_expression();

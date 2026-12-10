@@ -205,7 +205,7 @@ static int flow_block(void) {
     Span proof=optional_return_proof;
     optional_return_proof=(Span){0};
     begin_body();
-    if(proof.n && !seed_returns_bool && !decimal_result && !text_result && at("return")) {
+    if(proof.n && !seed_returns_bool && !decimal_result && !text_result && !collection_result && at("return")) {
         const char *saved=cursor;
         expect("return");
         Span n=peek_word();
@@ -234,6 +234,14 @@ static int flow_block(void) {
         if(loop_depth && (at("break") || at("continue"))) {
             if(take("break")) { exits=1; fputs("break;\n",out); }
             else { loop_continues[loop_depth-1]=1; expect("continue"); fputs("continue;\n",out); }
+            break;
+        }
+        if(at("return") && collection_result) {
+            exits=1;
+            expect("return"); fputs("return ",out);
+            if(at_collection_call()) collection_call(collection_result);
+            else node_move(name(),collection_result);
+            fputs(";\n",out);
             break;
         }
         if(at("return") && !seed_returns_bool && !decimal_result && !text_result) {
