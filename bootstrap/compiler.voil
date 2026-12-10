@@ -820,10 +820,18 @@ fn native_body()->int{
     return host.native_action("open") + native_bindings() + native_statement() + host.native_action("close")
 }
 fn native_statement()->int{
-    if(host.at("return") != 0){
-        return host.native_action("return") + native_returned_value() + host.native_action("return_end")
+    if(host.at("with") != 0){
+        return host.native_action("with")
     }else{
-        return host.native_action("if") + native_condition() + native_body() + host.native_action("else") + native_body() + host.native_action("end")
+        if(host.at("try") != 0){
+            return host.native_action("try")
+        }else{
+            if(host.at("return") != 0){
+                return host.native_action("return") + native_returned_value() + host.native_action("return_end")
+            }else{
+                return host.native_action("if") + native_condition() + native_body() + host.native_action("else") + native_body() + host.native_action("end")
+            }
+        }
     }
 }
 fn native_returned_value()->int{

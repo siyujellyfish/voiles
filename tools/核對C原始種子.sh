@@ -8,7 +8,7 @@ trap 'rm -rf -- "$work"' EXIT
 mkdir -p "$work/source/tools" "$work/source/bootstrap" "$work/bin"
 mkdir -p "$work/source/src/struct_stage"
 cp "$root/src/grapheme_data.rs" "$work/source/src/"
-cp "$root/src/struct_stage/native_decimal.c" "$root/src/struct_stage/native_text.c" "$work/source/src/struct_stage/"
+cp "$root/src/struct_stage/native_collection.c" "$root/src/struct_stage/native_scalar.c" "$root/src/struct_stage/native_decimal.c" "$root/src/struct_stage/native_text.c" "$work/source/src/struct_stage/"
 cp "$root/VERSION" "$work/source/"
 cp -R "$root/bootstrap/lexer" "$root/bootstrap/stage0" "$work/source/bootstrap/"
 cp "$root/bootstrap/compiler.voil" "$root/bootstrap/digits.voil" "$work/source/bootstrap/"
@@ -567,3 +567,6 @@ test "$(cat "$work/actual")" = 42
 sed 's/break/continue/' "$work/borrow.voil" > "$work/repeat.voil"
 if "$cli" check "$work/repeat.voil" 2>"$work/err"; then exit 1; fi
 grep -q '失效的借用' "$work/err"
+for suite in M7例外 M7直接等待 M7字串; do
+    env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對$suite.py" "$cli"
+done

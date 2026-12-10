@@ -132,17 +132,36 @@ int main(int argc,char **argv) {
             puts("\"");
         }
         puts("#include \"seed_runtime.h\"");
+        if(handler_count) {
+            puts("#include \"native_scalar.c\"");
+            puts("#define PROPAGATE return 0");
+            puts("#define SEED_CHECK(expr) ({ __auto_type checked=(expr); if(fault_site) { PROPAGATE; } checked; })");
+        } else if(!host_imported) puts("#define SEED_CHECK(expr) (expr)");
         if(uses_decimal || uses_text) {
             puts("#include <inttypes.h>");
-            puts("static void fail(const char *site,const char *reason) { fprintf(stderr, \"%s: %s\\n\",site,reason); exit(1); }");
-            puts("#define raise_fault(site,kind) (fail(SEED_SITE,\"運算失敗\"),INT64_C(0))");
+            if(!handler_count) puts("static void fail(const char *site,const char *reason) { fprintf(stderr, \"%s: %s\\n\",site,reason); exit(1); }");
+            if(!handler_count) puts("#define raise_fault(site,kind) (fail(SEED_SITE,\"運算失敗\"),INT64_C(0))");
             puts("#include \"native_decimal.c\"");
             if(uses_text) {
-                puts("static const char *fault_site;");
+                if(!handler_count) puts("static const char *fault_site;");
                 puts("#include \"seed_tables.h\"");
                 puts("#include \"native_text.c\"");
+                if(uses_nodes) puts("#include \"native_collection.c\"");
             }
             puts("#undef raise_fault");
+        }
+        if(handler_count) {
+            const char *operations[]={"add","sub","mul","div","mod","floor_div","pow"};
+            const char *symbols="+-*/%F^";
+            for(size_t i=0;i<sizeof operations/sizeof operations[0];i++)
+                printf("#define seed_%s(a,b) SEED_CHECK(arithmetic((a),'%c',(b),SEED_SITE))\n",operations[i],symbols[i]);
+            puts("#define parse_int(a,b) SEED_CHECK(parse_int(a,b))");
+            puts("#define byte_at(a,b,c,d) SEED_CHECK(byte_at(a,b,c,d))");
+            puts("#define grapheme(a,b,c) SEED_CHECK(grapheme(a,b,c))");
+            puts("#define decimal_math(a,b,c,d) SEED_CHECK(decimal_math(a,b,c,SEED_SITE))");
+            puts("#define replace_text(a,b,c,d) SEED_CHECK(replace_text(a,b,c,d))");
+            puts("static int complete(int64_t v) { if(fault_site) fail(fault_site,fault_message()); return seed_result(v); }");
+            puts("#define seed_result(v) complete(v)");
         }
         emit_record_types(stdout);
         for(size_t i=0;i<functions.count;i++) {
@@ -156,7 +175,8 @@ int main(int argc,char **argv) {
             if(contains(&decimal_functions,functions.items[i])) fputs(", int64_t, int64_t",stdout);
             for(size_t j=0;j<unary_functions.count;j++) if(same(unary_functions.items[j],functions.items[i])) {
                 SeedRecord *r=record_type(parameter_types.items[j]);
-                if(is(parameter_types.items[j],"str")) fputs(", Text *",stdout);
+                if(is(parameter_types.items[j],"list[int]")) fputs(", Node *",stdout);
+                else if(is(parameter_types.items[j],"str")) fputs(", Text *",stdout);
                 else if(r) printf(", SeedRecord%zu",(size_t)(r-records)); else fputs(", int64_t",stdout);
                 break;
             }
@@ -185,6 +205,7 @@ int main(int argc,char **argv) {
     for(size_t i=0;i<signature_count;i++) {
         free(signatures[i].names.items); free(signatures[i].types.items);
     }
+    free(integer_lists.items); free(text_dicts.items); free(moved_nodes.items); free(selections.items);
     free(signatures); free(multi_parameters.items);
     free(text_results.items); free(parameters.items); free(consuming.items);
     free(read_calls.items); free(named_arguments.items);
