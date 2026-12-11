@@ -8,7 +8,8 @@
 typedef struct { const char *p; size_t n; } Span;
 typedef struct { Span *items; size_t count, capacity; } Names;
 static const char *file, *source, *cursor;
-static int rust, host_imported;
+static int rust, host_imported, public_cli, single_source_io;
+static const char *return_site;
 static FILE *out;
 static Names functions, calls, locals, mutable_slots;
 static Span pending_local;
@@ -18,14 +19,21 @@ static int reading_imported_entry, qualified_call;
 static unsigned nesting;
 static struct { size_t ints, vars, constants, moves, text_moves, expired, node_moves; } scope_base[192];
 
-static inline void error(const char *reason) {
-    size_t line=1, column=1;
-    for (const char *p=source; p<cursor; ++p) {
-        if (*p=='\r' || *p=='\n') {
-            if (*p=='\r' && p+1<cursor && p[1]=='\n') ++p;
-            ++line; column=1;
-        } else ++column;
+#ifdef VOILES_SOURCE_POSITION
+extern void voiles_position(const char *,const char *,size_t *,size_t *);
+#else
+/* Only the initial C seed needs the bootstrap implementation. */
+static void voiles_position(const char *start,const char *end,size_t *line,size_t *column) {
+    *line=1; *column=1;
+    for(const char *p=start;p<end;++p) {
+        if(*p=='\n' || (*p=='\r' && p[1]!='\n')) { ++*line; *column=1; }
+        else ++*column;
     }
+}
+#endif
+static inline void error(const char *reason) {
+    size_t line,column;
+    voiles_position(source,cursor,&line,&column);
     fprintf(stderr,"%s:%zu:%zu: %s\n",file,line,column,reason);
     exit(1);
 }
@@ -70,6 +78,33 @@ static inline int take(const char *token) {
     cursor+=size;
     return 1;
 }
+static const char *last_emitted_site, *condition_site;
+static inline void reject_condition_type(void) {
+    if(public_cli && !single_source_io && condition_site) {
+        cursor=condition_site;
+        error("靜態錯誤: 分支需要 bool 條件");
+    }
+}
+static inline void statement_site(void) {
+    if(!public_cli || rust || host_imported) return;
+    space();
+    if(last_emitted_site==cursor) return;
+    last_emitted_site=cursor;
+    size_t line,column;
+    voiles_position(source,cursor,&line,&column);
+    fputs("\n#undef SEED_SITE\n#define SEED_SITE \"",out);
+    for(const unsigned char *p=(const unsigned char *)file;*p;++p) fprintf(out,"\\%03o",*p);
+    fprintf(out,":%zu:%zu\"\n",line,column);
+}
+static inline void finish_declaration(void) {
+    if(!public_cli) return;
+    space();
+    if(!*cursor || *cursor=='}') return;
+    const char *p=cursor;
+    while(p>source && (p[-1]==' ' || p[-1]=='\t')) --p;
+    if(p>source && p[-1]!='\r' && p[-1]!='\n')
+        error("語法錯誤: 語句之間必須換行");
+}
 static inline void expect(const char *s) { if (!take(s)) error(s); }
 static inline Span name(void) {
     space();
@@ -79,7 +114,7 @@ static inline Span name(void) {
         cursor=source+t->end;
         return (Span){source+t->start,t->end-t->start};
     }
-    if (!first(*cursor)) error("預期名稱");
+    if (!first(*cursor)) error(public_cli && !single_source_io ? "語法錯誤: 需要合法的名稱或型別名稱" : "預期名稱");
     const char *start=cursor++;
     while (word(*cursor)) ++cursor;
     Span result={start,(size_t)(cursor-start)};
@@ -260,12 +295,17 @@ static int optional_int_name(Span n) {
     return 0;
 }
 static int collection_kind(Span n);
+enum StandardResult { NOT_STANDARD, STANDARD_INT, STANDARD_TEXT, STANDARD_BYTES };
+static enum StandardResult standard_result(Span);
+static enum StandardResult standard_call_ahead(void);
+static void emit_standard(Span);
+static void standard_text_argument(void);
 #include "text_input.h"
 #include "containers.h"
 static void method_call(SeedRecord *,size_t,Span,int);
 static inline void local_value(Span n) {
     require_initialized(n);
-    if(optional_int_name(n)) error("Optional 需要有效缺失比較縮限");
+    if(optional_int_name(n)) { reject_condition_type(); error("Optional 需要有效缺失比較縮限"); }
     if(collection_kind(n)) {
         if(collection_kind(n)!=1) error("需要整數清單");
         size_t id=collection_slot(n,1);
@@ -320,7 +360,7 @@ static inline int at_record_binding(void) {
     cursor=saved; return result;
 }
 #include "record_values.h"
-static inline void begin_local(void) {
+static inline void begin_local(void) { statement_site();
     int mutable=take("var");
     if(!mutable) expect("const");
     pending_local=name();
@@ -356,7 +396,7 @@ static inline void checked_call(Span target,int boolean,int awaited) {
     SeedSignature *sig=signature_of(target);
     if(!rust && !host_imported) fputs("SEED_CHECK(",out);
     if(sig) {
-        if(is(sig->result,"none")) error("none 不可當作純量");
+        if(is(sig->result,"none")) { reject_condition_type(); error("none 不可當作純量"); }
         if(node_signature_type(sig->result)) error("容器或 Optional 結果不可當作純量");
         multi_call(sig);
         if(!host_imported) fputs(")",out);
@@ -420,14 +460,17 @@ static inline void atom(void) {
         Span caller=functions.items[functions.count-1];
         if(!is(caller,"main") && !contains(&async_functions,caller))
             error("直接等待限 main 或 async 函式");
-        for(size_t i=0;i<aliases.count;i++)
-            if(declaration_in(&locals,aliases.items[i])) append(&invalid_aliases,aliases.items[i]);
+        (void)visit_borrows(0,AWAIT_BORROW);
         checked_call(name(),0,1);
         return;
     }
     space();
     if(digit(*cursor)) { integer_literal(); return; }
     Span n=name();
+    if(at("(") && standard_result(n)!=NOT_STANDARD) {
+        if(standard_result(n)!=STANDARD_INT) error("一般整數運算需要 int 標準函式");
+        emit_standard(n); return;
+    }
     if(qualified_module.n && same(n,qualified_module) && take(".")) {
         Span symbol=name();
         if(symbol.p[0]=='_') error("私有模組成員");
@@ -469,11 +512,29 @@ static inline int at_end(void) { space(); return !*cursor; }
 static inline void import_host(void) { expect("import"); expect("host"); host_imported=1; }
 #include "list_body.h"
 static void set_handler(unsigned);
+static int single_outer_return;
+static inline void single_decl_type(void) {
+    if(!single_source_io || (!at("var") && !at("const"))) return;
+    const char *saved=cursor;
+    if(!take("var")) expect("const");
+    (void)name();
+    expect(":"); space();
+    if(!at("int") && !at("bool")) error("語法錯誤: 首版僅接受明確的 int 或 bool 型別");
+    cursor=saved;
+}
 static inline void begin_function(void) {
+    single_outer_return=0;
+    if(single_source_io && !at("fn")) { space(); error("語法錯誤: 首版頂層只接受 fn、const、var 宣告"); }
     if(returned_record) { returned_record=NULL; set_handler(0); }
     none_result=decimal_result=text_result=collection_result=optional_result=0;
     int asynchronous=!rust && take("async");
     expect("fn"); Span n=name();
+    if(single_source_io) {
+        const char *saved=cursor;
+        expect("("); space();
+        if(!at(")")) error("語法錯誤: 首版函式不得有參數");
+        cursor=saved;
+    }
     if(asynchronous) {
         if(is(n,"main")) error("main 必須是同步入口");
         append(&async_functions,n);
@@ -569,8 +630,11 @@ static void none_value(void) {
     if(!at("}")) error("none 返回後需要結束區塊");
 }
 #include "native_integer.h"
+#include "standard_calls.h"
 static inline void term(const char *local) {
     check_slot(local);
+    if(condition_site && (!strcmp(local,"left") || !strcmp(local,"right")) &&
+       (at("none") || at("true") || at("false") || at("\""))) reject_condition_type();
     if(returned_record && !strcmp(local,"result")) {
         size_t id=local_index(name());
         expect("."); expect("move"); expect("("); expect(")");
@@ -611,6 +675,12 @@ static inline void term(const char *local) {
         return;
     }
     if(element && !strcmp(local,"result")) { list_result(); return; }
+    if(public_cli && !strcmp(local,"result") && (at("true") || at("false"))) {
+        space();
+        if(single_source_io) error("靜態錯誤: 回傳值型別與函式標註不一致");
+        cursor=return_site;
+        error("靜態錯誤: 需要已驗證的 int 返回值");
+    }
     if(rust) { atom(); return; }
     fprintf(out,"int64_t %s; {\n",local);
     if(strcmp(local,"result") || !compound_return()) native_product(0);
@@ -635,6 +705,7 @@ static inline void additive_term(const char *local) {
 static const char *comparison_op[192];
 static int implicit_body[192], continuation;
 static inline void begin_body(void) {
+    condition_site=NULL;
     if(nesting==192) error("種子解析巢狀過深");
     entry_pending[nesting]=copy_pending();
     scope_base[nesting].node_moves=moved_nodes.count;
@@ -660,10 +731,15 @@ static inline void end_body(void) {
     if(!loop_depth) invalid_aliases.count=scope_base[nesting].expired;
     if(!implicit_body[nesting]) expect("}");
     else if(!at("}")) error("條件延續缺少區塊結尾");
+    if(single_source_io && !nesting && !single_outer_return) {
+        cursor+=strspn(cursor," \t");
+        if(!*cursor && cursor>source) --cursor;
+        error("語法錯誤: 函式最外層最後一條語句必須為明確 return");
+    }
 }
-static inline void begin_return(void) { expect("return"); if(rust) fputs("Ok(",out); }
+static inline void begin_return(void) { if(nesting==1) single_outer_return=1; statement_site(); space(); return_site=cursor; expect("return"); if(rust) fputs("Ok(",out); }
 static inline void end_return(void) { fputs(rust?")\n":"return result;\n",out); }
-static inline void begin_if(void) { expect("if"); expect("("); if(rust) fputs("if ",out); }
+static inline void begin_if(void) { statement_site(); condition_site=last_emitted_site; expect("if"); expect("("); if(rust) fputs("if ",out); }
 static inline int at_boolean_group(void) {
     if(!at("(")) return 0;
     const char *saved=cursor;
@@ -672,6 +748,12 @@ static inline int at_boolean_group(void) {
     while(depth) {
         space();
         if(!*cursor) error("缺少條件右括號");
+        if(tokens) {
+            if(*cursor=='(') ++depth;
+            else if(*cursor==')') --depth;
+            cursor=source+current_token()->end;
+            continue;
+        }
         if(*cursor=='"') {
             ++cursor;
             while(*cursor && *cursor!='"') {
@@ -741,6 +823,12 @@ static inline void condition_operand(void) {
     } else if(at_boolean_condition()) {
         if(!rust) fputs("part = ",out);
         boolean_operand();
+        if(public_cli && !rust && take("!=")) {
+            fputs("; part = part != (",out);
+            if(at("none") || digit(*cursor)) reject_condition_type();
+            boolean_operand();
+            fputs(")",out);
+        }
         if(!rust) fputs(";\n",out);
     } else {
         term("left"); while(at("+") || at("-")) additive_term("left");
@@ -772,19 +860,24 @@ static inline void boolean_result(void) {
     boolean_expression();
     if(!rust) fputs("int64_t result = done || part;\n",out);
 }
+static inline void end_condition(void) {
+    if(at("<") || at(">") || at("==") || at("!=")) reject_condition_type();
+    expect(")");
+    condition_site=NULL;
+}
 static inline void boolean_branch(void) {
-    boolean_expression(); expect(")");
+    boolean_expression(); end_condition();
     fputs(rust ? " {\n" : "if (done || part) {\n",out);
 }
 static inline void branch(void) {
     if(!nesting || !comparison_op[nesting-1]) error("缺少比較運算子");
     if(at("and") || at("or")) {
         if(!rust) fprintf(out,"int done=0, part=left %s right;\n",comparison_op[nesting-1]);
-        condition_tail(); expect(")");
+        condition_tail(); end_condition();
         fputs(rust ? " {\n" : "if (done || part) {\n",out);
         return;
     }
-    expect(")");
+    end_condition();
     if(rust) fputs(" {\n",out);
     else fprintf(out,"if (left %s right) {\n",comparison_op[nesting-1]);
 }

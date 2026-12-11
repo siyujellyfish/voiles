@@ -14,7 +14,7 @@ work=$(mktemp -d "$out/.build-XXXXXX") || { rmdir "$out"; exit 1; }
 cleanup() {
     status=$?
     rm -rf -- "$work"
-    if [ "$status" != 0 ]; then rm -f -- "$out/native_collection.c" "$out/native_scalar.c" "$out/native_decimal.c" "$out/native_text.c" "$out/seed_tables.h"; rmdir -- "$out" || :; fi
+    if [ "$status" != 0 ]; then rm -f -- "$out/native_os.c" "$out/native_collection.c" "$out/native_scalar.c" "$out/native_decimal.c" "$out/native_text.c" "$out/seed_tables.h"; rmdir -- "$out" || :; fi
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
@@ -36,10 +36,16 @@ cmp "$work/1/parser.c" "$work/2/parser.c"
 cmp "$work/1/voiles" "$work/2/voiles"
 "$previous" emit-c "$root/bootstrap/compiler.voil" > "$work/compiler.c"
 "$previous" emit-digits-c "$root/bootstrap/digits.voil" > "$work/digits.c"
+"$previous" emit-c "$src/position.voil" > "$work/position.c"
+"$previous" emit-c "$src/utf8.voil" > "$work/utf8.c"
+"$previous" emit-c "$src/text_borrows.voil" > "$work/text_borrows.c"
 link_compiler() {
     dir=$1
     (cd "$dir" &&
-        cc -std=c11 -O2 -Wall -Wextra -Werror -DVOILES_SEED_DIGITS "-DVOILES_VERSION=\"$version\"" -I"$src" compiler.c digits.c "$src/compiler_host.c" -o compiler)
+        cc -std=c11 -O2 -Wall -Wextra -Werror -Dvoiles_seed_entry=voiles_position_entry -I"$src" -c position.c -o position.o &&
+        cc -std=c11 -O2 -Wall -Wextra -Werror -Dvoiles_seed_entry=voiles_utf8_entry -I"$src" -c utf8.c -o utf8.o &&
+        cc -std=c11 -O2 -Wall -Wextra -Werror -Dvoiles_seed_entry=voiles_borrow_entry -I"$src" -c text_borrows.c -o text_borrows.o &&
+        cc -std=c11 -O2 -Wall -Wextra -Werror -DVOILES_BORROWS -DVOILES_SOURCE_POSITION -DVOILES_SEED_DIGITS "-DVOILES_VERSION=\"$version\"" -I"$src" compiler.c digits.c position.o utf8.o text_borrows.o "$src/position_host.c" "$src/compiler_host.c" -o compiler)
 }
 cp "$work/2/parser.c" "$work/parser.c"
 link_compiler "$work"
@@ -56,6 +62,12 @@ rebuild() {
 rebuild parser "$src/parser.voil" emit-c
 rebuild compiler "$root/bootstrap/compiler.voil" emit-c
 rebuild digits "$root/bootstrap/digits.voil" emit-digits-c
+rebuild position "$src/position.voil" emit-c
+rebuild utf8 "$src/utf8.voil" emit-c
+rebuild text_borrows "$src/text_borrows.voil" emit-c
+cmp "$work/text_borrows.c" "$work/rebuilt/text_borrows.c"
+cmp "$work/utf8.c" "$work/rebuilt/utf8.c"
+cmp "$work/position.c" "$work/rebuilt/position.c"
 cmp "$work/digits.c" "$work/rebuilt/digits.c"
 cmp "$work/parser.c" "$work/rebuilt/parser.c"
 cmp "$work/compiler.c" "$work/rebuilt/compiler.c"
@@ -66,7 +78,7 @@ cmp "$work/compiler" "$work/rebuilt/compiler"
 cmp "$work/from-compiler.rs" "$work/from-seed.rs"
 cc -std=c11 -O2 -Wall -Wextra -Werror "$src/text_tables.c" -o "$work/text_tables"
 "$work/text_tables" < "$root/src/grapheme_data.rs" > "$out/seed_tables.h"
-cp "$root/src/struct_stage/native_collection.c" "$root/src/struct_stage/native_scalar.c" "$root/src/struct_stage/native_decimal.c" "$root/src/struct_stage/native_text.c" "$out/"
+cp "$root/src/struct_stage/native_os.c" "$root/src/struct_stage/native_collection.c" "$root/src/struct_stage/native_scalar.c" "$root/src/struct_stage/native_decimal.c" "$root/src/struct_stage/native_text.c" "$out/"
 cp "$src/seed_runtime.h" "$out/seed_runtime.h"
 mv "$work/rebuilt/compiler" "$out/compiler" || { rm -f -- "$out/seed_runtime.h"; exit 1; }
 mv "$work/2/voiles" "$out/voiles" || { rm -f -- "$out/compiler" "$out/seed_runtime.h"; exit 1; }

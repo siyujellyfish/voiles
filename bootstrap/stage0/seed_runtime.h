@@ -117,7 +117,10 @@ static inline int seed_result(int64_t value) {
 #ifdef VOILES_RUN
     return printf("%lld\n",(long long)value)<0;
 #elif defined(VOILES_TEST)
-    if(value) fprintf(stderr,"測試失敗（回傳 %lld）\n",(long long)value);
+    if(value) {
+        const char *entry=getenv("VOILES_TEST_ENTRY");
+        fprintf(stderr,"%s：測試失敗（回傳 %lld）\n",entry?entry:"test.voil",(long long)value);
+    }
     return value!=0;
 #else
     return (uint8_t)value;

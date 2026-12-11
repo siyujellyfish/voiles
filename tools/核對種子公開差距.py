@@ -135,11 +135,13 @@ def main():
                         help="另執行 run、build、pack 及兩種實體產物")
     parser.add_argument("--strict", action="store_true",
                         help="只允許四入口與診斷一致，須搭配 --all-modes")
+    parser.add_argument("--require-positive-parity", action="store_true",
+                        help="所有非靜態反例的四入口、診斷及原生產物均須一致")
     parser.add_argument("--guard-rejections", action="store_true",
                         help="反例誤接受或檢查異常時失敗，合法來源缺口仍只報告")
     args = parser.parse_args()
-    if args.strict and not args.all_modes:
-        parser.error("--strict 必須搭配 --all-modes")
+    if (args.strict or args.require_positive_parity) and not args.all_modes:
+        parser.error("四入口驗收必須搭配 --all-modes")
     reference = args.reference.resolve(strict=True)
     seed = args.seed.resolve(strict=True)
     cases = sources(reference)
@@ -172,6 +174,9 @@ def main():
                                  ensure_ascii=False), flush=True)
     print(json.dumps({"mode": "all" if args.all_modes else "check", "total": len(cases),
                       "counts": dict(counts)}, ensure_ascii=False), flush=True)
+    if args.require_positive_parity and counts["四入口及原生結果一致"] != sum(
+            expected != "reject" for expected, _ in cases.values()):
+        raise SystemExit("可執行來源的行為、診斷或產物仍有差異")
     if args.guard_rejections and any(counts[k] for k in ("反例誤接受", "檢查異常", "反例入口不一致")):
         raise SystemExit("種子反例或檢查安全守門失敗")
     if args.strict and counts["四入口靜態拒絕一致"] + counts["四入口及原生結果一致"] != len(cases):

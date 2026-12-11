@@ -1,11 +1,37 @@
+#include <errno.h>
+static const char *import_file, *import_source, *import_site;
+static const char *io_kind(int cause) {
+    switch(cause) {
+        case ENOENT: return "NotFound";
+        case EACCES: case EPERM: return "PermissionDenied";
+        case ENOTDIR: return "NotADirectory";
+        case EISDIR: return "IsADirectory";
+        default: return NULL;
+    }
+}
 static char *load(const char *path) {
     FILE *f=fopen(path,"rb");
-    if(!f) { perror(path); exit(1); }
+    if(!f) {
+        const char *kind=io_kind(errno);
+        if(import_file && public_cli) {
+            size_t line,column;
+            voiles_position(import_source,import_site,&line,&column);
+            fprintf(stderr,"%s:%zu:%zu: 匯入失敗：",import_file,line,column);
+        }
+        if(!kind) perror(path);
+        else if(single_source_io) fprintf(stderr,"檔案讀取錯誤（%s）：%s\n",path,kind);
+        else fprintf(stderr,"%s: 檔案讀取錯誤（%s）\n",path,kind);
+        exit(1);
+    }
     if(fseek(f,0,SEEK_END)) {perror(path); exit(1);}
     long size=ftell(f);
     if(size<0 || (uintmax_t)size>=SIZE_MAX || fseek(f,0,SEEK_SET)) {perror(path); exit(1);}
     char *data=malloc((size_t)size+1);
     if(!data || fread(data,1,(size_t)size,f)!=(size_t)size || fclose(f)) {perror(path); exit(1);}
+#ifdef VOILES_SOURCE_POSITION
+    extern int voiles_check_encoding(const char *,const char *,size_t);
+    if(single_source_io && !voiles_check_encoding(path,data,(size_t)size)) exit(1);
+#endif
     if(memchr(data,0,(size_t)size)) {fprintf(stderr,"%s: 來源含 NUL\n",path); exit(1);}
     data[size]=0; return data;
 }
@@ -28,6 +54,7 @@ static void digit_exports(void) {
     }
 }
 int main(int argc,char **argv) {
+public_cli=getenv("VOILES_PUBLIC_CLI")!=NULL;
 #ifdef VOILES_SEED_NATIVE_BUILD
 #ifdef VOILES_VERSION
     if(argc==2 && !strcmp(argv[1],"--version")) {
@@ -52,8 +79,9 @@ int main(int argc,char **argv) {
     if(argc==5 && (!strcmp(argv[1],"build") || !strcmp(argv[1],"pack")) && !strcmp(argv[3],"-o"))
         return native_command(argv[2],argv[4],!strcmp(argv[1],"pack") ? PACK : BUILD,NULL);
 #endif
+    single_source_io=argc==3 && !strcmp(argv[1],"check-single");
     int single=argc==2 && argv[1][0]!='-';
-    int check=single || (argc==3 && !strcmp(argv[1],"check"));
+    int check=single_source_io || single || (argc==3 && !strcmp(argv[1],"check"));
     const char *input=single ? argv[1] : (argc>=3 ? argv[2] : NULL);
     if(check) {
         const char *ext=strrchr(input,'.');
@@ -75,6 +103,9 @@ int main(int argc,char **argv) {
     }
     rust=!strcmp(argv[1],"emit-rust");
     out=tmpfile(); if(!out) {perror("tmpfile");return 1;}
+    if(single_source_io && (at("import") || at("struct") || at("share") || at("async"))) {
+        space(); error("語法錯誤: 首版頂層只接受 fn、const、var 宣告");
+    }
     int entry=!rust && !digits && parse_imported_entry();
     if(!entry && !rust) read_shared_integers();
     if(!entry && !rust && at("share")) {
@@ -130,43 +161,52 @@ int main(int argc,char **argv) {
     if(check && (module || host_imported)) error("需要可執行的一般入口");
     if(fflush(out) || fseek(out,0,SEEK_SET)) error("無法完成種子輸出");
     if(!check && !rust) {
+        if(uses_os) puts("#define _POSIX_C_SOURCE 200809L");
         if(!host_imported && !digits) {
             fputs("#define SEED_SITE \"",stdout);
             for(const unsigned char *p=(const unsigned char *)file;*p;p++) printf("\\%03o",*p);
             puts("\"");
         }
         puts("#include \"seed_runtime.h\"");
+        int public_runtime=public_cli && !host_imported && !digits;
+        if(handler_count || public_runtime) puts("#include \"native_scalar.c\"");
         if(handler_count) {
-            puts("#include \"native_scalar.c\"");
             puts("#define PROPAGATE return 0");
             puts("#define SEED_CHECK(expr) ({ __auto_type checked=(expr); if(fault_site) { PROPAGATE; } checked; })");
+        } else if(public_runtime) {
+            puts("#define SEED_CHECK(expr) ({ __auto_type checked=(expr); if(fault_site) fail(fault_site,fault_message()); checked; })");
         } else if(!host_imported) puts("#define SEED_CHECK(expr) (expr)");
         if(uses_decimal || uses_text) {
             puts("#include <inttypes.h>");
-            if(!handler_count) puts("static void fail(const char *site,const char *reason) { fprintf(stderr, \"%s: %s\\n\",site,reason); exit(1); }");
-            if(!handler_count) puts("#define raise_fault(site,kind) (fail(SEED_SITE,\"運算失敗\"),INT64_C(0))");
+            if(!handler_count && !public_runtime) puts("static void fail(const char *site,const char *reason) { fprintf(stderr, \"%s: %s\\n\",site,reason); exit(1); }");
+            if(public_runtime && !handler_count) puts("#define raise_fault(site,kind) (fail((site),(kind)==CONVERSION ? \"整數轉換失敗\" : \"運算失敗\"),INT64_C(0))");
+            else if(!handler_count) puts("#define raise_fault(site,kind) (fail(SEED_SITE,\"運算失敗\"),INT64_C(0))");
             puts("#include \"native_decimal.c\"");
             if(uses_text) {
-                if(!handler_count) puts("static const char *fault_site;");
+                if(!handler_count && !public_runtime) puts("static const char *fault_site;");
                 puts("#include \"seed_tables.h\"");
                 puts("#include \"native_text.c\"");
+                if(uses_os) puts("#include \"native_os.c\"");
                 if(uses_nodes) puts("#include \"native_collection.c\"");
             }
             puts("#undef raise_fault");
         }
-        if(handler_count) {
+        if(handler_count || public_runtime) {
             const char *operations[]={"add","sub","mul","div","mod","floor_div","pow"};
             const char *symbols="+-*/%F^";
             for(size_t i=0;i<sizeof operations/sizeof operations[0];i++)
-                printf("#define seed_%s(a,b) SEED_CHECK(arithmetic((a),'%c',(b),seed_site))\n",operations[i],symbols[i]);
+                printf("#define seed_%s(a,b) SEED_CHECK(arithmetic((a),'%c',(b),%s))\n",operations[i],symbols[i],public_runtime ? "SEED_SITE" : "seed_site");
+        }
+        if(handler_count) {
             puts("#define parse_int(a,b) SEED_CHECK(parse_int(a,b))");
             puts("#define byte_at(a,b,c,d) SEED_CHECK(byte_at(a,b,c,d))");
             puts("#define grapheme(a,b,c) SEED_CHECK(grapheme(a,b,c))");
-            puts("#define decimal_math(a,b,c,d) SEED_CHECK(decimal_math(a,b,c,SEED_SITE))");
             puts("#define replace_text(a,b,c,d) SEED_CHECK(replace_text(a,b,c,d))");
             puts("static int complete(int64_t v) { if(fault_site) fail(fault_site,fault_message()); return seed_result(v); }");
             puts("#define seed_result(v) complete(v)");
         }
+        if(handler_count || public_runtime)
+            puts("#define decimal_math(a,b,c,d) SEED_CHECK(decimal_math(a,b,c,SEED_SITE))");
         emit_record_types(stdout);
         for(size_t i=0;i<functions.count;i++) {
             if(contains(&list_functions,functions.items[i])) continue;
@@ -214,10 +254,10 @@ int main(int argc,char **argv) {
     for(int kind=BOOL_LIST;kind<=STR_OPTIONAL_ALL_DICT;kind++) free(scalar_collections[kind].items);
     free(optional_ints.items); free(optional_integer_values.items); free(optional_boolean_values.items); free(optional_strings.items); free(optional_decimals.items);
     free(integer_lists.items); free(text_dicts.items); free(nested_lists.items); free(nested_dicts.items); free(borrowed_nodes.items); free(moved_nodes.items); free(selections.items);
-    free(signatures); free(multi_parameters.items);
+    free(signatures); free(source_function_names.items); free(multi_parameters.items);
     free(text_results.items); free(parameters.items); free(consuming.items);
     free(read_calls.items); free(named_arguments.items);
-    free(shared_text.items); free(aliases.items); free(owners.items); free(invalid_aliases.items);
+    free(shared_text.items); free(aliases.items); free(owners.items); free(invalid_aliases.items); free(invalidations);
     free(text_locals.items); free(moved_text.items);
     free(decimal_functions.items); free(decimal_locals.items);
     free(tokens); free(module_data); free(list_results.items); free(list_flags);

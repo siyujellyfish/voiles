@@ -74,7 +74,7 @@ static void merge_pending(Names other,int other_exits,int current_exits) {
 }
 static int at_native_statement(void) {
     if(rust) return 0;
-    if(delayed_declaration() || at_none_call()) return 1;
+    if(standard_call_ahead()==STANDARD_INT || delayed_declaration() || at_none_call()) return 1;
     if(at("match") || at("if") || at("try") || at("with")) return has_continuation();
     if(at_optional_binding() || at_collection_binding() || collection_kind(peek_word())) return 1;
     if(at("for") || at("while")) return 1;
@@ -151,6 +151,7 @@ static void set_handler(unsigned handler) {
 }
 
 static int native_try(void) {
+    statement_site();
     expect("try");
     unsigned outer=active_handler, handler=++handler_count;
     fputs("{\n",out);
@@ -161,7 +162,10 @@ static int native_try(void) {
     set_handler(outer);
     expect("except");
     Span kind=name();
-    if(!is(kind,"TypeConversationError") && !is(kind,"EvaluationError")) error("未知例外類別");
+    if(!is(kind,"TypeConversationError") && !is(kind,"EvaluationError")) {
+        if(public_cli && !single_source_io) { space(); error("語法錯誤: 未知的例外型別"); }
+        error("未知例外類別");
+    }
     fprintf(out,"goto done_%u; handle_%u: { if(fault_kind!=%s) { PROPAGATE; }\n",handler,handler,
             is(kind,"EvaluationError")?"EVALUATION":"CONVERSION");
     size_t base=locals.count;
@@ -233,12 +237,12 @@ static Span optional_condition(int *present) {
     if(declaration_in(&moved_nodes,locals.items[local_index(n)])) error("Optional 已移交");
     cursor=n.p+n.n;
     if(!negate && take("is")) {
-        if(!same(n,optional_present_proof)) error("is 需要直接非缺失證明");
+        if(!same(n,optional_present_proof)) { reject_condition_type(); error("is 需要直接非缺失證明"); }
         int mask=optional_mask(n);
         if(take("int") && (mask&1)) *present=2;
         else if(take("bool") && (mask&2)) *present=3;
         else if(take("str") && (mask&4)) *present=4;
-        else error("不在 Optional 候選集合");
+        else { reject_condition_type(); error("不在 Optional 候選集合"); }
         if(!at(")")) goto no_match;
         return locals.items[local_index(n)];
     }
@@ -270,6 +274,7 @@ static int decimal_optional_comparison(Span proof) {
 }
 
 static int flow_if(void) {
+    statement_site(); condition_site=last_emitted_site;
     expect("if"); expect("(");
     fputs("{\n",out);
     int present=0;
@@ -278,7 +283,7 @@ static int flow_if(void) {
         if(present>=2) fprintf(out,"int done=0,part=local_%zu->tag==%s;\n",local_index(optional),present==2?"INTEGER":present==3?"BOOLEAN":"STRING");
         else fprintf(out,"int done=0,part=local_%zu->tag%sMISSING;\n",local_index(optional),present?"!=":"==");
     } else if(!decimal_optional_comparison(optional_present_proof)) boolean_expression();
-    expect(")");
+    end_condition();
     fputs("if(done || part){\n",out);
     optional_present_proof=(Span){0};
     if(optional.n && present==1) optional_present_proof=optional;
@@ -315,6 +320,7 @@ static int flow_block(void) {
     optional_return_proof=optional_present_proof=(Span){0};
     begin_body();
     if(proof.n && !returned_record && !none_result && !seed_returns_bool && !decimal_result && !text_result && !collection_result && !optional_result && at("return")) {
+        statement_site();
         const char *saved=cursor;
         expect("return");
         Span n=peek_word();
@@ -335,6 +341,7 @@ static int flow_block(void) {
         if(!exits) cursor=saved;
     }
     while(!at("}")) {
+        statement_site();
         if(!at("if")) present_proof=(Span){0};
         if(at("match")) {
             if(native_match()) { exits=1; break; }
@@ -436,13 +443,16 @@ static void native_loop(void) {
     if(!exits || loop_continues[loop_depth]) {
         for(size_t i=expired;i<invalid_aliases.count;i++)
             if(declaration_in(&locals,invalid_aliases.items[i]))
-                error("迴圈下一次迭代會讀到失效的借用");
+                report_expired_alias(i,"迴圈下一次迭代會讀到失效的借用");
     }
     locals.count=base;
     fputs("} }\n",out);
 }
 
-static void native_simple(void) {
+static void native_simple_body(void) {
+    if(standard_call_ahead()==STANDARD_INT) {
+        emit_standard(name()); fputs(";\n",out); return;
+    }
     if(optional_flag_binding()) return;
     if(at("match")) native_match();
     else if(at_none_call()) { emit_none_call(); fputs(";\n",out); }
@@ -464,4 +474,17 @@ static void native_simple(void) {
         fputs("int64_t init=operand_0;\n",out);
         end_local();
     } else native_assignment();
+}
+
+static void native_simple(void) {
+    statement_site();
+    int declaration=public_cli && (at("var") || at("const"));
+    if(single_source_io) {
+        single_decl_type();
+        if(at("for") || at("while") || at("try") || at("with") || at("match")) {
+            space(); error("語法錯誤: 首版不接受的語句或未核准語法");
+        }
+    }
+    native_simple_body();
+    if(declaration) finish_declaration();
 }

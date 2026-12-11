@@ -1,0 +1,129 @@
+"""逐項比較 CLI 可觀察行為。實體產物另行執行，比對退出碼與兩個輸出串流。"""
+import argparse
+import json
+import shutil
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from 核對種子公開差距 import invoke
+
+# 每個項目使用獨立目錄。最後一欄列出仍待移植的差異所在，不會忽略差異。
+CASES = [
+    ("版本", ["--version"], ""), ("說明", ["--help"], ""),
+    ("無引數", [], ""), ("未知選項", ["--unknown"], ""),
+    ("多餘版本引數", ["--version", "extra"], ""),
+    ("缺少入口", ["check"], ""), ("缺少目的", ["pack", "main.voil"], ""),
+    ("錯誤測試引數", ["test", ".", "."], ""),
+    ("裸檔副檔名", ["bad.txt"], ""), ("模組副檔名", ["check", "bad.txt"], ""),
+    ("執行副檔名", ["run", "bad.txt"], ""),
+    ("裸檔", ["main.voil"], ""), ("選項外觀檔名", ["--main.voil"], ""),
+    ("裸檔讀取失敗", ["missing.voil"], "單檔前端"),
+    ("裸檔型別診斷", ["bad.voil"], "單檔前端"),
+    ("非法位元組逐一診斷", ["invalid-utf8.voil"], ""),
+    ("替代字元與混合換行", ["replacement.voil"], ""),
+    ("合法多位元組", ["unicode.voil"], ""),
+    ("借用失效起點", ["check", "expired.voil"], ""),
+    ("字串獨占借用衝突", ["check", "exclusive.voil"], ""),
+    ("decimal64 超出範圍", ["check", "overflow.voil"], ""),
+    ("未知例外型別", ["check", "except.voil"], ""),
+    ("布林不等比較", ["run", "boolean.voil"], ""),
+    ("布林拒絕排序", ["check", "bool-order.voil"], ""),
+    ("整數宣告缺少換行", ["check", "joined-int.voil"], ""),
+    ("等待後使用字串借用", ["check", "await-alias.voil"], ""),
+    ("模組檢查", ["check", "multi.voil"], ""),
+    ("匯入診斷", ["check", "broken.voil"], "模組解析"),
+    ("傳遞引數", ["run", "args.voil", "--", "*"], ""),
+    ("缺少語句換行", ["run", "joined.voil"], ""),
+    ("完整整數", ["run", "main.voil"], ""),
+    ("缺分隔符", ["run", "args.voil", "*"], ""),
+    ("預設測試", ["test"], ""), ("指定測試目錄", ["test", "passing"], ""),
+    ("測試非零", ["test", "failing"], "專案測試"),
+    ("無測試檔", ["test", "absent"], "模組解析"),
+    ("多檔執行", ["run", "multi.voil"], ""),
+]
+for mode in ("build", "pack"):
+    CASES.extend([
+        (mode + "產物", [mode, "main.voil", "-o", "app"], ""),
+        (mode + "保留目的", [mode, "main.voil", "-o", "existing"], "目的檔診斷"),
+        (mode + "拒絕來源", [mode, "bad.voil", "-o", "app"], "模組診斷"),
+    ])
+
+FILES = {
+    "main.voil": "fn main()->int{return 300}",
+    "--main.voil": "fn main()->int{return 0}",
+    "bad.voil": "fn main()->int{\n    return true\n}",
+    "replacement.voil": "fn main()->int{return 0}\r\n# 語�\r# �",
+    "unicode.voil": "fn main()->int{return 0}\n# 中文🙂",
+    "expired.voil": 'fn main()->int{\nvar owner:str = "甲"\nconst alias:str = owner.borrow()\nowner = "*"\nreturn alias[0][0]\n}',
+    "exclusive.voil": 'fn main()->int{\nvar owner:str = "甲"\nvar first:str = owner.borrow()\nvar second:str = owner.borrow()\nreturn first[0][0]+second[0][0]\n}',
+    "overflow.voil": 'fn main()->int{\nvar x:float = ' + '9' * 401 + '.0\nreturn 0\n}',
+    "except.voil": 'fn main()->int{\ntry{ return 1 } except Unknown{ return 0 }\n}',
+    "boolean.voil": "fn main()->int{\nif(true != false){return 42}else{return 0}\n}",
+    "bool-order.voil": "fn main()->int{\nif(false < true){return 42}else{return 0}\n}",
+    "joined-int.voil": "fn main()->int{var n:int=1 return n}",
+    "await-alias.voil": 'async fn job()->int{return 42}\nfn main()->int{\nvar owner:str = "甲"\nconst a:str = owner.borrow()\nconst n:int = await job()\nreturn a[0][0]\n}',
+    "broken.voil": "import missing\nfn main()->int{return 0}",
+    "multi.voil": "import answer from helper as result\nfn main()->int{return result()}",
+    "helper.voil": "fn answer()->int{return 42}",
+    "args.voil": "fn main()->int{const s:str=arg(0)\nreturn s[0][0]}",
+    "joined.voil": "fn main()->int{const s:str=arg(0) return s[0][0]}",
+    "test.voil": "fn main()->int{return 0}",
+    "passing/test.voil": "fn main()->int{return 0}",
+    "failing/test.voil": "fn main()->int{return 256}",
+}
+
+
+def observe(cli, args, root, env):
+    root.mkdir()
+    for name, code in FILES.items():
+        path = root / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(code + "\n", encoding="utf-8")
+    (root / "invalid-utf8.voil").write_bytes(
+        b"fn main()->int{return 0}\r\n# \xc0\x80\xed\xa0\x80\r# \xf4\x90\x80\x80\xe2\x82")
+    (root / "existing").write_bytes(b"keep")
+    (root / "absent").mkdir()
+    before = set(root.iterdir())
+    result = invoke([cli, *args], root, env)
+    app = root / "app"
+    actual = invoke([app], root, env) if app.is_file() else None
+    return dict(command=result, product=actual,
+                created=sorted(p.name for p in set(root.iterdir()) - before),
+                preserved=(root / "existing").read_bytes() == b"keep")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("reference", type=Path)
+    parser.add_argument("candidate", type=Path)
+    parser.add_argument("--strict", action="store_true")
+    args = parser.parse_args()
+    reference, candidate = (path.resolve(strict=True) for path in (args.reference, args.candidate))
+    equal = 0
+    unexpected = []
+    with TemporaryDirectory() as directory:
+        work = Path(directory)
+        drivers = work / "bin"
+        drivers.mkdir()
+        for name in ("cc", "as", "ld"):
+            (drivers / name).symlink_to(Path(shutil.which(name)).resolve(strict=True))
+        env = dict(PATH=str(drivers), LC_ALL="C.UTF-8", TMPDIR=directory)
+        for index, (name, argv, owner) in enumerate(CASES):
+            ref = observe(reference, argv, work / f"ref{index}", env)
+            cur = observe(candidate, argv, work / f"new{index}", env)
+            matched = ref == cur
+            equal += matched
+            print(json.dumps(dict(case=name, identical=matched, owner=owner,
+                                  reference=ref, candidate=cur), ensure_ascii=False), flush=True)
+            if not matched and (args.strict or not owner):
+                unexpected.append(name)
+            if (not cur["preserved"] or cur["command"][0] is None or
+                    (cur["command"][0] != 0 and cur["created"])):
+                unexpected.append(name)
+    print(f"CLI 完全一致 {equal}/{len(CASES)}")
+    if unexpected:
+        raise SystemExit(f"待修正的 CLI 行為 {unexpected}")
+
+
+if __name__ == "__main__":
+    main()

@@ -62,7 +62,11 @@ static int native_command(char *input,char *output,NativeMode mode,char **argume
                 source_path,(char *)flag,NULL};
     if(invoke(cc,-1)) goto done;
     if(output) {
-        if(link(exe,output)<0) {perror(output);goto done;}
+        if(link(exe,output)<0) {
+            int cause=errno;
+            fprintf(stderr,"無法建立輸出 %s：%s (os error %d)\n",output,strerror(cause),cause);
+            goto done;
+        }
         failed=0;
     } else {
         size_t count=0;
@@ -71,7 +75,8 @@ static int native_command(char *input,char *output,NativeMode mode,char **argume
         if(!command) {perror("calloc");goto done;}
         command[0]=exe;
         for(size_t i=0;i<count;i++) command[i+1]=arguments[i];
-        failed=invoke(command,-1);
+        if(mode==TEST && setenv("VOILES_TEST_ENTRY",input,1)<0) perror("setenv");
+        else failed=invoke(command,-1);
         free(command);
     }
 done:

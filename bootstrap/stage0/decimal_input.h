@@ -1,6 +1,14 @@
 /* Decimal literals keep one guard digit and a sticky bit. The final rounding
    is shared with the public native backend, including the subnormal range. */
-#define raise_fault(site,kind) ((void)(site),error("十進位常值溢位"),INT64_C(0))
+static const char *decimal_start;
+static void decimal_overflow(void) {
+    if(public_cli && !single_source_io) {
+        cursor=decimal_start;
+        error("語法錯誤: decimal64 常值超出有限數值範圍");
+    }
+    error("十進位常值溢位");
+}
+#define raise_fault(site,kind) ((void)(site),decimal_overflow(),INT64_C(0))
 #include "../../src/struct_stage/native_decimal.c"
 #undef raise_fault
 
@@ -35,6 +43,7 @@ static int64_t decimal_literal_value(void) {
     DecimalMagnitude coeff=0;
     int significant=0, sticky=0, exponent=0;
     space();
+    decimal_start=cursor;
     if(!digit(*cursor)) error("需要十進位常值");
     if(*cursor=='0' && digit(cursor[1])) error("十進位常值不可含多餘前導零");
     for(int fraction=0;fraction<=1;fraction++) {
@@ -49,7 +58,7 @@ static int64_t decimal_literal_value(void) {
                 ++significant;
             } else {
                 sticky|=d!=0;
-                if(++exponent>385) error("十進位常值溢位");
+                if(++exponent>385) decimal_overflow();
             }
         }
     }

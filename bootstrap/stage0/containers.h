@@ -347,7 +347,8 @@ static void collection_binding(void) {
             expect(dict?"}":"]");
         }
     } else {
-        if(at_collection_call()) collection_call(kind);
+        if(kind==1 && standard_call_ahead()==STANDARD_BYTES) emit_standard(name());
+        else if(at_collection_call()) collection_call(kind);
         else node_move(name(),kind);
         fputs(";\n",out);
     }
@@ -370,6 +371,7 @@ static void collection_method(void) {
 
 static int flow_block(void);
 static int native_with(void) {
+    statement_site();
     expect("with");
     Span n=name();
     size_t id=collection_slot(n,0), base=locals.count;
