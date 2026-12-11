@@ -169,6 +169,10 @@ static size_t checked_collection_slot(Span n,int write,const char *declaration) 
     }
 #endif
     if(result==1) error("容器不存在或已移交");
+    if((result==2 || result==3) && write==1 && public_cli && !single_source_io) {
+        cursor=n.p;
+        error("靜態錯誤: 容器操作的權限或參數型別不符");
+    }
     if(result==2) {
         if(public_cli && !single_source_io && declaration) {
             cursor=declaration;
