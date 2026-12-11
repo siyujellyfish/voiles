@@ -1,6 +1,7 @@
 typedef struct { Span record, name, parameter, type; int boolean, writes; } Method;
 static Method *methods;
 static size_t method_count;
+static const char *method_site;
 
 static void method_operand(SeedRecord *r,Method m,int boolean) {
     if(take("self")) {
@@ -11,8 +12,13 @@ static void method_operand(SeedRecord *r,Method m,int boolean) {
     } else if(boolean && (at("true") || at("false"))) emit_bool_value();
     else if(!boolean && digit(*cursor)) integer_literal();
     else {
-        if(!m.parameter.n || !same(name(),m.parameter) || !is(m.type,boolean?"bool":"int"))
+        if(!m.parameter.n || !same(name(),m.parameter) || !is(m.type,boolean?"bool":"int")) {
+            if(public_cli && !single_source_io) {
+                cursor=method_site;
+                error("靜態錯誤: 方法簽章重複，或方法本體的型別與簽章不符");
+            }
             error("方法引數型別不符");
+        }
         fputs("arg",out);
     }
 }
@@ -31,6 +37,7 @@ static void method_expression(SeedRecord *r,Method m,int boolean) {
 }
 
 static void record_method(SeedRecord *r) {
+    space(); method_site=cursor;
     expect("fn");
     Method m={.record=r->name,.name=name()};
     expect("(");

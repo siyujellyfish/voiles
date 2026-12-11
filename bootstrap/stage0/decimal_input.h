@@ -79,6 +79,7 @@ static void decimal_atom(void) {
     } else if(take("(")) {
         decimal_expression(); expect(")");
     } else if(take("float")) {
+        if(qualified_module.n && is(qualified_module,"float")) error("靜態錯誤: 模組名稱遮蔽了 float 特殊值");
         expect(".");
         if(take("nan")) fputs("DEC_NAN",out);
         else { expect("infinity"); fputs("DEC_INF",out); }

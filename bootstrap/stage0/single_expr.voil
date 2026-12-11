@@ -26,14 +26,19 @@ fn expression()->int{
 fn main()->int{
     if(host.single_mode("return") != 0){
         const valid:int = expression()
-        if(valid != 0 and host.single_take("*") != 0){return host.single_error("return")}
+        if(valid != 0){
+            if(host.single_take("*") != 0 or host.single_take(";") != 0){return host.single_error("return")}
+            return host.single_validate("return")
+        }
         return 0
     }
     if(host.single_atom() == 0){return 0}
     if(host.single_mode("condition") != 0){
         if(host.single_take(")") == 0){return host.single_error("condition")}
-    }else{
-        if(host.single_take("+") != 0 or host.single_take("-") != 0){return host.single_error("initializer")}
+        return host.single_validate("condition")
+    }
+    if(host.single_take("+") != 0 or host.single_take("-") != 0){
+        return expression() + host.single_error("initializer")
     }
     return 0
 }

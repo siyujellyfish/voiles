@@ -1,5 +1,6 @@
 typedef struct {
     Span name;
+    const char *file, *source;
     Names fields, types, constants;
     int owns_text;
     Names defaults; /* Empty span means that the constructor must supply it. */
@@ -41,6 +42,7 @@ static Span local_record_type(Span declaration) {
 }
 static size_t local_index(Span n) {
     for(size_t i=locals.count;i>0;i--) if(same(locals.items[i-1],n)) return i-1;
+    if(single_source_io) { cursor=n.p; error("靜態錯誤: 找不到已宣告且可讀取的具名變數"); }
     error("未知或未初始化的區域名稱"); return 0;
 }
 static void require_live_record(Span declaration) {
@@ -61,7 +63,7 @@ static void seed_record(void) {
     if(!next) error("記憶體不足");
     records=next;
     SeedRecord *r=&records[record_count++];
-    *r=(SeedRecord){.name=n};
+    *r=(SeedRecord){.name=n,.file=file,.source=source};
     expect("{");
     while(!take("}")) {
         if(starts("fn")) { record_method(r); continue; }
