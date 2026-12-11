@@ -253,7 +253,7 @@ static void collection_key(int kind) {
 static int at_optional_call(void);
 static void optional_call(int mask);
 enum OptionalUse { OPTIONAL_ITEM, OPTIONAL_DECLARATION, OPTIONAL_ARGUMENT, OPTIONAL_RETURN };
-static void optional_value(int mask,enum OptionalUse use) {
+static void optional_value_at(int mask,enum OptionalUse use,const char *declaration) {
     if(take("none")) fputs("AUTO_NODE candidate=node(MISSING,0,SEED_SITE);\n",out);
     else if(at_optional_call()) {
         fputs("AUTO_NODE candidate=",out); optional_call(mask); fputs(";\n",out);
@@ -276,10 +276,15 @@ static void optional_value(int mask,enum OptionalUse use) {
         CollectionAccess query={n,slot,access,mask};
         SeedMachine machine={.context=&query,.host=collection_fact};
         int result=(int)voiles_collection_entry(&machine);
+        if(result && declaration && public_cli && !single_source_io) {
+            cursor=declaration;
+            error("靜態錯誤: 容器需要具型別常值或有效的整筆移動來源");
+        }
         if(result==1) error("Optional 已移交");
         if(result==4) error("不可跨作用域移交 Optional");
         if(result) error("Optional 候選型別或所有權不符");
 #else
+        (void)declaration;
         int source=optional_mask(n);
         if(declaration_in(&moved_nodes,locals.items[slot])) error("Optional 已移交");
         if(!moving && ((source&~mask) || (source&4))) error("Optional 不可複製");
@@ -308,6 +313,7 @@ static void optional_value(int mask,enum OptionalUse use) {
     }
 }
 
+static void optional_value(int mask,enum OptionalUse use) { optional_value_at(mask,use,NULL); }
 static void optional_node(int mask) { optional_value(mask,OPTIONAL_ITEM); }
 
 static int at_optional_binding(void) {
@@ -336,7 +342,7 @@ static void optional_binding(void) {
         cursor=declaration;
         error("靜態錯誤: 容器需要具型別常值或有效的整筆移動來源");
     }
-    optional_value(mask,OPTIONAL_DECLARATION);
+    optional_value_at(mask,OPTIONAL_DECLARATION,declaration);
     fprintf(out,"put_node(&local_%zu,move_node(&candidate)); }\n",id);
     append(&locals,n); register_optional(n,mask);
     if(mutable) append(&mutable_slots,n);
