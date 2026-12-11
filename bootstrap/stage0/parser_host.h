@@ -9,6 +9,7 @@ static int64_t parser_dispatch(void *context,const char *op,const char *arg) {
     else if(!strcmp(op,"seed_match")) { if(!native_match()) error("match 缺少返回"); }
     else if(!strcmp(op,"seed_with")) { if(!native_with()) error("元素借用區塊缺少返回"); }
     else if(!strcmp(op,"seed_try")) { if(!native_try()) error("例外處理缺少回傳"); }
+    else if(!strcmp(op,"seed_single_global")) single_global();
     else if(!strcmp(op,"seed_record")) seed_record();
     else if(!strcmp(op,"seed_bool_result")) boolean_result();
     else if(!strcmp(op,"seed_bool_branch")) boolean_branch();

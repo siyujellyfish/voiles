@@ -811,9 +811,13 @@ fn native_declarations()->int{
     if(host.at_end() != 0){
         return 0
     }else{
-        if(host.at("struct") != 0){
-            return host.native_action("record") + native_declarations()
-        }else{return host.native_action("function") + native_body() + host.native_action("end") + native_declarations()}
+        if(host.at("var") + host.at("const") != 0){
+            return host.native_action("single_global") + native_declarations()
+        }else{
+            if(host.at("struct") != 0){
+                return host.native_action("record") + native_declarations()
+            }else{return host.native_action("function") + native_body() + host.native_action("end") + native_declarations()}
+        }
     }
 }
 fn native_body()->int{

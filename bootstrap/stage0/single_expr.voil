@@ -1,0 +1,39 @@
+import host
+
+fn atom()->int{
+    if(host.single_take("(") != 0){
+        const result:int = expression()
+        if(host.single_take(")") == 0){return 0}
+        return result
+    }
+    return host.single_atom()
+}
+
+fn expression()->int{
+    var valid:int = atom()
+    while(valid != 0){
+        if(host.single_take("+") != 0){
+            valid = atom()
+            if(valid != 0){valid = host.single_reduce("+")}
+        }else if(host.single_take("-") != 0){
+            valid = atom()
+            if(valid != 0){valid = host.single_reduce("-")}
+        }else{return valid}
+    }
+    return valid
+}
+
+fn main()->int{
+    if(host.single_mode("return") != 0){
+        const valid:int = expression()
+        if(valid != 0 and host.single_take("*") != 0){return host.single_error("return")}
+        return 0
+    }
+    if(host.single_atom() == 0){return 0}
+    if(host.single_mode("condition") != 0){
+        if(host.single_take(")") == 0){return host.single_error("condition")}
+    }else{
+        if(host.single_take("+") != 0 or host.single_take("-") != 0){return host.single_error("initializer")}
+    }
+    return 0
+}
