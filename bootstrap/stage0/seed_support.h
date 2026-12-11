@@ -8,7 +8,8 @@
 typedef struct { const char *p; size_t n; } Span;
 typedef struct { Span *items; size_t count, capacity; } Names;
 static const char *file, *source, *cursor;
-static int rust, host_imported;
+static int rust, host_imported, public_cli, single_source_io;
+static const char *return_site;
 static FILE *out;
 static Names functions, calls, locals, mutable_slots;
 static Span pending_local;
@@ -18,14 +19,21 @@ static int reading_imported_entry, qualified_call;
 static unsigned nesting;
 static struct { size_t ints, vars, constants, moves, text_moves, expired, node_moves; } scope_base[192];
 
-static inline void error(const char *reason) {
-    size_t line=1, column=1;
-    for (const char *p=source; p<cursor; ++p) {
-        if (*p=='\r' || *p=='\n') {
-            if (*p=='\r' && p+1<cursor && p[1]=='\n') ++p;
-            ++line; column=1;
-        } else ++column;
+#ifdef VOILES_SOURCE_POSITION
+extern void voiles_position(const char *,const char *,size_t *,size_t *);
+#else
+/* Only the initial C seed needs the bootstrap implementation. */
+static void voiles_position(const char *start,const char *end,size_t *line,size_t *column) {
+    *line=1; *column=1;
+    for(const char *p=start;p<end;++p) {
+        if(*p=='\n' || (*p=='\r' && p[1]!='\n')) { ++*line; *column=1; }
+        else ++*column;
     }
+}
+#endif
+static inline void error(const char *reason) {
+    size_t line,column;
+    voiles_position(source,cursor,&line,&column);
     fprintf(stderr,"%s:%zu:%zu: %s\n",file,line,column,reason);
     exit(1);
 }
@@ -69,6 +77,15 @@ static inline int take(const char *token) {
     }
     cursor+=size;
     return 1;
+}
+static inline void finish_declaration(void) {
+    if(!public_cli) return;
+    space();
+    if(!*cursor || *cursor=='}') return;
+    const char *p=cursor;
+    while(p>source && (p[-1]==' ' || p[-1]=='\t')) --p;
+    if(p>source && p[-1]!='\r' && p[-1]!='\n')
+        error("語法錯誤: 語句之間必須換行");
 }
 static inline void expect(const char *s) { if (!take(s)) error(s); }
 static inline Span name(void) {
@@ -611,6 +628,12 @@ static inline void term(const char *local) {
         return;
     }
     if(element && !strcmp(local,"result")) { list_result(); return; }
+    if(public_cli && !strcmp(local,"result") && (at("true") || at("false"))) {
+        space();
+        if(single_source_io) error("靜態錯誤: 回傳值型別與函式標註不一致");
+        cursor=return_site;
+        error("靜態錯誤: 需要已驗證的 int 返回值");
+    }
     if(rust) { atom(); return; }
     fprintf(out,"int64_t %s; {\n",local);
     if(strcmp(local,"result") || !compound_return()) native_product(0);
@@ -661,7 +684,7 @@ static inline void end_body(void) {
     if(!implicit_body[nesting]) expect("}");
     else if(!at("}")) error("條件延續缺少區塊結尾");
 }
-static inline void begin_return(void) { expect("return"); if(rust) fputs("Ok(",out); }
+static inline void begin_return(void) { space(); return_site=cursor; expect("return"); if(rust) fputs("Ok(",out); }
 static inline void end_return(void) { fputs(rust?")\n":"return result;\n",out); }
 static inline void begin_if(void) { expect("if"); expect("("); if(rust) fputs("if ",out); }
 static inline int at_boolean_group(void) {
@@ -672,6 +695,12 @@ static inline int at_boolean_group(void) {
     while(depth) {
         space();
         if(!*cursor) error("缺少條件右括號");
+        if(tokens) {
+            if(*cursor=='(') ++depth;
+            else if(*cursor==')') --depth;
+            cursor=source+current_token()->end;
+            continue;
+        }
         if(*cursor=='"') {
             ++cursor;
             while(*cursor && *cursor!='"') {

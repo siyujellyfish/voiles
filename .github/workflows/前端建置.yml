@@ -54,7 +54,7 @@ jobs:
             ln -s "$(command -v "$tool")" "target/cli-tools/$tool"
           done
           env -i PATH="$PWD/target/cli-tools" sh tools/bootstrap-cli.sh target/public-cli
-          python3 tools/核對CLI遷移.py target/p02/voiles target/public-cli/voiles
+          python3 tools/核對CLI遷移.py --strict target/p02/voiles target/public-cli/voiles
           python3 tools/核對免Rust廣域矩陣.py target/public-cli/voiles
 
   bootstrap:

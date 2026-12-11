@@ -36,10 +36,12 @@ cmp "$work/1/parser.c" "$work/2/parser.c"
 cmp "$work/1/voiles" "$work/2/voiles"
 "$previous" emit-c "$root/bootstrap/compiler.voil" > "$work/compiler.c"
 "$previous" emit-digits-c "$root/bootstrap/digits.voil" > "$work/digits.c"
+"$previous" emit-c "$src/position.voil" > "$work/position.c"
 link_compiler() {
     dir=$1
     (cd "$dir" &&
-        cc -std=c11 -O2 -Wall -Wextra -Werror -DVOILES_SEED_DIGITS "-DVOILES_VERSION=\"$version\"" -I"$src" compiler.c digits.c "$src/compiler_host.c" -o compiler)
+        cc -std=c11 -O2 -Wall -Wextra -Werror -Dvoiles_seed_entry=voiles_position_entry -I"$src" -c position.c -o position.o &&
+        cc -std=c11 -O2 -Wall -Wextra -Werror -DVOILES_SOURCE_POSITION -DVOILES_SEED_DIGITS "-DVOILES_VERSION=\"$version\"" -I"$src" compiler.c digits.c position.o "$src/position_host.c" "$src/compiler_host.c" -o compiler)
 }
 cp "$work/2/parser.c" "$work/parser.c"
 link_compiler "$work"
@@ -56,6 +58,8 @@ rebuild() {
 rebuild parser "$src/parser.voil" emit-c
 rebuild compiler "$root/bootstrap/compiler.voil" emit-c
 rebuild digits "$root/bootstrap/digits.voil" emit-digits-c
+rebuild position "$src/position.voil" emit-c
+cmp "$work/position.c" "$work/rebuilt/position.c"
 cmp "$work/digits.c" "$work/rebuilt/digits.c"
 cmp "$work/parser.c" "$work/rebuilt/parser.c"
 cmp "$work/compiler.c" "$work/rebuilt/compiler.c"

@@ -24,7 +24,8 @@ static int execute(Command *cmd,int single) {
     char *path=malloc(length);
     if(!path) { free(self); perror("malloc"); return 1; }
     snprintf(path,length,"%s/compiler",self);
-    char *args[]={path,"check",cmd->argv[1],NULL};
+    char *args[]={path,"check-single",cmd->argv[1],NULL};
+    if(setenv("VOILES_PUBLIC_CLI","1",1)<0) { perror("setenv"); free(path); free(self); return 1; }
     execv(path,single?args:cmd->argv);
     perror(path); free(path); free(self); return 1;
 }

@@ -1,6 +1,28 @@
+#include <errno.h>
+static const char *import_file, *import_source, *import_site;
+static const char *io_kind(int cause) {
+    switch(cause) {
+        case ENOENT: return "NotFound";
+        case EACCES: case EPERM: return "PermissionDenied";
+        case ENOTDIR: return "NotADirectory";
+        case EISDIR: return "IsADirectory";
+        default: return NULL;
+    }
+}
 static char *load(const char *path) {
     FILE *f=fopen(path,"rb");
-    if(!f) { perror(path); exit(1); }
+    if(!f) {
+        const char *kind=io_kind(errno);
+        if(import_file && public_cli) {
+            size_t line,column;
+            voiles_position(import_source,import_site,&line,&column);
+            fprintf(stderr,"%s:%zu:%zu: 匯入失敗：",import_file,line,column);
+        }
+        if(!kind) perror(path);
+        else if(single_source_io) fprintf(stderr,"檔案讀取錯誤（%s）：%s\n",path,kind);
+        else fprintf(stderr,"%s: 檔案讀取錯誤（%s）\n",path,kind);
+        exit(1);
+    }
     if(fseek(f,0,SEEK_END)) {perror(path); exit(1);}
     long size=ftell(f);
     if(size<0 || (uintmax_t)size>=SIZE_MAX || fseek(f,0,SEEK_SET)) {perror(path); exit(1);}
@@ -28,6 +50,7 @@ static void digit_exports(void) {
     }
 }
 int main(int argc,char **argv) {
+public_cli=getenv("VOILES_PUBLIC_CLI")!=NULL;
 #ifdef VOILES_SEED_NATIVE_BUILD
 #ifdef VOILES_VERSION
     if(argc==2 && !strcmp(argv[1],"--version")) {
@@ -52,8 +75,9 @@ int main(int argc,char **argv) {
     if(argc==5 && (!strcmp(argv[1],"build") || !strcmp(argv[1],"pack")) && !strcmp(argv[3],"-o"))
         return native_command(argv[2],argv[4],!strcmp(argv[1],"pack") ? PACK : BUILD,NULL);
 #endif
+    single_source_io=argc==3 && !strcmp(argv[1],"check-single");
     int single=argc==2 && argv[1][0]!='-';
-    int check=single || (argc==3 && !strcmp(argv[1],"check"));
+    int check=single_source_io || single || (argc==3 && !strcmp(argv[1],"check"));
     const char *input=single ? argv[1] : (argc>=3 ? argv[2] : NULL);
     if(check) {
         const char *ext=strrchr(input,'.');

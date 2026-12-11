@@ -133,6 +133,7 @@ static void entry_main(Span module) {
 }
 
 static int parse_imported_entry(void) {
+    space();
     const char *saved=cursor;
     if(!take("import") || at("host")) { cursor=saved; return 0; }
     Span module=name();
@@ -159,8 +160,10 @@ static int parse_imported_entry(void) {
     memcpy(path,file,prefix);
     memcpy(path+prefix,module.p,module.n);
     memcpy(path+prefix+module.n,".voil",sizeof ".voil");
+    import_file=file; import_source=source; import_site=saved;
     file=path;
     source=cursor=module_data=load(path);
+    import_file=NULL;
     if(at("import")) error("種子只支援單層匯入");
     read_shared_integers();
     while(at("struct")) seed_record();

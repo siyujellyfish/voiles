@@ -1,0 +1,21 @@
+import host
+
+fn is_break(byte:int)->int{
+    if(byte==10){return 1}
+    if(byte==13){
+        if(host.following_byte()!=10){return 1}
+    }
+    return 0
+}
+
+fn main()->int{
+    var byte:int=host.source_byte()
+    var breaks:int=0
+    while(byte>=0){
+        if(is_break(byte)!=0){
+            breaks=breaks+host.line_start()
+        }
+        byte=host.source_byte()
+    }
+    return breaks
+}

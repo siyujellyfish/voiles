@@ -454,7 +454,7 @@ static void native_simple(void) {
     else if(at("try")) native_try();
     else if(at("if")) flow_if();
     else if(at("while") || at("for")) native_loop();
-    else if(at_text_binding()) text_binding();
+    else if(at_text_binding()) { text_binding(); finish_declaration(); }
     else if(at_decimal_binding()) decimal_binding();
     else if(at_record_binding()) record_binding();
     else if(at_bool_binding()) bool_binding();
