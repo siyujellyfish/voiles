@@ -863,3 +863,39 @@ for body in \
         test -s "$work/err"
     done
 done
+
+# 多候選純值 Optional：只有直接非缺失證明才允許 is，兩種候選不可混淆。
+for body in \
+    'var a:list[Optional[int,bool]]=[none,false,42] with a[2] as x {if(x!=none){if(x is int){return x}}} return 0' \
+    'var x:Optional[int]=42 const y:Optional[int,bool]=x x=none if(y!=none){if(y is int){return y}} return 0' \
+    'var a:list[Optional[int,bool]]=[false] with a[0] as x {if(x!=none){if(x is bool){return 42}}} return 0'; do
+    printf '%s\n' "fn main()->int{$body}" > "$work/project/main.voil"
+    "$cli" check "$work/project/main.voil"
+    env -i PATH="$work/bin" "$cli" run "$work/project/main.voil" > "$work/actual"
+    test "$(cat "$work/actual")" = 42
+    for mode in build pack; do
+        rm -f "$work/union-app"
+        env -i PATH="$work/bin" "$cli" "$mode" "$work/project/main.voil" -o "$work/union-app"
+        status=0
+        "$work/union-app" || status=$?
+        test "$status" -eq 42
+    done
+done
+for body in \
+    'var x:Optional[int,bool]=42 if(x!=none){return x} return 0' \
+    'var x:Optional[int,bool]=42 if(x is int){return 42} return 0' \
+    'var x:Optional[int,bool]=42 if(x!=none){var k:int=0 if(x is int){return x}} return 0' \
+    'var x:Optional[int,bool]=true var y:Optional[int]=x return 0' \
+    'var x:Optional[int,int]=42 return 0' \
+    'var x:Optional[int,bool]=42 if(x!=none){if(x is str){return 42}} return 0'; do
+    printf '%s\n' "fn main()->int{$body}" > "$work/project/bad.voil"
+    for mode in check run build pack; do
+        rm -f "$work/union-invalid"
+        set -- "$work/project/bad.voil"
+        case "$mode" in build|pack) set -- "$@" -o "$work/union-invalid";; esac
+        if env -i PATH="$work/bin" "$cli" "$mode" "$@" > "$work/actual" 2> "$work/err"; then exit 1; fi
+        test ! -e "$work/union-invalid"
+        test ! -s "$work/actual"
+        test -s "$work/err"
+    done
+done
