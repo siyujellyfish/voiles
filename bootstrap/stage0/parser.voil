@@ -19,6 +19,9 @@ fn body()->int{
     return host.seed_open() + bindings() + statement() + host.seed_close()
 }
 fn statement()->int{
+    if(host.at("match") != 0){ return host.seed_match() }else{ return statement_other() }
+}
+fn statement_other()->int{
     if(host.at("with") != 0){
         return host.seed_with()
     }else{

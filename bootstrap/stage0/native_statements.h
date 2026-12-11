@@ -75,7 +75,7 @@ static void merge_pending(Names other,int other_exits,int current_exits) {
 static int at_native_statement(void) {
     if(rust) return 0;
     if(delayed_declaration() || at_none_call()) return 1;
-    if(at("if") || at("try") || at("with")) return has_continuation();
+    if(at("match") || at("if") || at("try") || at("with")) return has_continuation();
     if(at_optional_binding() || at_collection_binding() || collection_kind(peek_word())) return 1;
     if(at("for") || at("while")) return 1;
     Span n=peek_word();
@@ -154,6 +154,7 @@ static void native_assignment(void) {
 
 static void native_simple(void);
 static int flow_block(void);
+#include "native_match.h"
 static unsigned handler_count, active_handler;
 static void set_handler(unsigned handler) {
     active_handler=handler;
@@ -291,6 +292,10 @@ static int flow_block(void) {
     }
     while(!at("}")) {
         if(!at("if")) present_proof=(Span){0};
+        if(at("match")) {
+            if(native_match()) { exits=1; break; }
+            continue;
+        }
         if(at("with")) {
             if(native_with()) { exits=1; break; }
             continue;
@@ -391,7 +396,8 @@ static void native_loop(void) {
 }
 
 static void native_simple(void) {
-    if(at_none_call()) { emit_none_call(); fputs(";\n",out); }
+    if(at("match")) native_match();
+    else if(at_none_call()) { emit_none_call(); fputs(";\n",out); }
     else if(delayed_declaration()) declare_delayed();
     else if(at("with")) native_with();
     else if(at_optional_binding()) optional_binding();

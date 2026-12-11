@@ -824,6 +824,14 @@ Ok(s.native_action("open")?.checked_add(v_native_bindings(s, depth + 1)?).ok_or(
 }
 fn v_native_statement(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
+if s.at("match")? != 0i64 {
+Ok(s.native_action("match")?)
+} else {
+Ok(v_native_statement_other(s, depth + 1)?)
+}
+}
+fn v_native_statement_other(s: &mut Machine, depth: usize) -> R {
+s.enter(depth)?;
 if s.at("with")? != 0i64 {
 Ok(s.native_action("with")?)
 } else {

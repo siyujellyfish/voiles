@@ -56,7 +56,20 @@ verify(cli, [
     (finish + "fn relay()->none{ return finish(42) }\n" + main("relay()\nreturn 42"), 42),
 ])
 
+def verify_match():
+    verify(cli, [(main(body), expected) for body, expected in [
+        ("match(1+1){ case 1{ return 0 } case 2{ return 42 } case _{ return 3 } }",42),
+        ("match(-9223372036854775808){ case -0x8000000000000000{ return 42 } case _{ return 0 } }",42),
+        ("match(-1){ case -1+0{ return 1 } case _{ return 42 } }","reject"),
+        ("match(false){ case true{ return 0 } case false{ return 42 } }",42),
+        ("var n:int\nmatch(1){ case 1{ n = 42 } case _{ n = 3 } }\nreturn n",42),
+        ("var n:int\nmatch(1){ case 1{ n = 42 } }\nreturn n","reject"),
+        ("match(1){ case 1{ return 0 } case 0x1{ return 1 } }\nreturn 0","reject"),
+        ("match(1){ case true{ return 1 } }\nreturn 0","reject"),
+    ]])
+
 if sys.argv[2:] == ["--initialization-and-signatures"]:
+    verify_match()
     raise SystemExit(0)
 
 verify(cli, [(main("if(" + condition + "){ return 42 } else { return 0 }"), expected)
@@ -109,16 +122,7 @@ verify(cli, [(program + main(body), expected) for body, expected in [
     ("var xs:list[lexer.Token] = []\nxs.append(42)\nreturn 0", "reject"),
 ]], {"lexer.voil": lexer})
 
-verify(cli, [(main(body), expected) for body, expected in [
-    ("match(1+1){ case 1{ return 0 } case 2{ return 42 } case _{ return 3 } }",42),
-    ("match(-9223372036854775808){ case -0x8000000000000000{ return 42 } case _{ return 0 } }",42),
-    ("match(-1){ case -1+0{ return 1 } case _{ return 42 } }","reject"),
-    ("match(false){ case true{ return 0 } case false{ return 42 } }",42),
-    ("var n:int\nmatch(1){ case 1{ n = 42 } case _{ n = 3 } }\nreturn n",42),
-    ("var n:int\nmatch(1){ case 1{ n = 42 } }\nreturn n","reject"),
-    ("match(1){ case 1{ return 0 } case 0x1{ return 1 } }\nreturn 0","reject"),
-    ("match(1){ case true{ return 1 } }\nreturn 0","reject"),
-]])
+verify_match()
 
 counter = "share i:int = 40\nfn next()->int{ return i+=1 }"
 verify(cli, [
