@@ -39,6 +39,7 @@ cmp "$work/1/voiles" "$work/2/voiles"
 "$previous" emit-c "$src/position.voil" > "$work/position.c"
 "$previous" emit-c "$src/utf8.voil" > "$work/utf8.c"
 "$previous" emit-c "$src/text_borrows.voil" > "$work/text_borrows.c"
+"$previous" emit-c "$src/collection_access.voil" > "$work/collection_access.c"
 "$previous" emit-c "$src/single_expr.voil" > "$work/single_expr.c"
 link_compiler() {
     dir=$1
@@ -46,8 +47,9 @@ link_compiler() {
         cc -std=c11 -O2 -Wall -Wextra -Werror -Dvoiles_seed_entry=voiles_position_entry -I"$src" -c position.c -o position.o &&
         cc -std=c11 -O2 -Wall -Wextra -Werror -Dvoiles_seed_entry=voiles_utf8_entry -I"$src" -c utf8.c -o utf8.o &&
         cc -std=c11 -O2 -Wall -Wextra -Werror -Dvoiles_seed_entry=voiles_borrow_entry -I"$src" -c text_borrows.c -o text_borrows.o &&
+        cc -std=c11 -O2 -Wall -Wextra -Werror -Dvoiles_seed_entry=voiles_collection_entry -I"$src" -c collection_access.c -o collection_access.o &&
         cc -std=c11 -O2 -Wall -Wextra -Werror -Dvoiles_seed_entry=voiles_single_expr_entry -I"$src" -c single_expr.c -o single_expr.o &&
-        cc -std=c11 -O2 -Wall -Wextra -Werror -DVOILES_SINGLE_EXPR -DVOILES_BORROWS -DVOILES_SOURCE_POSITION -DVOILES_SEED_DIGITS "-DVOILES_VERSION=\"$version\"" -I"$src" compiler.c digits.c position.o utf8.o text_borrows.o single_expr.o "$src/position_host.c" "$src/compiler_host.c" -o compiler)
+        cc -std=c11 -O2 -Wall -Wextra -Werror -DVOILES_SINGLE_EXPR -DVOILES_BORROWS -DVOILES_SOURCE_POSITION -DVOILES_SEED_DIGITS "-DVOILES_VERSION=\"$version\"" -I"$src" compiler.c digits.c position.o utf8.o text_borrows.o collection_access.o single_expr.o "$src/position_host.c" "$src/compiler_host.c" -o compiler)
 }
 cp "$work/2/parser.c" "$work/parser.c"
 link_compiler "$work"
@@ -67,9 +69,11 @@ rebuild digits "$root/bootstrap/digits.voil" emit-digits-c
 rebuild position "$src/position.voil" emit-c
 rebuild utf8 "$src/utf8.voil" emit-c
 rebuild text_borrows "$src/text_borrows.voil" emit-c
+rebuild collection_access "$src/collection_access.voil" emit-c
 rebuild single_expr "$src/single_expr.voil" emit-c
 cmp "$work/single_expr.c" "$work/rebuilt/single_expr.c"
 cmp "$work/text_borrows.c" "$work/rebuilt/text_borrows.c"
+cmp "$work/collection_access.c" "$work/rebuilt/collection_access.c"
 cmp "$work/utf8.c" "$work/rebuilt/utf8.c"
 cmp "$work/position.c" "$work/rebuilt/position.c"
 cmp "$work/digits.c" "$work/rebuilt/digits.c"

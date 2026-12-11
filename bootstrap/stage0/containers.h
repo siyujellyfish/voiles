@@ -134,22 +134,65 @@ static int collection_kind(Span n) {
     return 0;
 }
 
-static size_t collection_slot(Span n,int write) {
+#ifdef VOILES_BORROWS
+extern int64_t voiles_collection_entry(SeedMachine *);
+typedef struct { Span name; size_t slot; int access; } CollectionAccess;
+
+static int64_t collection_fact(void *context,const char *op,const char *fact) {
+    CollectionAccess *query=context;
+    if(strcmp(op,"collection_fact")) abort();
+    if(!strcmp(fact,"present")) return collection_kind(query->name)!=0;
+    if(!strcmp(fact,"access")) return query->access;
+    Span binding=locals.items[query->slot];
+    if(!strcmp(fact,"moved")) return declaration_in(&moved_nodes,binding);
+    if(!strcmp(fact,"selected")) return declaration_in(&selections,binding);
+    if(!strcmp(fact,"borrowed")) return declaration_in(&borrowed_nodes,binding);
+    if(!strcmp(fact,"writable")) return writable_slot(query->slot);
+    abort();
+}
+#endif
+
+static size_t checked_collection_slot(Span n,int write,const char *declaration) {
     size_t id=local_index(n);
-    Span d=locals.items[id];
-    if(!collection_kind(n) || declaration_in(&moved_nodes,d)) error("容器不存在或已移交");
-    if(write && (declaration_in(&selections,d) || declaration_in(&borrowed_nodes,d))) error("容器仍有元素借用");
-    if(write==1 && !writable_slot(id)) error("容器不可變");
+#ifdef VOILES_BORROWS
+    CollectionAccess query={n,id,write};
+    SeedMachine machine={.context=&query,.host=collection_fact};
+    int result=(int)voiles_collection_entry(&machine);
+#else
+    int result=0;
+    if(!collection_kind(n)) result=1;
+    else {
+        Span d=locals.items[id];
+        if(declaration_in(&moved_nodes,d)) result=1;
+        else if(write && (declaration_in(&selections,d) || declaration_in(&borrowed_nodes,d))) result=2;
+        else if(write==1 && !writable_slot(id)) result=3;
+    }
+#endif
+    if(result==1) error("容器不存在或已移交");
+    if(result==2) {
+        if(public_cli && !single_source_io && declaration) {
+            cursor=declaration;
+            error("靜態錯誤: 容器需要具型別常值或有效的整筆移動來源");
+        }
+        error("容器仍有元素借用");
+    }
+    if(result==3) error("容器不可變");
     return id;
 }
 
-static void node_move(Span n,int kind) {
-    size_t id=collection_slot(n,2);
+static size_t collection_slot(Span n,int write) {
+    return checked_collection_slot(n,write,NULL);
+}
+
+static void node_move_at(Span n,int kind,const char *declaration) {
+    size_t id=checked_collection_slot(n,2,declaration);
     if(collection_kind(n)!=kind) error("容器元素型別不符");
     expect("."); expect("move"); expect("("); expect(")");
     append(&moved_nodes,locals.items[id]);
     fprintf(out,"move_node(&local_%zu)",id);
 }
+
+static void node_move(Span n,int kind) { node_move_at(n,kind,NULL); }
 
 /* 巢狀容器只接受已核准的兩層 int 清單；內層元素由外層持有。 */
 static void nested_insert(size_t id,int dict) {
@@ -292,18 +335,6 @@ static int at_collection_binding(void) {
     return found;
 }
 
-static void declaration_move(int kind,const char *declaration) {
-    Span source_name=name();
-    if(public_cli && !single_source_io && collection_kind(source_name)) {
-        Span binding=locals.items[local_index(source_name)];
-        if(declaration_in(&selections,binding) || declaration_in(&borrowed_nodes,binding)) {
-            cursor=declaration;
-            error("靜態錯誤: 容器需要具型別常值或有效的整筆移動來源");
-        }
-    }
-    node_move(source_name,kind);
-}
-
 static void collection_binding(void) {
     space();
     const char *declaration=cursor;
@@ -319,7 +350,7 @@ static void collection_binding(void) {
         expect("="); fprintf(out,"AUTO_NODE local_%zu=",locals.count);
         if(take("[")) { expect("]"); fputs("node(LIST,0,SEED_SITE)",out); }
         else if(at_collection_call()) collection_call(record_kind);
-        else declaration_move(record_kind,declaration);
+        else node_move_at(name(),record_kind,declaration);
         fputs(";\n",out); append(&locals,n); register_collection(n,record_kind);
         if(mutable) append(&mutable_slots,n);
         return;
@@ -369,7 +400,7 @@ static void collection_binding(void) {
     } else {
         if(kind==1 && standard_call_ahead()==STANDARD_BYTES) emit_standard(name());
         else if(at_collection_call()) collection_call(kind);
-        else declaration_move(kind,declaration);
+        else node_move_at(name(),kind,declaration);
         fputs(";\n",out);
     }
     append(&locals,n);

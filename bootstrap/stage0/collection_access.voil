@@ -1,0 +1,11 @@
+import host
+
+fn main()->int{
+    if(host.collection_fact("present") == 0 or host.collection_fact("moved") != 0){return 1}
+    const access:int = host.collection_fact("access")
+    if(access != 0){
+        if(host.collection_fact("selected") != 0 or host.collection_fact("borrowed") != 0){return 2}
+        if(access == 1 and host.collection_fact("writable") == 0){return 3}
+    }
+    return 0
+}
