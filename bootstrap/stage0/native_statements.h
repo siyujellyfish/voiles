@@ -162,7 +162,10 @@ static int native_try(void) {
     set_handler(outer);
     expect("except");
     Span kind=name();
-    if(!is(kind,"TypeConversationError") && !is(kind,"EvaluationError")) error("未知例外類別");
+    if(!is(kind,"TypeConversationError") && !is(kind,"EvaluationError")) {
+        if(public_cli && !single_source_io) { space(); error("語法錯誤: 未知的例外型別"); }
+        error("未知例外類別");
+    }
     fprintf(out,"goto done_%u; handle_%u: { if(fault_kind!=%s) { PROPAGATE; }\n",handler,handler,
             is(kind,"EvaluationError")?"EVALUATION":"CONVERSION");
     size_t base=locals.count;
@@ -439,7 +442,7 @@ static void native_loop(void) {
     if(!exits || loop_continues[loop_depth]) {
         for(size_t i=expired;i<invalid_aliases.count;i++)
             if(declaration_in(&locals,invalid_aliases.items[i]))
-                error("迴圈下一次迭代會讀到失效的借用");
+                report_expired_alias(i,"迴圈下一次迭代會讀到失效的借用");
     }
     locals.count=base;
     fputs("} }\n",out);

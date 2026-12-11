@@ -252,7 +252,7 @@ public_cli=getenv("VOILES_PUBLIC_CLI")!=NULL;
     free(signatures); free(multi_parameters.items);
     free(text_results.items); free(parameters.items); free(consuming.items);
     free(read_calls.items); free(named_arguments.items);
-    free(shared_text.items); free(aliases.items); free(owners.items); free(invalid_aliases.items);
+    free(shared_text.items); free(aliases.items); free(owners.items); free(invalid_aliases.items); free(invalidation_sites.items);
     free(text_locals.items); free(moved_text.items);
     free(decimal_functions.items); free(decimal_locals.items);
     free(tokens); free(module_data); free(list_results.items); free(list_flags);

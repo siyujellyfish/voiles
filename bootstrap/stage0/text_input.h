@@ -1,6 +1,20 @@
 static Names text_locals, moved_text;
 static int uses_text;
 static Names shared_text, aliases, owners, invalid_aliases;
+static Names invalidation_sites;
+static void expire_text_alias(Span alias) {
+    invalidation_sites.count=invalid_aliases.count;
+    append(&invalidation_sites,(Span){last_emitted_site,0});
+    append(&invalid_aliases,alias);
+}
+
+static void report_expired_alias(size_t index,const char *reason) {
+    if(public_cli && !single_source_io && invalidation_sites.items[index].p) {
+        cursor=invalidation_sites.items[index].p;
+        error("靜態錯誤: 區域字串仍有有效借用");
+    }
+    error(reason);
+}
 static int writable_slot(size_t index);
 static unsigned loop_depth;
 static int loop_continues[192];
@@ -20,14 +34,54 @@ static size_t owner_slot(size_t id) {
     return id;
 }
 
-static void invalidate_borrows(size_t id) {
-    for(size_t i=0;i<aliases.count;i++) {
-        if(owners.items[i].p!=locals.items[id].p ||
-           !declaration_in(&locals,aliases.items[i]) ||
-           declaration_in(&invalid_aliases,aliases.items[i])) continue;
-        append(&invalid_aliases,aliases.items[i]);
+enum BorrowMode { INVALIDATE, SHARED_BORROW, MUTABLE_BORROW };
+#ifdef VOILES_BORROWS
+#include "seed_runtime.h"
+extern int64_t voiles_borrow_entry(SeedMachine *);
+typedef struct {
+    size_t owner, next, limit, current;
+    enum BorrowMode mode;
+} BorrowVisit;
+
+static int64_t borrow_operation(void *context,const char *op,const char *fact) {
+    BorrowVisit *visit=context;
+    if(!strcmp(op,"next_alias")) {
+        if(visit->next==visit->limit) return 0;
+        visit->current=visit->next++;
+        return 1;
     }
+    if(!strcmp(op,"borrow_fact") && !strcmp(fact,"mode")) return visit->mode;
+    Span alias=aliases.items[visit->current];
+    if(!strcmp(op,"expire_alias")) { expire_text_alias(alias); return 1; }
+    if(strcmp(op,"borrow_fact")) abort();
+    if(!strcmp(fact,"same_owner")) return owners.items[visit->current].p==locals.items[visit->owner].p;
+    if(!strcmp(fact,"in_scope")) return declaration_in(&locals,alias);
+    if(!strcmp(fact,"expired")) return declaration_in(&invalid_aliases,alias);
+    if(!strcmp(fact,"mutable")) return declaration_in(&mutable_slots,alias);
+    abort();
 }
+#endif
+static int visit_borrows(size_t owner,enum BorrowMode mode) {
+#ifdef VOILES_BORROWS
+    BorrowVisit visit={.owner=owner,.mode=mode};
+    while(visit.next<aliases.count) {
+        visit.limit=visit.next+(aliases.count-visit.next>8192 ? 8192 : aliases.count-visit.next);
+        SeedMachine machine={.context=&visit,.host=borrow_operation};
+        if(voiles_borrow_entry(&machine)<0) return 1;
+    }
+#else
+    for(size_t i=0;i<aliases.count;i++) {
+        Span alias=aliases.items[i];
+        if(owners.items[i].p!=locals.items[owner].p || !declaration_in(&locals,alias) ||
+           declaration_in(&invalid_aliases,alias)) continue;
+        if(mode==INVALIDATE) expire_text_alias(alias);
+        else if(mode==MUTABLE_BORROW || declaration_in(&mutable_slots,alias)) return 1;
+    }
+#endif
+    return 0;
+}
+
+static void invalidate_borrows(size_t id) { (void)visit_borrows(id,INVALIDATE); }
 
 static void transfer_text(size_t id) {
     if(owner_slot(id)!=id || id<shared_text.count) error("不可移交借用或共享字串");
@@ -51,7 +105,8 @@ static size_t text_id(Span n) {
     if(!text_name(n)) error("需要字串");
     for(size_t i=0;i<moved_text.count;i++)
         if(moved_text.items[i].p==locals.items[id].p) error("字串已移交");
-    if(declaration_in(&invalid_aliases,locals.items[id])) error("借用已失效");
+    for(size_t i=0;i<invalid_aliases.count;i++)
+        if(invalid_aliases.items[i].p==locals.items[id].p) report_expired_alias(i,"借用已失效");
     return owner_slot(id);
 }
 
@@ -220,11 +275,12 @@ static void text_binding(void) {
         expect("."); expect("borrow"); expect("("); expect(")");
         if(id!=local_index(origin) || (mutable && !writable_slot(id)))
             error("借用來源不可變或已是借用");
-        for(size_t i=0;i<aliases.count;i++) {
-            if(owners.items[i].p==locals.items[id].p && declaration_in(&locals,aliases.items[i]) &&
-               !declaration_in(&invalid_aliases,aliases.items[i]) &&
-               (mutable || writable_slot(local_index(aliases.items[i]))))
-                error("字串借用衝突");
+        if(visit_borrows(id,mutable ? MUTABLE_BORROW : SHARED_BORROW)) {
+            if(public_cli && !single_source_io && last_emitted_site) {
+                cursor=last_emitted_site;
+                error("靜態錯誤: 區域字串仍有有效借用");
+            }
+            error("字串借用衝突");
         }
         append(&aliases,n);
         append(&owners,locals.items[id]);

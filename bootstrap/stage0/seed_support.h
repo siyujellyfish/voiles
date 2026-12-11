@@ -108,7 +108,7 @@ static inline Span name(void) {
         cursor=source+t->end;
         return (Span){source+t->start,t->end-t->start};
     }
-    if (!first(*cursor)) error("預期名稱");
+    if (!first(*cursor)) error(public_cli && !single_source_io ? "語法錯誤: 需要合法的名稱或型別名稱" : "預期名稱");
     const char *start=cursor++;
     while (word(*cursor)) ++cursor;
     Span result={start,(size_t)(cursor-start)};
@@ -450,7 +450,7 @@ static inline void atom(void) {
         if(!is(caller,"main") && !contains(&async_functions,caller))
             error("直接等待限 main 或 async 函式");
         for(size_t i=0;i<aliases.count;i++)
-            if(declaration_in(&locals,aliases.items[i])) append(&invalid_aliases,aliases.items[i]);
+            if(declaration_in(&locals,aliases.items[i])) expire_text_alias(aliases.items[i]);
         checked_call(name(),0,1);
         return;
     }
