@@ -384,7 +384,7 @@ static int flow_block(void) {
         }
         if(at("return") && optional_result) {
             exits=1;
-            expect("return"); fputs("{\n",out); optional_node(optional_result);
+            expect("return"); fputs("{\n",out); optional_value(optional_result,OPTIONAL_RETURN);
             fputs("return move_node(&candidate); }\n",out);
             break;
         }

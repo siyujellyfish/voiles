@@ -137,11 +137,17 @@ static int collection_kind(Span n) {
 static size_t collection_move_floor;
 #ifdef VOILES_BORROWS
 extern int64_t voiles_collection_entry(SeedMachine *);
-typedef struct { Span name; size_t slot; int access; } CollectionAccess;
+/* 數值與 collection_access.voil 的 access 約定相同。 */
+enum OptionalAccess { COPY_OPTIONAL=3, MOVE_DECLARATION, MOVE_ARGUMENT, MOVE_RETURN };
+typedef struct { Span name; size_t slot; int access, target; } CollectionAccess;
 
 static int64_t collection_fact(void *context,const char *op,const char *fact) {
     CollectionAccess *query=context;
     if(strcmp(op,"collection_fact")) abort();
+    if(!strcmp(fact,"subset")) return !(optional_mask(query->name)&~query->target);
+    if(!strcmp(fact,"exact")) return optional_mask(query->name)==query->target;
+    if(!strcmp(fact,"has_text")) return (optional_mask(query->name)&4)!=0;
+    if(!strcmp(fact,"outside_block")) return nesting>1 && query->slot<scope_base[nesting-1].ints;
     if(!strcmp(fact,"present")) return collection_kind(query->name)!=0;
     if(!strcmp(fact,"access")) return query->access;
     if(!strcmp(fact,"outside_move_scope")) return query->slot<collection_move_floor;
@@ -157,7 +163,7 @@ static int64_t collection_fact(void *context,const char *op,const char *fact) {
 static size_t checked_collection_slot(Span n,int write,const char *declaration) {
     size_t id=local_index(n);
 #ifdef VOILES_BORROWS
-    CollectionAccess query={n,id,write};
+    CollectionAccess query={n,id,write,0};
     SeedMachine machine={.context=&query,.host=collection_fact};
     int result=(int)voiles_collection_entry(&machine);
 #else
@@ -246,25 +252,53 @@ static void collection_key(int kind) {
 /* 初值先求值，再建立或提交節點；none 使用獨立標籤。 */
 static int at_optional_call(void);
 static void optional_call(int mask);
-static void optional_node(int mask) {
+enum OptionalUse { OPTIONAL_ITEM, OPTIONAL_DECLARATION, OPTIONAL_ARGUMENT, OPTIONAL_RETURN };
+static void optional_value_at(int mask,enum OptionalUse use,const char *declaration) {
     if(take("none")) fputs("AUTO_NODE candidate=node(MISSING,0,SEED_SITE);\n",out);
     else if(at_optional_call()) {
         fputs("AUTO_NODE candidate=",out); optional_call(mask); fputs(";\n",out);
     } else if(optional_int_name(peek_word())) {
         Span n=name();
-        int source=optional_mask(n);
-        if(source&~mask) error("不可縮小 Optional 候選集合");
         size_t slot=local_index(n);
+        int moving=at(".");
+        if(moving) { expect("."); expect("move"); expect("("); expect(")"); }
+        if(moving && use==OPTIONAL_ITEM) error("此處不可移交 Optional");
+#ifdef VOILES_BORROWS
+        int access=COPY_OPTIONAL;
+        if(moving) {
+            switch(use) {
+                case OPTIONAL_DECLARATION: access=MOVE_DECLARATION; break;
+                case OPTIONAL_ARGUMENT: access=MOVE_ARGUMENT; break;
+                case OPTIONAL_RETURN: access=MOVE_RETURN; break;
+                case OPTIONAL_ITEM: abort();
+            }
+        }
+        CollectionAccess query={n,slot,access,mask};
+        SeedMachine machine={.context=&query,.host=collection_fact};
+        int result=(int)voiles_collection_entry(&machine);
+        if(result && declaration && public_cli && !single_source_io) {
+            cursor=declaration;
+            error("靜態錯誤: 容器需要具型別常值或有效的整筆移動來源");
+        }
+        if(result==1) error("Optional 已移交");
+        if(result==4) error("不可跨作用域移交 Optional");
+        if(result) error("Optional 候選型別或所有權不符");
+#else
+        (void)declaration;
+        int source=optional_mask(n);
         if(declaration_in(&moved_nodes,locals.items[slot])) error("Optional 已移交");
-        if(source&4) {
-            expect("."); expect("move"); expect("("); expect(")");
-            if(nesting>1 && slot<scope_base[nesting-1].ints) error("跨區塊 Optional 移交尚未支援");
-            if(declaration_in(&borrowed_nodes,locals.items[slot])) error("不可移交借用元素");
+        if(!moving && ((source&~mask) || (source&4))) error("Optional 不可複製");
+        if(moving && (source!=mask || declaration_in(&borrowed_nodes,locals.items[slot]) ||
+           (use==OPTIONAL_DECLARATION && slot<collection_move_floor) ||
+           (use==OPTIONAL_ARGUMENT && nesting>1 && slot<scope_base[nesting-1].ints)))
+            error("Optional 候選型別或所有權不符");
+#endif
+        if(moving) {
             append(&moved_nodes,locals.items[slot]);
             fprintf(out,"AUTO_NODE candidate=move_node(&local_%zu);\n",slot);
             return;
         }
-        fprintf(out,"AUTO_NODE candidate=keep(local_%zu);\n",local_index(n));
+        fprintf(out,"AUTO_NODE candidate=keep(local_%zu);\n",slot);
     } else if((mask&4) && at("\"")) {
         fputs("AUTO_NODE candidate=text_node(",out); text_literal(0); fputs(",SEED_SITE);\n",out);
     } else if((mask&8) && decimal_operand()) {
@@ -278,6 +312,9 @@ static void optional_node(int mask) {
         fputs("AUTO_NODE candidate=node(INTEGER,operand_0,SEED_SITE);\n",out);
     }
 }
+
+static void optional_value(int mask,enum OptionalUse use) { optional_value_at(mask,use,NULL); }
+static void optional_node(int mask) { optional_value(mask,OPTIONAL_ITEM); }
 
 static int at_optional_binding(void) {
     if(rust || host_imported) return 0;
@@ -305,7 +342,7 @@ static void optional_binding(void) {
         cursor=declaration;
         error("靜態錯誤: 容器需要具型別常值或有效的整筆移動來源");
     }
-    optional_node(mask);
+    optional_value_at(mask,OPTIONAL_DECLARATION,declaration);
     fprintf(out,"put_node(&local_%zu,move_node(&candidate)); }\n",id);
     append(&locals,n); register_optional(n,mask);
     if(mutable) append(&mutable_slots,n);
