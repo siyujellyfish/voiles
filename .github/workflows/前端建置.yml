@@ -47,6 +47,19 @@ jobs:
           python3 tools/測試種子差距稽核.py
           python3 tools/核對種子公開差距.py target/p02/voiles target/seed-audit/compiler --guard-rejections
 
+  public-cli:
+    name: 公開 CLI 與四入口遷移比對
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: 建置 Rust 參考 CLI
+        run: |
+          mkdir -p target/p02
+          rustc --edition=2021 --crate-name voiles_core --crate-type rlib src/lib.rs -o target/p02/libvoiles_core.rlib
+          rustc --edition=2021 --crate-name voiles --extern voiles_core=target/p02/libvoiles_core.rlib -L dependency=target/p02 src/main.rs -o target/p02/voiles
       - name: 在無 Rust 的環境建置公開 CLI 候選版並比較命令契約
         run: |
           mkdir -p target/cli-tools
@@ -56,6 +69,8 @@ jobs:
           env -i PATH="$PWD/target/cli-tools" sh tools/bootstrap-cli.sh target/public-cli
           python3 tools/核對CLI遷移.py --strict target/p02/voiles target/public-cli/voiles
           python3 tools/核對免Rust廣域矩陣.py target/public-cli/voiles
+      - name: 逐案記錄四個公開入口與產物的差異
+        run: python3 tools/核對種子公開差距.py target/p02/voiles target/public-cli/voiles --all-modes --guard-rejections
 
   bootstrap:
     name: 詞法記號驅動的兩代重建
