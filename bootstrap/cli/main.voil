@@ -1,0 +1,28 @@
+import host
+
+fn usage()->int{ return host.cli_action("usage") }
+
+fn module_command(count:int)->int{
+    if(count==2 or (host.cli_first("run")!=0 and count>=3 and host.cli_third("--")!=0)){
+        if(host.cli_extension("entry")==0){ return host.cli_action("entry-extension") }
+        else{ return host.cli_action("execute") }
+    }else{ return usage() }
+}
+
+fn main()->int{
+    const count:int=host.cli_count()
+    if(host.cli_first("--help")!=0 and count==1){ return host.cli_action("help") }
+    if(host.cli_first("--version")!=0 and count==1){ return host.cli_action("execute") }
+    if(host.cli_first("run")!=0 or host.cli_first("check")!=0){ return module_command(count) }
+    if(host.cli_first("test")!=0){
+        if(count<=2){ return host.cli_action("execute") }else{ return usage() }
+    }
+    if(host.cli_first("build")!=0 or host.cli_first("pack")!=0){
+        if(count==4 and host.cli_third("-o")!=0){ return host.cli_action("execute") }else{ return usage() }
+    }
+    if(host.cli_option()!=0 and host.cli_extension("single")==0){ return usage() }
+    if(count==1){
+        if(host.cli_extension("single")!=0){ return host.cli_action("single") }
+        else{ return host.cli_action("single-extension") }
+    }else{ return host.cli_action("arity") }
+}

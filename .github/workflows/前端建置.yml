@@ -47,6 +47,16 @@ jobs:
           python3 tools/測試種子差距稽核.py
           python3 tools/核對種子公開差距.py target/p02/voiles target/seed-audit/compiler --guard-rejections
 
+      - name: 在無 Rust 的環境建置公開 CLI 候選版並比較命令契約
+        run: |
+          mkdir -p target/cli-tools
+          for tool in cc as ld sh mkdir dirname mktemp cmp rm rmdir cp mv; do
+            ln -s "$(command -v "$tool")" "target/cli-tools/$tool"
+          done
+          env -i PATH="$PWD/target/cli-tools" sh tools/bootstrap-cli.sh target/public-cli
+          python3 tools/核對CLI遷移.py target/p02/voiles target/public-cli/voiles
+          python3 tools/核對免Rust廣域矩陣.py target/public-cli/voiles
+
   bootstrap:
     name: 詞法記號驅動的兩代重建
     needs: build
