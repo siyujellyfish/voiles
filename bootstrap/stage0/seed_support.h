@@ -12,6 +12,7 @@ static int rust, host_imported;
 static FILE *out;
 static Names functions, calls, locals, mutable_slots;
 static Span pending_local;
+static unsigned nesting;
 static struct { size_t ints, vars, constants, moves, text_moves, expired, node_moves; } scope_base[192];
 
 static inline void error(const char *reason) {
@@ -596,7 +597,6 @@ static inline void additive_term(const char *local) {
     }
 }
 static const char *comparison_op[192];
-static unsigned nesting;
 static int implicit_body[192], continuation;
 static inline void begin_body(void) {
     if(nesting==192) error("種子解析巢狀過深");

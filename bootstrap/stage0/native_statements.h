@@ -166,6 +166,7 @@ static Span optional_condition(int *present) {
     if(negate && !take("(")) goto no_match;
     Span n=peek_word();
     if(!optional_int_name(n)) goto no_match;
+    if(declaration_in(&moved_nodes,locals.items[local_index(n)])) error("Optional 已移交");
     cursor=n.p+n.n;
     if(!negate && take("is")) {
         if(!same(n,optional_present_proof)) error("is 需要直接非缺失證明");

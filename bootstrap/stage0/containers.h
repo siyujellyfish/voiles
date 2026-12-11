@@ -175,7 +175,16 @@ static void optional_node(int mask) {
         Span n=name();
         int source=optional_mask(n);
         if(source&~mask) error("不可縮小 Optional 候選集合");
-        if(source&4) error("資源 Optional 複製尚未移植");
+        size_t slot=local_index(n);
+        if(declaration_in(&moved_nodes,locals.items[slot])) error("Optional 已移交");
+        if(source&4) {
+            expect("."); expect("move"); expect("("); expect(")");
+            if(nesting>1 && slot<scope_base[nesting-1].ints) error("跨區塊 Optional 移交尚未支援");
+            if(declaration_in(&borrowed_nodes,locals.items[slot])) error("不可移交借用元素");
+            append(&moved_nodes,locals.items[slot]);
+            fprintf(out,"AUTO_NODE candidate=move_node(&local_%zu);\n",slot);
+            return;
+        }
         fprintf(out,"AUTO_NODE candidate=keep(local_%zu);\n",local_index(n));
     } else if((mask&4) && at("\"")) {
         fputs("AUTO_NODE candidate=text_node(",out); text_literal(0); fputs(",SEED_SITE);\n",out);

@@ -18,12 +18,14 @@ static SeedSignature *signature_of(Span n) {
 
 static void skip_block(void);
 static int optional_signature_mask(Span t) {
-    return is(t,"Optional[int]")?1:is(t,"Optional[int,bool]")?3:0;
+    return is(t,"Optional[int]")?1:is(t,"Optional[int,bool]")?3:is(t,"Optional[str]")?4:is(t,"Optional[float]")?8:0;
 }
 static Span scan_signature_type(void) {
     const char *saved=cursor;
     if(take("Optional")) {
         int mask=scan_optional_candidates();
+        if(mask==4) return (Span){"Optional[str]",13};
+        if(mask==8) return (Span){"Optional[float]",15};
         if(mask==1) return (Span){"Optional[int]",13};
         if(mask==3) return (Span){"Optional[int,bool]",18};
         cursor=saved;
