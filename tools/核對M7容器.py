@@ -140,3 +140,10 @@ verify(cli, [(branch_owner + body + " }",expected) for body,expected in [
     ("while(false){ var b:list[int] = a.move() }\nreturn len(a)","reject"),
     ("with a[0] as x { if(true){ var b:list[int] = a.move() } }\nreturn 0","reject"),
 ]])
+
+verify(cli, [(branch_owner + body + " }", expected) for body, expected in [
+    ("var other:list[int] = [1]\nwith other[0] as x { var b:list[int] = a.move()\nreturn len(b) }", "reject"),
+    ("try { var b:list[int] = a.move()\nreturn len(b) } except EvaluationError { return 0 }", "reject"),
+    ("with a[0] as x { var local:list[int] = [1]\nvar b:list[int] = local.move() }\n"
+     "var result:list[int] = a.move()\nreturn len(result)", 1),
+]])

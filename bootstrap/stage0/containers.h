@@ -134,6 +134,7 @@ static int collection_kind(Span n) {
     return 0;
 }
 
+static size_t collection_move_floor;
 #ifdef VOILES_BORROWS
 extern int64_t voiles_collection_entry(SeedMachine *);
 typedef struct { Span name; size_t slot; int access; } CollectionAccess;
@@ -143,6 +144,7 @@ static int64_t collection_fact(void *context,const char *op,const char *fact) {
     if(strcmp(op,"collection_fact")) abort();
     if(!strcmp(fact,"present")) return collection_kind(query->name)!=0;
     if(!strcmp(fact,"access")) return query->access;
+    if(!strcmp(fact,"outside_move_scope")) return query->slot<collection_move_floor;
     Span binding=locals.items[query->slot];
     if(!strcmp(fact,"moved")) return declaration_in(&moved_nodes,binding);
     if(!strcmp(fact,"selected")) return declaration_in(&selections,binding);
@@ -166,6 +168,7 @@ static size_t checked_collection_slot(Span n,int write,const char *declaration) 
         if(declaration_in(&moved_nodes,d)) result=1;
         else if(write && (declaration_in(&selections,d) || declaration_in(&borrowed_nodes,d))) result=2;
         else if(write==1 && !writable_slot(id)) result=3;
+        else if(write==2 && id<collection_move_floor) result=4;
     }
 #endif
     if(result==1) error("容器不存在或已移交");
@@ -173,11 +176,12 @@ static size_t checked_collection_slot(Span n,int write,const char *declaration) 
         cursor=n.p;
         error("靜態錯誤: 容器操作的權限或參數型別不符");
     }
-    if(result==2) {
+    if(result==2 || result==4) {
         if(public_cli && !single_source_io && declaration) {
             cursor=declaration;
             error("靜態錯誤: 容器需要具型別常值或有效的整筆移動來源");
         }
+        if(result==4) error("容器移交後仍有可達路徑");
         error("容器仍有元素借用");
     }
     if(result==3) error("容器不可變");
@@ -425,6 +429,14 @@ static void collection_method(void) {
 }
 
 static int flow_block(void);
+static int collection_scope_block(size_t floor) {
+    size_t outer=collection_move_floor;
+    collection_move_floor=floor;
+    int terminal=flow_block();
+    collection_move_floor=outer;
+    return terminal;
+}
+
 static int native_with(void) {
     statement_site();
     expect("with");
@@ -469,7 +481,7 @@ static int native_with(void) {
             fprintf(out,"Node *local_%zu=selected;\n",base);
         } else fprintf(out,"int64_t local_%zu=scalar(selected,SEED_SITE);\n",base);
     }
-    int terminal=flow_block();
+    int terminal=collection_scope_block(base);
     locals.count=base;
     bool_consts.count=bool_base;
     --selections.count;
