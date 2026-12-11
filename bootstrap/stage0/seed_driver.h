@@ -20,7 +20,7 @@ static void digit_exports(void) {
         while(j<unary_functions.count && !same(unary_functions.items[j],n)) ++j;
         if(j==unary_functions.count || contains(&seed_bool_functions,n)) error("缺少整數累加函式");
         SeedRecord *r=record_type(parameter_types.items[j]);
-        if(!r || r->fields.count!=2 || r->bool_fields.count || r->decimal_fields.count) error("數字核心需要兩個整數欄位");
+        if(!r || r->fields.count!=2 || !is(r->types.items[0],"int") || !is(r->types.items[1],"int")) error("數字核心需要兩個整數欄位");
         size_t value=field_index(r,(Span){"value",5}), digit=field_index(r,(Span){"digit",5});
         fprintf(out,"int64_t seed_digit_%s(int64_t value,int64_t digit) { SeedMachine s={0}; "
                     "return v_%s(&s,0,(SeedRecord%zu){.f%zu=value,.f%zu=digit}); }\n",
@@ -171,7 +171,9 @@ int main(int argc,char **argv) {
         for(size_t i=0;i<functions.count;i++) {
             if(contains(&list_functions,functions.items[i])) continue;
             SeedSignature *sig=signature_of(functions.items[i]);
-            fputs(sig && node_signature_type(sig->result)?"static Node *v_":contains(&text_results,functions.items[i])?"static Text *v_":"static int64_t v_",stdout);
+            SeedRecord *factory_record=factory(functions.items[i]);
+            if(factory_record) printf("static SeedRecord%zu v_",(size_t)(factory_record-records));
+            else fputs(sig && node_signature_type(sig->result)?"static Node *v_":contains(&text_results,functions.items[i])?"static Text *v_":"static int64_t v_",stdout);
             fwrite(functions.items[i].p,1,functions.items[i].n,stdout);
             fputs("(SeedMachine *, unsigned",stdout);
             if(sig) for(size_t j=0;j<sig->types.count;j++)
@@ -205,7 +207,7 @@ int main(int argc,char **argv) {
     int failed=fflush(stdout)!=0;
     release_record_types();
     free(imported_symbols.items); free(imported_aliases.items);
-    free(mutable_slots.items); free(shared_ints.items);
+    free(methods); free(mutable_slots.items); free(shared_ints.items);
     for(size_t i=0;i<signature_count;i++) {
         free(signatures[i].names.items); free(signatures[i].types.items);
     }

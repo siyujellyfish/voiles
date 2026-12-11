@@ -16,27 +16,13 @@ static int decimal_name(Span n) {
     return 0;
 }
 
-static int record_decimal_field(void) {
-    if(rust) return 0;
-    Span n=peek_word();
-    if(!contains(&locals,n)) return 0;
-    size_t id=local_index(n);
-    SeedRecord *r=record_type(local_record_type(locals.items[id]));
-    if(!r) return 0;
-    const char *saved=cursor;
-    cursor=n.p+n.n;
-    int found=take(".") && contains(&r->decimal_fields,peek_word());
-    cursor=saved;
-    return found;
-}
-
 static int decimal_operand(void) {
     if(rust) return 0;
     const char *saved=cursor;
     while(take("-")) {}
     space();
     Span n=peek_word();
-    int found=is(n,"float") || decimal_name(n) || contains(&decimal_functions,n) || record_decimal_field();
+    int found=is(n,"float") || decimal_name(n) || contains(&decimal_functions,n) || record_operand("float");
     if(digit(*cursor)) {
         while(digit(*cursor)) ++cursor;
         found=*cursor=='.' && digit(cursor[1]);
@@ -89,12 +75,7 @@ static void decimal_atom(void) {
         else { expect("infinity"); fputs("DEC_INF",out); }
         expect("("); expect(")");
     } else if(digit(*cursor)) decimal_literal();
-    else if(record_decimal_field()) {
-        Span n=name(); size_t id=local_index(n);
-        require_live_record(locals.items[id]);
-        SeedRecord *r=record_type(local_record_type(locals.items[id]));
-        expect(".");
-        fprintf(out,"local_%zu.f%zu",id,field_index(r,name()));
+    else if(record_operand("float")) { record_scalar("float");
     } else {
         Span n=name();
         require_initialized(n);

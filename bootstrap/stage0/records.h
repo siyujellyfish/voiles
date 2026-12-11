@@ -1,15 +1,34 @@
-/* 種子純值結構使用 int／bool／decimal64 的整數槽，保留欄位靜態型別。
-   型別身分以來源跨度保存，不由 C 欄位名稱推測。 */
 typedef struct {
     Span name;
-    Names fields, bool_fields, decimal_fields, const_fields;
-    int64_t *decimal_defaults;
+    Names fields, types, constants;
+    int owns_text;
     Names defaults; /* Empty span means that the constructor must supply it. */
 } SeedRecord;
 static SeedRecord *records;
 static size_t record_count;
 static Names record_bindings, binding_types, moved_records;
-static Names parameter_types, argument_types;
+static Names parameter_types, argument_types, factories, factory_types;
+static SeedRecord *returned_record;
+static int uses_text;
+static void default_value(Span type);
+static void record_method(SeedRecord *record);
+static inline int at(const char *token);
+static unsigned nesting;
+static void skip_block(void);
+typedef struct { Span owner; Names pending; } Partial;
+static Partial *partials;
+static size_t partial_count;
+
+static Names *pending_fields(Span owner) {
+    for(size_t i=0;i<partial_count;i++) if(partials[i].owner.p==owner.p) return &partials[i].pending;
+    return NULL;
+}
+static void require_complete(Span owner) {
+    Names *pending=pending_fields(owner);
+    if(pending && pending->count) error("結構仍有未初始化欄位");
+}
+static SeedRecord *factory(Span fn);
+
 
 static SeedRecord *record_type(Span type) {
     for(size_t i=0;i<record_count;i++) if(same(records[i].name,type)) return &records[i];
@@ -32,7 +51,6 @@ static size_t field_index(const SeedRecord *record,Span n) {
     for(size_t i=0;i<record->fields.count;i++) if(same(record->fields.items[i],n)) return i;
     error("未知結構欄位"); return 0;
 }
-static int64_t decimal_literal_value(void);
 static void seed_record(void) {
     if(rust) error("結構種子目前只支援 C 輸出");
     expect("struct"); Span n=name();
@@ -45,27 +63,21 @@ static void seed_record(void) {
     *r=(SeedRecord){.name=n};
     expect("{");
     while(!take("}")) {
+        if(starts("fn")) { record_method(r); continue; }
         int immutable=take("const");
         if(!immutable) expect("var");
         Span f=name();
         if(contains(&r->fields,f)) error("重複欄位");
         append(&r->fields,f); expect(":");
-        int boolean=take("bool"), decimal=0;
-        if(boolean) append(&r->bool_fields,f);
-        else if((decimal=take("float"))) append(&r->decimal_fields,f);
-        else expect("int");
-        if(immutable) append(&r->const_fields,f);
-        int64_t *values=realloc(r->decimal_defaults,r->fields.count*sizeof *values);
-        if(!values) error("記憶體不足");
-        r->decimal_defaults=values;
-        values[r->fields.count-1]=0;
+        Span type=name();
+        if(is(type,"str")) uses_text=r->owns_text=1;
+        else if(!is(type,"int") && !is(type,"bool") && !is(type,"float")) error("未知欄位型別");
+        append(&r->types,type);
+        if(immutable) append(&r->constants,f);
         Span value={0};
         if(take("=")) {
             space(); value.p=cursor;
-            if(boolean) {
-                if(!take("true")) expect("false");
-            } else if(decimal) values[r->fields.count-1]=decimal_literal_value();
-            else (void)unsigned_literal();
+            default_value(type);
             value.n=(size_t)(cursor-value.p);
         } else if(immutable) error("const 欄位需要預設值");
         append(&r->defaults,value);
@@ -74,18 +86,27 @@ static void seed_record(void) {
 static void emit_record_types(FILE *stream) {
     for(size_t i=0;i<record_count;i++) {
         fprintf(stream,"typedef struct {");
-        for(size_t j=0;j<records[i].fields.count;j++) fprintf(stream," int64_t f%zu;",j);
+        for(size_t j=0;j<records[i].fields.count;j++)
+            fprintf(stream,is(records[i].types.items[j],"str")?" Text *f%zu;":" int64_t f%zu;",j);
         if(!records[i].fields.count) fputs(" unsigned char empty;",stream);
         fprintf(stream," } SeedRecord%zu;\n",i);
+        if(records[i].owns_text) {
+            fprintf(stream,"static inline void drop_%zu(SeedRecord%zu *r){",i,i);
+            for(size_t j=0;j<records[i].fields.count;j++)
+                if(is(records[i].types.items[j],"str")) fprintf(stream,"release(&r->f%zu);",j);
+            fputs("}\n",stream);
+        }
+        fprintf(stream,"static inline SeedRecord%zu move_%zu(SeedRecord%zu *r){ SeedRecord%zu v=*r; *r=(SeedRecord%zu){0}; return v; }\n",i,i,i,i,i);
         fprintf(stream,"typedef struct { SeedRecord%zu *data; size_t count, capacity; } SeedList%zu;\n",i,i);
     }
 }
 static void release_record_types(void) {
     for(size_t i=0;i<record_count;i++) {
+        free(records[i].types.items); free(records[i].constants.items);
         free(records[i].fields.items); free(records[i].defaults.items);
-        free(records[i].bool_fields.items); free(records[i].const_fields.items);
-        free(records[i].decimal_fields.items); free(records[i].decimal_defaults);
     }
+    for(size_t i=0;i<partial_count;i++) free(partials[i].pending.items);
+    free(partials); free(factories.items); free(factory_types.items);
     free(records); free(record_bindings.items); free(binding_types.items);
     free(moved_records.items); free(parameter_types.items); free(argument_types.items);
 }

@@ -102,21 +102,7 @@ static void native_assignment(void) {
         optional_node(optional_mask(n));
         fprintf(out,"put_node(&local_%zu,move_node(&candidate)); }\n",id);
     } else if(record) {
-        require_live_record(locals.items[id]);
-        expect(".");
-        Span field=name();
-        size_t slot=field_index(record,field);
-        if(contains(&record->const_fields,field)) error("const 欄位不可賦值");
-        expect("=");
-        fputs("{\n",out);
-        int boolean=contains(&record->bool_fields,field), decimal=contains(&record->decimal_fields,field);
-        if(decimal) {
-            fprintf(out,"local_%zu.f%zu=",id,slot);
-            decimal_expression(); fputs("; }\n",out);
-        } else {
-            if(boolean) boolean_expression(); else native_sum(0);
-            fprintf(out,"local_%zu.f%zu=%s; }\n",id,slot,boolean?"done || part":"operand_0");
-        }
+        record_write(id);
     } else if(text_name(n)) {
         if(at("[")) {
             size_t owner=text_id(n);
@@ -160,6 +146,7 @@ static void set_handler(unsigned handler) {
     active_handler=handler;
     fputs("\n#undef PROPAGATE\n",out);
     if(handler) fprintf(out,"#define PROPAGATE goto handle_%u\n",handler);
+    else if(returned_record) fprintf(out,"#define PROPAGATE return (SeedRecord%zu){0}\n",(size_t)(returned_record-records));
     else fputs("#define PROPAGATE return 0\n",out);
 }
 

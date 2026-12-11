@@ -1,0 +1,120 @@
+typedef struct { Span record, name, parameter, type; int boolean, writes; } Method;
+static Method *methods;
+static size_t method_count;
+
+static void method_operand(SeedRecord *r,Method m,int boolean) {
+    if(take("self")) {
+        expect(".");
+        size_t slot=field_index(r,name());
+        if(!is(r->types.items[slot],boolean?"bool":"int")) error("方法欄位型別不符");
+        fprintf(out,"self->f%zu",slot);
+    } else if(boolean && (at("true") || at("false"))) emit_bool_value();
+    else if(!boolean && digit(*cursor)) integer_literal();
+    else {
+        if(!m.parameter.n || !same(name(),m.parameter) || !is(m.type,boolean?"bool":"int"))
+            error("方法引數型別不符");
+        fputs("arg",out);
+    }
+}
+
+static void method_expression(SeedRecord *r,Method m,int boolean) {
+    fputs("{ int64_t value=",out);
+    method_operand(r,m,boolean);
+    while(!boolean && (at("+") || at("-"))) {
+        int sub=take("-");
+        if(!sub) expect("+");
+        fprintf(out,"; value=seed_%s(value,",sub?"sub":"add");
+        method_operand(r,m,0);
+        fputs(")",out);
+    }
+    fputs("; ",out);
+}
+
+static void record_method(SeedRecord *r) {
+    expect("fn");
+    Method m={.record=r->name,.name=name()};
+    expect("(");
+    if(!take(")")) {
+        m.parameter=name(); expect(":"); m.type=name();
+        if(!is(m.type,"bool") && !is(m.type,"int")) error("方法參數需要 int 或 bool");
+        expect(")");
+    }
+    for(size_t i=0;i<method_count;i++)
+        if(same(methods[i].record,m.record) && same(methods[i].name,m.name) &&
+           ((!m.type.n && !methods[i].type.n) || (m.type.n && same(m.type,methods[i].type))))
+            error("重複方法簽章");
+    expect("->"); m.boolean=take("bool");
+    if(!m.boolean) expect("int");
+    expect("{");
+    fprintf(out,"static int64_t method_%zu(SeedRecord%zu *self%s){ (void)self;\n",
+            method_count,(size_t)(r-records),m.type.n?",int64_t arg":"");
+    while(take("self")) {
+        expect("."); Span field=name(); size_t slot=field_index(r,field);
+        if(contains(&r->constants,field)) error("不可修改常數欄位");
+        Span type=r->types.items[slot];
+        if(!is(type,"int") && !is(type,"bool")) error("方法欄位型別不支援");
+        m.writes=1;
+        expect("=");
+        method_expression(r,m,is(type,"bool"));
+        fprintf(out,"self->f%zu=value; }\n",slot);
+    }
+    expect("return"); method_expression(r,m,m.boolean);
+    fputs("return value; } }\n",out);
+    expect("}");
+    Method *next=realloc(methods,(method_count+1)*sizeof *next);
+    if(!next) error("記憶體不足");
+    methods=next; methods[method_count++]=m;
+}
+
+static size_t resolve_method(SeedRecord *r,Span n) {
+    expect("(");
+    int boolean=at("true") || at("false") || bool_name(peek_word());
+    for(size_t i=0;i<method_count;i++) {
+        Method m=methods[i];
+        if(same(r->name,m.record) && same(n,m.name) &&
+           (at(")") ? !m.type.n : is(m.type,boolean?"bool":"int"))) return i;
+    }
+    error("未知方法簽章"); return 0;
+}
+
+static void method_call(SeedRecord *r,size_t id,Span n,int boolean) {
+    size_t i=resolve_method(r,n);
+    Method m=methods[i];
+    if(m.boolean!=boolean || (m.writes && !writable_slot(id))) error("方法回傳型別或可變性不符");
+    fprintf(out,"SEED_CHECK(method_%zu(&local_%zu",i,id);
+    if(m.type.n) {
+        fputs(",",out);
+        if(is(m.type,"bool")) emit_bool_value();
+        else { space(); if(digit(*cursor)) integer_literal(); else local_value(name()); }
+    }
+    expect(")"); fputs("))",out);
+}
+
+static int record_operand(const char *type) {
+    Span n=peek_word();
+    if(!n.n || !contains(&locals,n)) return 0;
+    SeedRecord *r=record_type(local_record_type(locals.items[local_index(n)]));
+    if(!r) return 0;
+    const char *saved=cursor;
+    cursor=n.p+n.n;
+    int result=0;
+    if(take(".")) {
+        Span f=name();
+        if(at("(")) result=methods[resolve_method(r,f)].boolean && !strcmp(type,"bool");
+        else result=is(r->types.items[field_index(r,f)],type);
+    }
+    cursor=saved;
+    return result;
+}
+
+static void record_scalar(const char *type) {
+    size_t id=local_index(name());
+    Span owner=locals.items[id];
+    require_live_record(owner); require_complete(owner);
+    SeedRecord *r=record_type(local_record_type(owner));
+    expect("."); Span field=name();
+    if(at("(")) { method_call(r,id,field,1); return; }
+    size_t slot=field_index(r,field);
+    if(!is(r->types.items[slot],type)) error("欄位型別不符");
+    fprintf(out,"local_%zu.f%zu",id,slot);
+}
