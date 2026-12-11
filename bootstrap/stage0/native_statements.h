@@ -449,8 +449,7 @@ static void native_loop(void) {
     fputs("} }\n",out);
 }
 
-static void native_simple(void) {
-    statement_site();
+static void native_simple_body(void) {
     if(optional_flag_binding()) return;
     if(at("match")) native_match();
     else if(at_none_call()) { emit_none_call(); fputs(";\n",out); }
@@ -462,7 +461,7 @@ static void native_simple(void) {
     else if(at("try")) native_try();
     else if(at("if")) flow_if();
     else if(at("while") || at("for")) native_loop();
-    else if(at_text_binding()) { text_binding(); finish_declaration(); }
+    else if(at_text_binding()) text_binding();
     else if(at_decimal_binding()) decimal_binding();
     else if(at_record_binding()) record_binding();
     else if(at_bool_binding()) bool_binding();
@@ -472,4 +471,11 @@ static void native_simple(void) {
         fputs("int64_t init=operand_0;\n",out);
         end_local();
     } else native_assignment();
+}
+
+static void native_simple(void) {
+    statement_site();
+    int declaration=public_cli && (at("var") || at("const"));
+    native_simple_body();
+    if(declaration) finish_declaration();
 }

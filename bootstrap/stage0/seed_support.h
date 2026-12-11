@@ -455,8 +455,7 @@ static inline void atom(void) {
         Span caller=functions.items[functions.count-1];
         if(!is(caller,"main") && !contains(&async_functions,caller))
             error("直接等待限 main 或 async 函式");
-        for(size_t i=0;i<aliases.count;i++)
-            if(declaration_in(&locals,aliases.items[i])) expire_text_alias(aliases.items[i]);
+        (void)visit_borrows(0,AWAIT_BORROW);
         checked_call(name(),0,1);
         return;
     }

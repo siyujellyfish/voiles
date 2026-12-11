@@ -1,17 +1,26 @@
 static Names text_locals, moved_text;
 static int uses_text;
 static Names shared_text, aliases, owners, invalid_aliases;
-static Names invalidation_sites;
-static void expire_text_alias(Span alias) {
-    invalidation_sites.count=invalid_aliases.count;
-    append(&invalidation_sites,(Span){last_emitted_site,0});
+typedef enum { OWNER_EDIT, DIRECT_AWAIT } InvalidationReason;
+typedef struct { const char *site; InvalidationReason reason; } Invalidation;
+static Invalidation *invalidations;
+static void expire_text_alias(Span alias,InvalidationReason reason) {
+    size_t capacity=invalid_aliases.capacity;
     append(&invalid_aliases,alias);
+    if(invalid_aliases.capacity!=capacity) {
+        Invalidation *next=realloc(invalidations,invalid_aliases.capacity*sizeof *next);
+        if(!next) error("記憶體不足");
+        invalidations=next;
+    }
+    invalidations[invalid_aliases.count-1]=(Invalidation){last_emitted_site,reason};
 }
 
 static void report_expired_alias(size_t index,const char *reason) {
-    if(public_cli && !single_source_io && invalidation_sites.items[index].p) {
-        cursor=invalidation_sites.items[index].p;
-        error("靜態錯誤: 區域字串仍有有效借用");
+    Invalidation origin=invalidations[index];
+    if(public_cli && !single_source_io && origin.site) {
+        cursor=origin.site;
+        error(origin.reason==DIRECT_AWAIT ? "靜態錯誤: VB15-01-A：有效借用不得跨直接 await" :
+                                           "靜態錯誤: 區域字串仍有有效借用");
     }
     error(reason);
 }
@@ -34,7 +43,7 @@ static size_t owner_slot(size_t id) {
     return id;
 }
 
-enum BorrowMode { INVALIDATE, SHARED_BORROW, MUTABLE_BORROW };
+enum BorrowMode { INVALIDATE, SHARED_BORROW, MUTABLE_BORROW, AWAIT_BORROW };
 #ifdef VOILES_BORROWS
 #include "seed_runtime.h"
 extern int64_t voiles_borrow_entry(SeedMachine *);
@@ -52,7 +61,10 @@ static int64_t borrow_operation(void *context,const char *op,const char *fact) {
     }
     if(!strcmp(op,"borrow_fact") && !strcmp(fact,"mode")) return visit->mode;
     Span alias=aliases.items[visit->current];
-    if(!strcmp(op,"expire_alias")) { expire_text_alias(alias); return 1; }
+    if(!strcmp(op,"expire_alias")) {
+        expire_text_alias(alias,visit->mode==AWAIT_BORROW ? DIRECT_AWAIT : OWNER_EDIT);
+        return 1;
+    }
     if(strcmp(op,"borrow_fact")) abort();
     if(!strcmp(fact,"same_owner")) return owners.items[visit->current].p==locals.items[visit->owner].p;
     if(!strcmp(fact,"in_scope")) return declaration_in(&locals,alias);
@@ -72,9 +84,10 @@ static int visit_borrows(size_t owner,enum BorrowMode mode) {
 #else
     for(size_t i=0;i<aliases.count;i++) {
         Span alias=aliases.items[i];
-        if(owners.items[i].p!=locals.items[owner].p || !declaration_in(&locals,alias) ||
+        if((mode!=AWAIT_BORROW && owners.items[i].p!=locals.items[owner].p) || !declaration_in(&locals,alias) ||
            declaration_in(&invalid_aliases,alias)) continue;
-        if(mode==INVALIDATE) expire_text_alias(alias);
+        if(mode==INVALIDATE || mode==AWAIT_BORROW)
+            expire_text_alias(alias,mode==AWAIT_BORROW ? DIRECT_AWAIT : OWNER_EDIT);
         else if(mode==MUTABLE_BORROW || declaration_in(&mutable_slots,alias)) return 1;
     }
 #endif

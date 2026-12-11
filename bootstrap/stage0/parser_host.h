@@ -14,7 +14,7 @@ static int64_t parser_dispatch(void *context,const char *op,const char *arg) {
     else if(!strcmp(op,"seed_bool_branch")) boolean_branch();
     else if(!strcmp(op,"seed_term")) term(arg);
     else if(!strcmp(op,"seed_local")) begin_local();
-    else if(!strcmp(op,"seed_local_end")) end_local();
+    else if(!strcmp(op,"seed_local_end")) { end_local(); finish_declaration(); }
     else if(!strcmp(op,"seed_add")) additive_term(arg);
     else if(!strcmp(op,"seed_import")) import_host();
     else if(!strcmp(op,"seed_function")) begin_function();
