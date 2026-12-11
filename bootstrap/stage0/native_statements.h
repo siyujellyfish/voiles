@@ -76,9 +76,14 @@ static void native_assignment(void) {
         if(contains(&record->const_fields,field)) error("const 欄位不可賦值");
         expect("=");
         fputs("{\n",out);
-        int boolean=contains(&record->bool_fields,field);
-        if(boolean) boolean_expression(); else native_sum(0);
-        fprintf(out,"local_%zu.f%zu=%s; }\n",id,slot,boolean?"done || part":"operand_0");
+        int boolean=contains(&record->bool_fields,field), decimal=contains(&record->decimal_fields,field);
+        if(decimal) {
+            fprintf(out,"local_%zu.f%zu=",id,slot);
+            decimal_expression(); fputs("; }\n",out);
+        } else {
+            if(boolean) boolean_expression(); else native_sum(0);
+            fprintf(out,"local_%zu.f%zu=%s; }\n",id,slot,boolean?"done || part":"operand_0");
+        }
     } else if(text_name(n)) {
         if(at("[")) {
             size_t owner=text_id(n);

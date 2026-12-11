@@ -259,7 +259,7 @@ static inline void local_value(Span n) {
                 require_live_record(locals.items[i]); expect(".");
                 Span field=name();
                 size_t slot=field_index(r,field);
-                if(contains(&r->bool_fields,field)) error("bool 欄位不可作為 int");
+                if(contains(&r->bool_fields,field) || contains(&r->decimal_fields,field)) error("非 int 欄位不可作為 int");
                 fprintf(out,"local_%zu.f%zu",i,slot); return;
             }
             if(rust) { fputs("v_",out); write_span(n); }
@@ -304,9 +304,14 @@ static inline void record_binding(void) {
                 if(contains(&supplied,f)) error("重複建構引數");
                 append(&supplied,f);
                 fputs("{\n",out);
-                int boolean=contains(&r->bool_fields,f);
-                if(boolean) boolean_expression(); else native_sum(0);
-                fprintf(out,"local_%zu.f%zu=%s; }\n",id,slot,boolean?"done || part":"operand_0");
+                int boolean=contains(&r->bool_fields,f), decimal=contains(&r->decimal_fields,f);
+                if(decimal) {
+                    fprintf(out,"local_%zu.f%zu=",id,slot);
+                    decimal_expression(); fputs("; }\n",out);
+                } else {
+                    if(boolean) boolean_expression(); else native_sum(0);
+                    fprintf(out,"local_%zu.f%zu=%s; }\n",id,slot,boolean?"done || part":"operand_0");
+                }
             } while(take(",") && !at(")"));
             expect(")");
         }
@@ -315,7 +320,10 @@ static inline void record_binding(void) {
             if(!value.n) error("種子結構欄位需要初始化");
             if(contains(&r->bool_fields,r->fields.items[j]))
                 fprintf(out,"local_%zu.f%zu=%d;\n",id,j,is(value,"true"));
-            else {
+            else if(contains(&r->decimal_fields,r->fields.items[j])) {
+                uses_decimal=1;
+                fprintf(out,"local_%zu.f%zu=INT64_C(%" PRId64 ");\n",id,j,r->decimal_defaults[j]);
+            } else {
                 fprintf(out,"local_%zu.f%zu=INT64_C(",id,j);
                 write_span(value); fputs(");\n",out);
             }

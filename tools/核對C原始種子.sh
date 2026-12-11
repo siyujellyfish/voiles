@@ -783,3 +783,42 @@ for body in \
         test -s "$work/err"
     done
 done
+
+# decimal64 欄位使用原十進位編碼，純值結構複本仍彼此獨立。
+schema='struct Amount{var n:float=0.1 const fixed:float=0.2 var count:int=1 var flag:bool=true}'
+for body in \
+    'var a:Amount=Amount() var b:Amount=a b.n=a.n+0.2 if(b.n!=0.3){return 1}else{return 42}' \
+    'var a:Amount=Amount(n=0.2+0.1) var b:Amount=a a.n=0.0 if(b.n!=0.3 or a.n!=0.0){return 1}else{return 42}' \
+    'const a:Amount=Amount() var b:Amount=a b.n=b.fixed+a.n if(b.n!=0.3){return 1}else{return 42}'; do
+    printf '%s\n' "$schema" "fn main()->int{$body}" > "$work/project/main.voil"
+    "$cli" check "$work/project/main.voil"
+    env -i PATH="$work/bin" "$cli" run "$work/project/main.voil" > "$work/actual"
+    test "$(cat "$work/actual")" = 42
+    for mode in build pack; do
+        rm -f "$work/decimal-record-app"
+        env -i PATH="$work/bin" "$cli" "$mode" "$work/project/main.voil" -o "$work/decimal-record-app"
+        status=0
+        "$work/decimal-record-app" || status=$?
+        test "$status" -eq 42
+    done
+done
+for body in \
+    'var a:Amount=Amount(n=1) return 0' \
+    'var a:Amount=Amount() a.n=1 return 0' \
+    'var a:Amount=Amount() a.fixed=0.1 return 0' \
+    'const a:Amount=Amount() a.n=0.1 return 0' \
+    'var a:Amount=Amount() return a.n' \
+    'var a:Amount=Amount() if(a.n){return 1}else{return 0}' \
+    'var a:Amount=Amount() a.count=a.n return 0' \
+    'var a:Amount=Amount() a.n=a.count return 0'; do
+    printf '%s\n' "$schema" "fn main()->int{$body}" > "$work/project/bad.voil"
+    for mode in check run build pack; do
+        rm -f "$work/decimal-record-invalid"
+        set -- "$work/project/bad.voil"
+        case "$mode" in build|pack) set -- "$@" -o "$work/decimal-record-invalid";; esac
+        if env -i PATH="$work/bin" "$cli" "$mode" "$@" > "$work/actual" 2> "$work/err"; then exit 1; fi
+        test ! -e "$work/decimal-record-invalid"
+        test ! -s "$work/actual"
+        test -s "$work/err"
+    done
+done
