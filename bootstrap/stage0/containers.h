@@ -370,6 +370,7 @@ static void collection_method(void) {
 
 static int flow_block(void);
 static int native_with(void) {
+    statement_site();
     expect("with");
     Span n=name();
     size_t id=collection_slot(n,0), base=locals.count;

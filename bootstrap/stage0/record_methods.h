@@ -48,7 +48,8 @@ static void record_method(SeedRecord *r) {
     expect("{");
     fprintf(out,"static int64_t method_%zu(SeedRecord%zu *self%s){ (void)self;\n",
             method_count,(size_t)(r-records),m.type.n?",int64_t arg":"");
-    while(take("self")) {
+    while(at("self")) {
+        statement_site(); expect("self");
         expect("."); Span field=name(); size_t slot=field_index(r,field);
         if(contains(&r->constants,field)) error("不可修改常數欄位");
         Span type=r->types.items[slot];
@@ -58,7 +59,7 @@ static void record_method(SeedRecord *r) {
         method_expression(r,m,is(type,"bool"));
         fprintf(out,"self->f%zu=value; }\n",slot);
     }
-    expect("return"); method_expression(r,m,m.boolean);
+    statement_site(); expect("return"); method_expression(r,m,m.boolean);
     fputs("return value; } }\n",out);
     expect("}");
     Method *next=realloc(methods,(method_count+1)*sizeof *next);

@@ -78,6 +78,18 @@ static inline int take(const char *token) {
     cursor+=size;
     return 1;
 }
+static const char *last_emitted_site;
+static inline void statement_site(void) {
+    if(!public_cli || rust || host_imported) return;
+    space();
+    if(last_emitted_site==cursor) return;
+    last_emitted_site=cursor;
+    size_t line,column;
+    voiles_position(source,cursor,&line,&column);
+    fputs("\n#undef SEED_SITE\n#define SEED_SITE \"",out);
+    for(const unsigned char *p=(const unsigned char *)file;*p;++p) fprintf(out,"\\%03o",*p);
+    fprintf(out,":%zu:%zu\"\n",line,column);
+}
 static inline void finish_declaration(void) {
     if(!public_cli) return;
     space();
@@ -337,7 +349,7 @@ static inline int at_record_binding(void) {
     cursor=saved; return result;
 }
 #include "record_values.h"
-static inline void begin_local(void) {
+static inline void begin_local(void) { statement_site();
     int mutable=take("var");
     if(!mutable) expect("const");
     pending_local=name();
@@ -684,9 +696,9 @@ static inline void end_body(void) {
     if(!implicit_body[nesting]) expect("}");
     else if(!at("}")) error("條件延續缺少區塊結尾");
 }
-static inline void begin_return(void) { space(); return_site=cursor; expect("return"); if(rust) fputs("Ok(",out); }
+static inline void begin_return(void) { statement_site(); space(); return_site=cursor; expect("return"); if(rust) fputs("Ok(",out); }
 static inline void end_return(void) { fputs(rust?")\n":"return result;\n",out); }
-static inline void begin_if(void) { expect("if"); expect("("); if(rust) fputs("if ",out); }
+static inline void begin_if(void) { statement_site(); expect("if"); expect("("); if(rust) fputs("if ",out); }
 static inline int at_boolean_group(void) {
     if(!at("(")) return 0;
     const char *saved=cursor;

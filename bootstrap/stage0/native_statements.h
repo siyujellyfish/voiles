@@ -151,6 +151,7 @@ static void set_handler(unsigned handler) {
 }
 
 static int native_try(void) {
+    statement_site();
     expect("try");
     unsigned outer=active_handler, handler=++handler_count;
     fputs("{\n",out);
@@ -315,6 +316,7 @@ static int flow_block(void) {
     optional_return_proof=optional_present_proof=(Span){0};
     begin_body();
     if(proof.n && !returned_record && !none_result && !seed_returns_bool && !decimal_result && !text_result && !collection_result && !optional_result && at("return")) {
+        statement_site();
         const char *saved=cursor;
         expect("return");
         Span n=peek_word();
@@ -335,6 +337,7 @@ static int flow_block(void) {
         if(!exits) cursor=saved;
     }
     while(!at("}")) {
+        statement_site();
         if(!at("if")) present_proof=(Span){0};
         if(at("match")) {
             if(native_match()) { exits=1; break; }
@@ -443,6 +446,7 @@ static void native_loop(void) {
 }
 
 static void native_simple(void) {
+    statement_site();
     if(optional_flag_binding()) return;
     if(at("match")) native_match();
     else if(at_none_call()) { emit_none_call(); fputs(";\n",out); }

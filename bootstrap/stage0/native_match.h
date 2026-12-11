@@ -20,6 +20,7 @@ static int64_t case_integer(void) {
 }
 
 static int native_match(void) {
+    statement_site();
     expect("match"); expect("(");
     fputs("{\n",out);
     int boolean=at("true") || at("false") || bool_name(peek_word());

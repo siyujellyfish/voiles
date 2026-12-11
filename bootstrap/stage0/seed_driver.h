@@ -164,37 +164,44 @@ public_cli=getenv("VOILES_PUBLIC_CLI")!=NULL;
             puts("\"");
         }
         puts("#include \"seed_runtime.h\"");
+        int public_runtime=public_cli && !host_imported && !digits;
+        if(handler_count || public_runtime) puts("#include \"native_scalar.c\"");
         if(handler_count) {
-            puts("#include \"native_scalar.c\"");
             puts("#define PROPAGATE return 0");
             puts("#define SEED_CHECK(expr) ({ __auto_type checked=(expr); if(fault_site) { PROPAGATE; } checked; })");
+        } else if(public_runtime) {
+            puts("#define SEED_CHECK(expr) ({ __auto_type checked=(expr); if(fault_site) fail(fault_site,fault_message()); checked; })");
         } else if(!host_imported) puts("#define SEED_CHECK(expr) (expr)");
         if(uses_decimal || uses_text) {
             puts("#include <inttypes.h>");
-            if(!handler_count) puts("static void fail(const char *site,const char *reason) { fprintf(stderr, \"%s: %s\\n\",site,reason); exit(1); }");
-            if(!handler_count) puts("#define raise_fault(site,kind) (fail(SEED_SITE,\"運算失敗\"),INT64_C(0))");
+            if(!handler_count && !public_runtime) puts("static void fail(const char *site,const char *reason) { fprintf(stderr, \"%s: %s\\n\",site,reason); exit(1); }");
+            if(public_runtime && !handler_count) puts("#define raise_fault(site,kind) (fail((site),(kind)==CONVERSION ? \"整數轉換失敗\" : \"運算失敗\"),INT64_C(0))");
+            else if(!handler_count) puts("#define raise_fault(site,kind) (fail(SEED_SITE,\"運算失敗\"),INT64_C(0))");
             puts("#include \"native_decimal.c\"");
             if(uses_text) {
-                if(!handler_count) puts("static const char *fault_site;");
+                if(!handler_count && !public_runtime) puts("static const char *fault_site;");
                 puts("#include \"seed_tables.h\"");
                 puts("#include \"native_text.c\"");
                 if(uses_nodes) puts("#include \"native_collection.c\"");
             }
             puts("#undef raise_fault");
         }
-        if(handler_count) {
+        if(handler_count || public_runtime) {
             const char *operations[]={"add","sub","mul","div","mod","floor_div","pow"};
             const char *symbols="+-*/%F^";
             for(size_t i=0;i<sizeof operations/sizeof operations[0];i++)
-                printf("#define seed_%s(a,b) SEED_CHECK(arithmetic((a),'%c',(b),seed_site))\n",operations[i],symbols[i]);
+                printf("#define seed_%s(a,b) SEED_CHECK(arithmetic((a),'%c',(b),%s))\n",operations[i],symbols[i],public_runtime ? "SEED_SITE" : "seed_site");
+        }
+        if(handler_count) {
             puts("#define parse_int(a,b) SEED_CHECK(parse_int(a,b))");
             puts("#define byte_at(a,b,c,d) SEED_CHECK(byte_at(a,b,c,d))");
             puts("#define grapheme(a,b,c) SEED_CHECK(grapheme(a,b,c))");
-            puts("#define decimal_math(a,b,c,d) SEED_CHECK(decimal_math(a,b,c,SEED_SITE))");
             puts("#define replace_text(a,b,c,d) SEED_CHECK(replace_text(a,b,c,d))");
             puts("static int complete(int64_t v) { if(fault_site) fail(fault_site,fault_message()); return seed_result(v); }");
             puts("#define seed_result(v) complete(v)");
         }
+        if(handler_count || public_runtime)
+            puts("#define decimal_math(a,b,c,d) SEED_CHECK(decimal_math(a,b,c,SEED_SITE))");
         emit_record_types(stdout);
         for(size_t i=0;i<functions.count;i++) {
             if(contains(&list_functions,functions.items[i])) continue;

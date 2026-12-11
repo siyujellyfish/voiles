@@ -5,7 +5,7 @@ static void native_sum(unsigned depth);
 /* Keep the fault site on the operator, not on the entry file or the last
    nested argument. Host bootstrapping deliberately retains its old ABI. */
 static void emit_arithmetic_site(const char *position) {
-    if(host_imported) return;
+    if(host_imported || public_cli) return;
     size_t line,column;
     voiles_position(source,position,&line,&column);
     const char *base=strrchr(file,'/');
