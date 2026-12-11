@@ -476,6 +476,12 @@ static void native_simple_body(void) {
 static void native_simple(void) {
     statement_site();
     int declaration=public_cli && (at("var") || at("const"));
+    if(single_source_io) {
+        single_decl_type();
+        if(at("for") || at("while") || at("try") || at("with") || at("match")) {
+            space(); error("語法錯誤: 首版不接受的語句或未核准語法");
+        }
+    }
     native_simple_body();
     if(declaration) finish_declaration();
 }

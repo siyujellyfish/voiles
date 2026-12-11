@@ -462,6 +462,10 @@ static inline void atom(void) {
     space();
     if(digit(*cursor)) { integer_literal(); return; }
     Span n=name();
+    if(public_cli && !single_source_io && !host_imported && is(n,"argc") && at("(") &&
+       !contains(&source_function_names,n) && !contains(&imported_aliases,n)) {
+        expect("("); expect(")"); uses_text=1; fputs("((int64_t)arg_count)",out); return;
+    }
     if(qualified_module.n && same(n,qualified_module) && take(".")) {
         Span symbol=name();
         if(symbol.p[0]=='_') error("私有模組成員");
@@ -503,11 +507,29 @@ static inline int at_end(void) { space(); return !*cursor; }
 static inline void import_host(void) { expect("import"); expect("host"); host_imported=1; }
 #include "list_body.h"
 static void set_handler(unsigned);
+static int single_outer_return;
+static inline void single_decl_type(void) {
+    if(!single_source_io || (!at("var") && !at("const"))) return;
+    const char *saved=cursor;
+    if(!take("var")) expect("const");
+    (void)name();
+    expect(":"); space();
+    if(!at("int") && !at("bool")) error("語法錯誤: 首版僅接受明確的 int 或 bool 型別");
+    cursor=saved;
+}
 static inline void begin_function(void) {
+    single_outer_return=0;
+    if(single_source_io && !at("fn")) { space(); error("語法錯誤: 首版頂層只接受 fn、const、var 宣告"); }
     if(returned_record) { returned_record=NULL; set_handler(0); }
     none_result=decimal_result=text_result=collection_result=optional_result=0;
     int asynchronous=!rust && take("async");
     expect("fn"); Span n=name();
+    if(single_source_io) {
+        const char *saved=cursor;
+        expect("("); space();
+        if(!at(")")) error("語法錯誤: 首版函式不得有參數");
+        cursor=saved;
+    }
     if(asynchronous) {
         if(is(n,"main")) error("main 必須是同步入口");
         append(&async_functions,n);
@@ -703,8 +725,13 @@ static inline void end_body(void) {
     if(!loop_depth) invalid_aliases.count=scope_base[nesting].expired;
     if(!implicit_body[nesting]) expect("}");
     else if(!at("}")) error("條件延續缺少區塊結尾");
+    if(single_source_io && !nesting && !single_outer_return) {
+        cursor+=strspn(cursor," \t");
+        if(!*cursor && cursor>source) --cursor;
+        error("語法錯誤: 函式最外層最後一條語句必須為明確 return");
+    }
 }
-static inline void begin_return(void) { statement_site(); space(); return_site=cursor; expect("return"); if(rust) fputs("Ok(",out); }
+static inline void begin_return(void) { if(nesting==1) single_outer_return=1; statement_site(); space(); return_site=cursor; expect("return"); if(rust) fputs("Ok(",out); }
 static inline void end_return(void) { fputs(rust?")\n":"return result;\n",out); }
 static inline void begin_if(void) { statement_site(); condition_site=last_emitted_site; expect("if"); expect("("); if(rust) fputs("if ",out); }
 static inline int at_boolean_group(void) {

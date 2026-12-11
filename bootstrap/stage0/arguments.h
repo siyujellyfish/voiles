@@ -7,6 +7,7 @@ typedef struct {
     Span result;
 } SeedSignature;
 static SeedSignature *signatures;
+static Names source_function_names;
 static size_t signature_count;
 static unsigned call_depth;
 static int none_result;
@@ -47,6 +48,7 @@ static int node_signature_type(Span t) {
 static int scan_scalar_header(void) {
     const char *saved=cursor;
     SeedSignature sig={.function=name(),.scalar=1};
+    append(&source_function_names,sig.function);
     if(!take("(")) goto skip;
     do {
         if(at(")")) break;
@@ -90,6 +92,7 @@ skip:
 }
 
 static void scan_scalar_signatures(void) {
+    source_function_names.count=0;
     if(rust || tokens || at("import")) return;
     const char *saved=cursor;
     for(;;) {

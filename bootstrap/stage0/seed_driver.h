@@ -103,6 +103,9 @@ public_cli=getenv("VOILES_PUBLIC_CLI")!=NULL;
     }
     rust=!strcmp(argv[1],"emit-rust");
     out=tmpfile(); if(!out) {perror("tmpfile");return 1;}
+    if(single_source_io && (at("import") || at("struct") || at("share") || at("async"))) {
+        space(); error("語法錯誤: 首版頂層只接受 fn、const、var 宣告");
+    }
     int entry=!rust && !digits && parse_imported_entry();
     if(!entry && !rust) read_shared_integers();
     if(!entry && !rust && at("share")) {
@@ -249,7 +252,7 @@ public_cli=getenv("VOILES_PUBLIC_CLI")!=NULL;
     for(int kind=BOOL_LIST;kind<=STR_OPTIONAL_ALL_DICT;kind++) free(scalar_collections[kind].items);
     free(optional_ints.items); free(optional_integer_values.items); free(optional_boolean_values.items); free(optional_strings.items); free(optional_decimals.items);
     free(integer_lists.items); free(text_dicts.items); free(nested_lists.items); free(nested_dicts.items); free(borrowed_nodes.items); free(moved_nodes.items); free(selections.items);
-    free(signatures); free(multi_parameters.items);
+    free(signatures); free(source_function_names.items); free(multi_parameters.items);
     free(text_results.items); free(parameters.items); free(consuming.items);
     free(read_calls.items); free(named_arguments.items);
     free(shared_text.items); free(aliases.items); free(owners.items); free(invalid_aliases.items); free(invalidations);
