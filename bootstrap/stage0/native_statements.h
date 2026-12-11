@@ -74,7 +74,7 @@ static void merge_pending(Names other,int other_exits,int current_exits) {
 }
 static int at_native_statement(void) {
     if(rust) return 0;
-    if(delayed_declaration() || at_none_call()) return 1;
+    if(standard_call_ahead()==STANDARD_INT || delayed_declaration() || at_none_call()) return 1;
     if(at("match") || at("if") || at("try") || at("with")) return has_continuation();
     if(at_optional_binding() || at_collection_binding() || collection_kind(peek_word())) return 1;
     if(at("for") || at("while")) return 1;
@@ -450,6 +450,9 @@ static void native_loop(void) {
 }
 
 static void native_simple_body(void) {
+    if(standard_call_ahead()==STANDARD_INT) {
+        emit_standard(name()); fputs(";\n",out); return;
+    }
     if(optional_flag_binding()) return;
     if(at("match")) native_match();
     else if(at_none_call()) { emit_none_call(); fputs(";\n",out); }

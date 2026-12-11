@@ -8,7 +8,7 @@ trap 'rm -rf -- "$work"' EXIT
 mkdir -p "$work/source/tools" "$work/source/bootstrap" "$work/bin"
 mkdir -p "$work/source/src/struct_stage"
 cp "$root/src/grapheme_data.rs" "$work/source/src/"
-cp "$root/src/struct_stage/native_collection.c" "$root/src/struct_stage/native_scalar.c" "$root/src/struct_stage/native_decimal.c" "$root/src/struct_stage/native_text.c" "$work/source/src/struct_stage/"
+cp "$root/src/struct_stage/native_os.c" "$root/src/struct_stage/native_collection.c" "$root/src/struct_stage/native_scalar.c" "$root/src/struct_stage/native_decimal.c" "$root/src/struct_stage/native_text.c" "$work/source/src/struct_stage/"
 cp "$root/VERSION" "$work/source/"
 cp -R "$root/bootstrap/lexer" "$root/bootstrap/stage0" "$work/source/bootstrap/"
 cp "$root/bootstrap/compiler.voil" "$root/bootstrap/digits.voil" "$work/source/bootstrap/"

@@ -161,6 +161,7 @@ public_cli=getenv("VOILES_PUBLIC_CLI")!=NULL;
     if(check && (module || host_imported)) error("需要可執行的一般入口");
     if(fflush(out) || fseek(out,0,SEEK_SET)) error("無法完成種子輸出");
     if(!check && !rust) {
+        if(uses_os) puts("#define _POSIX_C_SOURCE 200809L");
         if(!host_imported && !digits) {
             fputs("#define SEED_SITE \"",stdout);
             for(const unsigned char *p=(const unsigned char *)file;*p;p++) printf("\\%03o",*p);
@@ -185,6 +186,7 @@ public_cli=getenv("VOILES_PUBLIC_CLI")!=NULL;
                 if(!handler_count && !public_runtime) puts("static const char *fault_site;");
                 puts("#include \"seed_tables.h\"");
                 puts("#include \"native_text.c\"");
+                if(uses_os) puts("#include \"native_os.c\"");
                 if(uses_nodes) puts("#include \"native_collection.c\"");
             }
             puts("#undef raise_fault");

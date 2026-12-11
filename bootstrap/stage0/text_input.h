@@ -222,7 +222,8 @@ static void text_literal(int formatted) {
 
 static void text_expression(void) {
     if(++result_depth>128) error("字串運算過深");
-    if(at("\"")) text_literal(0);
+    if(standard_call_ahead()==STANDARD_TEXT) emit_standard(name());
+    else if(at("\"")) text_literal(0);
     else if(at("f") && peek_word().p[1]=='"') { expect("f"); text_literal(1); }
     else {
         Span origin=name();
@@ -269,10 +270,11 @@ static void text_binding(void) {
     if(mutable) append(&mutable_slots,n);
     uses_text=1;
     fprintf(out,"AUTO_TEXT local_%zu=",locals.count);
-    if(take("arg")) {
+    if(standard_call_ahead()==STANDARD_TEXT) emit_standard(name());
+    else if(!public_cli && take("arg")) {
         expect("("); fputs("argument(",out); integer_literal(); expect(")");
         fputs(",SEED_SITE)",out);
-    } else if(take("read_utf8")) {
+    } else if(!public_cli && take("read_utf8")) {
         expect("("); size_t id=text_id(name()); expect(")");
         fprintf(out,"read_text(local_%zu,SEED_SITE)",id);
     } else if(at("\"") || at("f") || at("t")) {

@@ -295,6 +295,11 @@ static int optional_int_name(Span n) {
     return 0;
 }
 static int collection_kind(Span n);
+enum StandardResult { NOT_STANDARD, STANDARD_INT, STANDARD_TEXT, STANDARD_BYTES };
+static enum StandardResult standard_result(Span);
+static enum StandardResult standard_call_ahead(void);
+static void emit_standard(Span);
+static void standard_text_argument(void);
 #include "text_input.h"
 #include "containers.h"
 static void method_call(SeedRecord *,size_t,Span,int);
@@ -462,9 +467,9 @@ static inline void atom(void) {
     space();
     if(digit(*cursor)) { integer_literal(); return; }
     Span n=name();
-    if(public_cli && !single_source_io && !host_imported && is(n,"argc") && at("(") &&
-       !contains(&source_function_names,n) && !contains(&imported_aliases,n)) {
-        expect("("); expect(")"); uses_text=1; fputs("((int64_t)arg_count)",out); return;
+    if(at("(") && standard_result(n)!=NOT_STANDARD) {
+        if(standard_result(n)!=STANDARD_INT) error("一般整數運算需要 int 標準函式");
+        emit_standard(n); return;
     }
     if(qualified_module.n && same(n,qualified_module) && take(".")) {
         Span symbol=name();
@@ -625,6 +630,7 @@ static void none_value(void) {
     if(!at("}")) error("none 返回後需要結束區塊");
 }
 #include "native_integer.h"
+#include "standard_calls.h"
 static inline void term(const char *local) {
     check_slot(local);
     if(condition_site && (!strcmp(local,"left") || !strcmp(local,"right")) &&

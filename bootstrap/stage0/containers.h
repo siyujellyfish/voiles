@@ -347,7 +347,8 @@ static void collection_binding(void) {
             expect(dict?"}":"]");
         }
     } else {
-        if(at_collection_call()) collection_call(kind);
+        if(kind==1 && standard_call_ahead()==STANDARD_BYTES) emit_standard(name());
+        else if(at_collection_call()) collection_call(kind);
         else node_move(name(),kind);
         fputs(";\n",out);
     }
