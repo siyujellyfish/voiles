@@ -22,6 +22,7 @@ static void default_value(Span type) {
 static void emit_record_move(size_t id,SeedRecord *record) {
     Span n=locals.items[id];
     if(!record || record_type(local_record_type(n))!=record) error("移交的結構型別不符");
+    if(declaration_in(&borrowed_nodes,n)) error("不可移交借用元素");
     require_live_record(n); require_complete(n);
     append(&moved_records,n);
     fprintf(out,"move_%zu(&local_%zu)",(size_t)(record-records),id);
@@ -131,4 +132,37 @@ static void record_binding(void) {
     append(&locals,n); append(&record_bindings,n); append(&binding_types,type);
 }
 
+/* Encode pure record fields in declaration order in an owned runtime node. */
+static void append_record(size_t id,int kind) {
+    SeedRecord *r=&records[kind-RECORD_LIST_BASE];
+    if(reading_imported_entry && (size_t)(r-records)<imported_records) {
+        if(!same(name(),qualified_module)) error("匯入結構需要模組名稱");
+        expect(".");
+    }
+    if(!same(name(),r->name)) error("結構元素型別不符");
+    size_t rid=(size_t)(r-records), temp=locals.count;
+    fprintf(out,"{ SeedRecord%zu local_%zu={0};\n",rid,temp);
+    Names supplied={0};
+    expect("(");
+    if(!take(")")) {
+        do {
+            Span f=name(); expect("=");
+            if(contains(&supplied,f)) error("重複建構引數");
+            append(&supplied,f); field_value(r,temp,field_index(r,f));
+        } while(take(",") && !at(")"));
+        expect(")");
+    }
+    const char *saved=cursor;
+    for(size_t i=0;i<r->fields.count;i++) if(!contains(&supplied,r->fields.items[i])) {
+        if(!r->defaults.items[i].n) error("清單元素需要完整初始化");
+        cursor=r->defaults.items[i].p; field_value(r,temp,i);
+    }
+    cursor=saved; free(supplied.items);
+    fputs("AUTO_NODE item=node(RECORD,0,SEED_SITE);\n",out);
+    for(size_t i=0;i<r->fields.count;i++) {
+        const char *tag=is(r->types.items[i],"bool")?"BOOLEAN":is(r->types.items[i],"float")?"DECIMAL":"INTEGER";
+        fprintf(out,"add_item(item,NULL,node(%s,local_%zu.f%zu,SEED_SITE),SEED_SITE);\n",tag,temp,i);
+    }
+    fprintf(out,"add_item(local_%zu,NULL,move_node(&item),SEED_SITE); }\n",id);
+}
 #include "record_methods.h"

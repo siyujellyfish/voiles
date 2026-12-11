@@ -163,6 +163,8 @@ static int parse_imported_entry(void) {
     source=cursor=module_data=load(path);
     if(at("import")) error("種子只支援單層匯入");
     read_shared_integers();
+    while(at("struct")) seed_record();
+    imported_records=record_count;
     scan_scalar_signatures();
     parse_program();
     if(contains(&functions,(Span){"main",4})) error("匯入模組不可包含 main");
@@ -184,7 +186,7 @@ static int parse_imported_entry(void) {
     free(path);
     reading_imported_entry=1;
     if(imported_symbols.count) return 0;
-    if(shared_ints.count) {
+    if(shared_ints.count || (imported_records && !list_functions.count)) {
         qualified_module=module; imported_count=functions.count;
         return 0;
     }

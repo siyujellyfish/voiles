@@ -5,7 +5,7 @@ typedef struct {
     Names defaults; /* Empty span means that the constructor must supply it. */
 } SeedRecord;
 static SeedRecord *records;
-static size_t record_count;
+static size_t record_count, imported_records;
 static Names record_bindings, binding_types, moved_records;
 static Names parameter_types, argument_types, factories, factory_types;
 static SeedRecord *returned_record;
@@ -48,6 +48,7 @@ static void require_live_record(Span declaration) {
         if(moved_records.items[i].p==declaration.p) error("結構已移交");
 }
 static size_t field_index(const SeedRecord *record,Span n) {
+    if(reading_imported_entry && (size_t)(record-records)<imported_records && n.n && n.p[0]=='_') error("私有結構欄位");
     for(size_t i=0;i<record->fields.count;i++) if(same(record->fields.items[i],n)) return i;
     error("未知結構欄位"); return 0;
 }

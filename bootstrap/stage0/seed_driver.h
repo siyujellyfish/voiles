@@ -207,7 +207,7 @@ int main(int argc,char **argv) {
     int failed=fflush(stdout)!=0;
     release_record_types();
     free(imported_symbols.items); free(imported_aliases.items);
-    free(methods); free(mutable_slots.items); free(shared_ints.items);
+    free(methods); free(mutable_slots.items); free(shared_ints.items); free(record_list_owners.items); free(record_list_types.items);
     for(size_t i=0;i<signature_count;i++) {
         free(signatures[i].names.items); free(signatures[i].types.items);
     }

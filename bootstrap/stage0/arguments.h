@@ -33,6 +33,7 @@ static Span scan_signature_type(void) {
         return (Span){0};
     }
     int k=scan_collection_type();
+    if(k>=RECORD_LIST_BASE) return records[k-RECORD_LIST_BASE].name;
     if(k) return (Span){collection_types[k],strlen(collection_types[k])};
     return (Span){0};
 }
@@ -72,6 +73,8 @@ static int scan_scalar_header(void) {
         if(!sig.result.n) goto skip;
     }
     if(!sig.names.count && !node_signature_type(sig.result) && !is(sig.result,"none")) goto skip;
+    if(collection_type_kind(sig.result)>=RECORD_LIST_BASE && sig.types.count>1 &&
+       is(sig.types.items[0],"list[int]")) goto skip;
     if(!at("{")) goto skip;
     if(signature_of(sig.function)) error("重複函式");
     SeedSignature *next=realloc(signatures,(signature_count+1)*sizeof *next);
@@ -307,14 +310,22 @@ static int at_collection_call(void) {
     Span n=peek_word();
     const char *saved=cursor;
     cursor=n.p+n.n;
+    if(qualified_module.n && same(n,qualified_module) && take(".")) (void)name();
     int found=n.n && at("(");
     cursor=saved;
     return found;
 }
 static void collection_call(int kind) {
     Span target=name();
+    int qualified=qualified_module.n && same(target,qualified_module) && take(".");
+    if(qualified) {
+        target=name();
+        size_t i=0;
+        while(i<imported_count && !same(functions.items[i],target)) ++i;
+        if(target.p[0]=='_' || i==imported_count) error("未知或私有清單函式");
+    }
     SeedSignature *sig=signature_of(target);
-    if(!sig || collection_type_kind(sig->result)!=kind || imported_count)
+    if(!sig || collection_type_kind(sig->result)!=kind || (imported_count && !qualified))
         error("需要同型容器結果函式");
     append(&immediate_calls,target);
     expect("(");

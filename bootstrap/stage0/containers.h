@@ -4,15 +4,18 @@ static Names integer_lists, text_dicts, nested_lists, nested_dicts, borrowed_nod
 enum { BOOL_LIST=5, BOOL_BOOL_DICT, INT_INT_DICT, INT_BOOL_DICT, BOOL_INT_DICT, STR_BOOL_DICT, OPTIONAL_INT_LIST, STR_OPTIONAL_INT_DICT, OPTIONAL_UNION_LIST, STR_OPTIONAL_UNION_DICT, OPTIONAL_STRING_LIST, STR_OPTIONAL_STRING_DICT, OPTIONAL_INT_STRING_LIST, STR_OPTIONAL_INT_STRING_DICT, OPTIONAL_BOOL_STRING_LIST, STR_OPTIONAL_BOOL_STRING_DICT, OPTIONAL_ALL_LIST, STR_OPTIONAL_ALL_DICT };
 static Names scalar_collections[STR_OPTIONAL_ALL_DICT+1];
 
-static int dict_kind(int kind) { return kind==2 || kind==4 || (kind>=BOOL_BOOL_DICT && kind<=STR_BOOL_DICT) || (kind>=OPTIONAL_INT_LIST && (kind-OPTIONAL_INT_LIST)%2==1); }
-static int text_key_kind(int kind) { return kind==2 || kind==4 || kind==STR_BOOL_DICT || (kind>=OPTIONAL_INT_LIST && (kind-OPTIONAL_INT_LIST)%2==1); }
+enum { RECORD_LIST_BASE=STR_OPTIONAL_ALL_DICT+1 };
+static Names record_list_owners, record_list_types;
+
+static int dict_kind(int kind) { return kind==2 || kind==4 || (kind>=BOOL_BOOL_DICT && kind<=STR_BOOL_DICT) || (kind>=OPTIONAL_INT_LIST && kind<RECORD_LIST_BASE && (kind-OPTIONAL_INT_LIST)%2==1); }
+static int text_key_kind(int kind) { return kind==2 || kind==4 || kind==STR_BOOL_DICT || (kind>=OPTIONAL_INT_LIST && kind<RECORD_LIST_BASE && (kind-OPTIONAL_INT_LIST)%2==1); }
 static int bool_key_kind(int kind) { return kind==BOOL_BOOL_DICT || kind==BOOL_INT_DICT; }
 static int bool_value_kind(int kind) {
     return kind==BOOL_LIST || kind==BOOL_BOOL_DICT || kind==INT_BOOL_DICT || kind==STR_BOOL_DICT;
 }
 static const int element_masks[]={1,3,4,5,6,7};
 static int element_mask(int kind) {
-    return kind>=OPTIONAL_INT_LIST ? element_masks[(kind-OPTIONAL_INT_LIST)/2] : 0;
+    return kind>=OPTIONAL_INT_LIST && kind<RECORD_LIST_BASE ? element_masks[(kind-OPTIONAL_INT_LIST)/2] : 0;
 }
 static int optional_collection_kind(int mask,int dict) {
     for(size_t i=0;i<sizeof element_masks/sizeof *element_masks;i++)
@@ -58,6 +61,7 @@ static const char *const collection_types[]={
     "list[Optional[str]]", "dict{str,Optional[str]}", "list[Optional[int,str]]", "dict{str,Optional[int,str]}", "list[Optional[bool,str]]", "dict{str,Optional[bool,str]}", "list[Optional[int,bool,str]]", "dict{str,Optional[int,bool,str]}"
 };
 static int collection_type_kind(Span type) {
+    for(size_t i=0;i<record_count;i++) if(same(type,records[i].name)) return RECORD_LIST_BASE+(int)i;
     for(int k=1;k<=STR_OPTIONAL_ALL_DICT;k++) if(is(type,collection_types[k])) return k;
     return 0;
 }
@@ -73,6 +77,19 @@ static int scan_collection_type(void) {
         else goto fail;
         if(!take(",")) goto fail;
     } else if(!take("list") || !take("[")) goto fail;
+    if(!dict) {
+        Span n=peek_word();
+        if(qualified_module.n && same(n,qualified_module)) {
+            (void)name(); expect("."); n=peek_word();
+            if(n.n && n.p[0]=='_') error("私有結構");
+        } else if(reading_imported_entry && record_type(n)) goto fail;
+        SeedRecord *r=record_type(n);
+        if(r) {
+            (void)name(); expect("]");
+            if(r->owns_text) error("結構清單目前限純值欄位");
+            return RECORD_LIST_BASE+(int)(r-records);
+        }
+    }
     nested=take("list");
     if(nested && !take("[")) goto fail;
     optional=take("Optional");
@@ -93,6 +110,10 @@ fail:
     return 0;
 }
 static void register_collection(Span n,int kind) {
+    if(kind>=RECORD_LIST_BASE) {
+        append(&record_list_owners,n); append(&record_list_types,records[kind-RECORD_LIST_BASE].name);
+        uses_nodes=uses_text=1; return;
+    }
     append(kind>=BOOL_LIST?&scalar_collections[kind]:kind==1?&integer_lists:kind==2?&text_dicts:kind==3?&nested_lists:&nested_dicts,n);
     uses_nodes=uses_text=1;
 }
@@ -102,6 +123,8 @@ static void collection_call(int kind);
 static int collection_kind(Span n) {
     if(!contains(&locals,n)) return 0;
     Span d=locals.items[local_index(n)];
+    for(size_t i=0;i<record_list_owners.count;i++)
+        if(record_list_owners.items[i].p==d.p) return collection_type_kind(record_list_types.items[i]);
     if(declaration_in(&integer_lists,d)) return 1;
     if(declaration_in(&text_dicts,d)) return 2;
     if(declaration_in(&nested_lists,d)) return 3;
@@ -270,6 +293,18 @@ static void collection_binding(void) {
     if(bool_name(n) || (contains(&locals,n) && (!collection_kind(n) || !nesting || local_index(n)>=scope_base[nesting-1].ints)))
         error("重複容器名稱");
     expect(":");
+    const char *start=cursor;
+    int record_kind=scan_collection_type();
+    if(record_kind>=RECORD_LIST_BASE) {
+        expect("="); fprintf(out,"AUTO_NODE local_%zu=",locals.count);
+        if(take("[")) { expect("]"); fputs("node(LIST,0,SEED_SITE)",out); }
+        else if(at_collection_call()) collection_call(record_kind);
+        else node_move(name(),record_kind);
+        fputs(";\n",out); append(&locals,n); register_collection(n,record_kind);
+        if(mutable) append(&mutable_slots,n);
+        return;
+    }
+    cursor=start;
     int dict=take("dict"), key_type=0;
     if(dict) {
         expect("{");
@@ -321,13 +356,15 @@ static void collection_binding(void) {
     if(mutable) append(&mutable_slots,n);
 }
 
+static void append_record(size_t id,int kind);
 static void collection_method(void) {
     Span n=name();
     size_t id=collection_slot(n,1);
     int kind=collection_kind(n);
     if(nested_kind(kind)) error("巢狀容器只支援唯讀選取");
     expect("."); expect(dict_kind(kind)?"set":"append"); expect("(");
-    collection_insert(id,kind,0);
+    if(kind>=RECORD_LIST_BASE) append_record(id,kind);
+    else collection_insert(id,kind,0);
     expect(")");
 }
 
@@ -358,7 +395,14 @@ static int native_with(void) {
         fputs("=scalar(selected,SEED_SITE);\n",out);
     } else {
         append(&locals,alias);
-        if(element_mask(kind)) {
+        if(kind>=RECORD_LIST_BASE) {
+            SeedRecord *r=&records[kind-RECORD_LIST_BASE];
+            append(&record_bindings,alias); append(&binding_types,r->name);
+            append(&borrowed_nodes,alias);
+            fprintf(out,"SeedRecord%u local_%zu={0};\n",(unsigned)(r-records),base);
+            for(size_t i=0;i<r->fields.count;i++)
+                fprintf(out,"local_%zu.f%zu=selected->items[%zu].value->number;\n",base,i,i);
+        } else if(element_mask(kind)) {
             register_optional(alias,element_mask(kind));
             append(&borrowed_nodes,alias);
             fprintf(out,"Node *local_%zu=selected;\n",base);

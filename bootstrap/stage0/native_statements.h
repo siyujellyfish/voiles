@@ -314,7 +314,7 @@ static int flow_block(void) {
     optional_return_type=0;
     optional_return_proof=optional_present_proof=(Span){0};
     begin_body();
-    if(proof.n && !none_result && !seed_returns_bool && !decimal_result && !text_result && !collection_result && !optional_result && at("return")) {
+    if(proof.n && !returned_record && !none_result && !seed_returns_bool && !decimal_result && !text_result && !collection_result && !optional_result && at("return")) {
         const char *saved=cursor;
         expect("return");
         Span n=peek_word();
@@ -358,6 +358,9 @@ static int flow_block(void) {
             if(take("break")) { exits=1; fputs("break;\n",out); }
             else { loop_continues[loop_depth-1]=1; expect("continue"); fputs("continue;\n",out); }
             break;
+        }
+        if(at("return") && returned_record) {
+            expect("return"); term("result"); end_return(); exits=1; break;
         }
         if(at("return") && none_result) {
             expect("return"); fputs("return ",out); none_value(); fputs(";\n",out); exits=1; break;
