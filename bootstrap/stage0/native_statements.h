@@ -66,7 +66,7 @@ static void native_assignment(void) {
     if(optional_int_name(n)) {
         expect("=");
         fputs("{\n",out);
-        optional_node(optional_union_name(n));
+        optional_node(optional_mask(n));
         fprintf(out,"put_node(&local_%zu,move_node(&candidate)); }\n",id);
     } else if(record) {
         require_live_record(locals.items[id]);
@@ -158,6 +158,7 @@ static int native_try(void) {
 /* 首版縮限僅授權直接缺失比較後、緊接分支的單一裸名稱 return。
    證明不流入任意運算、函式呼叫、重新賦值或下一個陳述。 */
 static Span optional_return_proof, optional_present_proof;
+static int optional_return_type;
 static Span optional_condition(int *present) {
     if(rust || host_imported) return (Span){0};
     const char *saved=cursor;
@@ -168,8 +169,10 @@ static Span optional_condition(int *present) {
     cursor=n.p+n.n;
     if(!negate && take("is")) {
         if(!same(n,optional_present_proof)) error("is 需要直接非缺失證明");
-        if(take("int")) *present=2;
-        else if(take("bool") && optional_union_name(n)) *present=3;
+        int mask=optional_mask(n);
+        if(take("int") && (mask&1)) *present=2;
+        else if(take("bool") && (mask&2)) *present=3;
+        else if(take("str") && (mask&4)) *present=4;
         else error("不在 Optional 候選集合");
         if(!at(")")) goto no_match;
         return locals.items[local_index(n)];
@@ -192,20 +195,24 @@ static int flow_if(void) {
     int present=0;
     Span optional=optional_condition(&present);
     if(optional.n) {
-        if(present>=2) fprintf(out,"int done=0,part=local_%zu->tag==%s;\n",local_index(optional),present==2?"INTEGER":"BOOLEAN");
+        if(present>=2) fprintf(out,"int done=0,part=local_%zu->tag==%s;\n",local_index(optional),present==2?"INTEGER":present==3?"BOOLEAN":"STRING");
         else fprintf(out,"int done=0,part=local_%zu->tag%sMISSING;\n",local_index(optional),present?"!=":"==");
     } else boolean_expression();
     expect(")");
     fputs("if(done || part){\n",out);
     optional_present_proof=(Span){0};
     if(optional.n && present==1) optional_present_proof=optional;
-    if(optional.n && (present==2 || (present==1 && !optional_union_name(optional)))) optional_return_proof=optional;
+    if(optional.n && (present==2 || present==4 || (present==1 && (optional_mask(optional)==1 || optional_mask(optional)==4 || optional_mask(optional)==8)))) {
+        optional_return_proof=optional;
+        optional_return_type=present==2?1:present==4?4:optional_mask(optional);
+    }
     int then_exits=flow_block(), else_exits=0;
     if(take("else")) {
         fputs("} else {\n",out);
         if(optional.n && !present) {
             optional_present_proof=optional;
-            if(!optional_union_name(optional)) optional_return_proof=optional;
+            int mask=optional_mask(optional);
+            if(mask==1 || mask==4 || mask==8) { optional_return_proof=optional; optional_return_type=mask; }
         }
         else_exits=flow_block();
     }
@@ -217,6 +224,8 @@ static int flow_block(void) {
     int exits=0;
     size_t previous_moves=moved_text.count;
     Span proof=optional_return_proof, present_proof=optional_present_proof;
+    int proof_type=optional_return_type;
+    optional_return_type=0;
     optional_return_proof=optional_present_proof=(Span){0};
     begin_body();
     if(proof.n && !seed_returns_bool && !decimal_result && !text_result && !collection_result && at("return")) {
@@ -225,8 +234,15 @@ static int flow_block(void) {
         Span n=peek_word();
         if(same(n,proof)) {
             cursor=n.p+n.n;
-            if(at("}")) {
+            if(proof_type==1 && at("}")) {
                 fprintf(out,"return SEED_CHECK(scalar(local_%zu,SEED_SITE));\n",local_index(proof));
+                exits=1;
+            } else if(proof_type==4 && take("[")) {
+                fprintf(out,"return SEED_CHECK(byte_at(local_%zu->text,",local_index(proof));
+                integer_literal(); expect("]"); expect("[");
+                fputs(",",out); integer_literal(); expect("]");
+                if(!at("}")) error("字串縮限返回需結束區塊");
+                fputs(",SEED_SITE));\n",out);
                 exits=1;
             }
         }
