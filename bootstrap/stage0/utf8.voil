@@ -1,0 +1,24 @@
+import host
+
+fn continuation(byte:int)->bool{
+    return byte >= 128 and byte <= 191
+}
+
+fn main()->int{
+    const lead:int = host.unit_byte("0")
+    const second:int = host.unit_byte("1")
+    if(lead < 194 or lead > 244){return -1}
+    if(not continuation(second)){return -1}
+    if(lead < 224){return 2}
+    const third:int = host.unit_byte("2")
+    if(not continuation(third)){return -1}
+    if(lead == 224 and second < 160){return -1}
+    if(lead == 237 and second > 159){return -1}
+    if(lead == 239 and second == 191 and third == 189){return -3}
+    if(lead < 240){return 3}
+    if(lead == 240 and second < 144){return -1}
+    if(lead == 244 and second > 143){return -1}
+    const fourth:int = host.unit_byte("3")
+    if(not continuation(fourth)){return -1}
+    return 4
+}

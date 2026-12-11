@@ -28,3 +28,45 @@ void voiles_position(const char *source,const char *offset,size_t *line,size_t *
     }
     *line=p.line; *column=(size_t)(end-p.start)+1;
 }
+
+typedef struct {
+    const unsigned char *data;
+    size_t remaining;
+} SourceUnit;
+
+extern int64_t voiles_utf8_entry(SeedMachine *);
+
+static int64_t unit_byte(void *context,const char *op,const char *arg) {
+    SourceUnit *unit=context;
+    if(strcmp(op,"unit_byte") || !arg || !*arg || arg[1] || *arg<'0' || *arg>'3') abort();
+    size_t index=(size_t)(*arg-'0');
+    return index<unit->remaining ? unit->data[index] : -1;
+}
+
+int voiles_check_encoding(const char *path,const char *data,size_t length) {
+    int valid=1;
+    size_t line=1,column=1,last=0;
+    for(size_t i=0;i<length;) {
+        unsigned char lead=(unsigned char)data[i];
+        if(lead<128) {
+            ++i;
+            continue;
+        }
+        SourceUnit unit={(const unsigned char *)data+i,length-i};
+        SeedMachine machine={.context=&unit,.host=unit_byte};
+        int width=(int)voiles_utf8_entry(&machine);
+        if(width<0) {
+            size_t rows,bytes;
+            voiles_position(data+last,data+i,&rows,&bytes);
+            column=rows==1 ? column+bytes-1 : bytes;
+            line+=rows-1;
+            last=i;
+            fprintf(stderr,"%s:%zu:%zu: 詞彙錯誤: %s\n",path,line,column,
+                    width==-3 ? "來源包含首版不接受的 U+FFFD 字元" : "來源包含非法 UTF-8 位元組");
+            valid=0;
+            width=-width;
+        }
+        i+=(size_t)width;
+    }
+    return valid;
+}

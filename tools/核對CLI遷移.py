@@ -19,6 +19,9 @@ CASES = [
     ("裸檔", ["main.voil"], ""), ("選項外觀檔名", ["--main.voil"], ""),
     ("裸檔讀取失敗", ["missing.voil"], "單檔前端"),
     ("裸檔型別診斷", ["bad.voil"], "單檔前端"),
+    ("非法位元組逐一診斷", ["invalid-utf8.voil"], ""),
+    ("替代字元與混合換行", ["replacement.voil"], ""),
+    ("合法多位元組", ["unicode.voil"], ""),
     ("模組檢查", ["check", "multi.voil"], ""),
     ("匯入診斷", ["check", "broken.voil"], "模組解析"),
     ("傳遞引數", ["run", "args.voil", "--", "*"], ""),
@@ -41,6 +44,8 @@ FILES = {
     "main.voil": "fn main()->int{return 300}",
     "--main.voil": "fn main()->int{return 0}",
     "bad.voil": "fn main()->int{\n    return true\n}",
+    "replacement.voil": "fn main()->int{return 0}\r\n# 語�\r# �",
+    "unicode.voil": "fn main()->int{return 0}\n# 中文🙂",
     "broken.voil": "import missing\nfn main()->int{return 0}",
     "multi.voil": "import answer from helper as result\nfn main()->int{return result()}",
     "helper.voil": "fn answer()->int{return 42}",
@@ -58,6 +63,8 @@ def observe(cli, args, root, env):
         path = root / name
         path.parent.mkdir(exist_ok=True)
         path.write_text(code + "\n", encoding="utf-8")
+    (root / "invalid-utf8.voil").write_bytes(
+        b"fn main()->int{return 0}\r\n# \xc0\x80\xed\xa0\x80\r# \xf4\x90\x80\x80\xe2\x82")
     (root / "existing").write_bytes(b"keep")
     (root / "absent").mkdir()
     before = set(root.iterdir())

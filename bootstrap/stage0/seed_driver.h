@@ -28,6 +28,10 @@ static char *load(const char *path) {
     if(size<0 || (uintmax_t)size>=SIZE_MAX || fseek(f,0,SEEK_SET)) {perror(path); exit(1);}
     char *data=malloc((size_t)size+1);
     if(!data || fread(data,1,(size_t)size,f)!=(size_t)size || fclose(f)) {perror(path); exit(1);}
+#ifdef VOILES_SOURCE_POSITION
+    extern int voiles_check_encoding(const char *,const char *,size_t);
+    if(single_source_io && !voiles_check_encoding(path,data,(size_t)size)) exit(1);
+#endif
     if(memchr(data,0,(size_t)size)) {fprintf(stderr,"%s: 來源含 NUL\n",path); exit(1);}
     data[size]=0; return data;
 }
