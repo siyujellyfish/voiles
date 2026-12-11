@@ -40,8 +40,41 @@ static int has_continuation(void) {
     return more;
 }
 
+static int delayed_declaration(void) {
+    const char *saved=cursor;
+    int found=0;
+    if(take("var")) {
+        (void)name(); expect(":");
+        found=(take("int") || take("bool") || take("float")) && !at("=");
+    }
+    cursor=saved;
+    return found;
+}
+
+static void declare_delayed(void) {
+    expect("var"); Span n=name(); expect(":");
+    if(contains(&locals,n) || bool_name(n)) error("重複區域名稱");
+    if(take("bool")) {
+        append(&bool_vars,n);
+        fputs("_Bool b_",out); write_span(n); fputs(";\n",out);
+    } else {
+        if(take("float")) { append(&decimal_locals,n); uses_decimal=1; } else expect("int");
+        fprintf(out,"int64_t local_%zu;\n",locals.count);
+        append(&locals,n); append(&mutable_slots,n);
+    }
+    append(&uninitialized,n);
+}
+
+/* A name stays pending if either reachable successor needs initialization. */
+static void merge_pending(Names other,int other_exits,int current_exits) {
+    if(current_exits) uninitialized.count=0;
+    if(!other_exits) for(size_t i=0;i<other.count;i++)
+        if(!contains(&uninitialized,other.items[i])) append(&uninitialized,other.items[i]);
+    free(other.items);
+}
 static int at_native_statement(void) {
     if(rust) return 0;
+    if(delayed_declaration() || at_none_call()) return 1;
     if(at("if") || at("try") || at("with")) return has_continuation();
     if(at_optional_binding() || at_collection_binding() || collection_kind(peek_word())) return 1;
     if(at("for") || at("while")) return 1;
@@ -116,6 +149,7 @@ static void native_assignment(void) {
         native_sum(0);
         fprintf(out,"local_%zu=operand_0; }\n",id);
     }
+    mark_initialized(n);
 }
 
 static void native_simple(void);
@@ -133,7 +167,9 @@ static int native_try(void) {
     unsigned outer=active_handler, handler=++handler_count;
     fputs("{\n",out);
     set_handler(handler);
+    Names entry=copy_pending();
     int body_returns=flow_block();
+    Names normal=copy_pending(); restore_pending(entry);
     set_handler(outer);
     expect("except");
     Span kind=name();
@@ -150,6 +186,7 @@ static int native_try(void) {
     }
     fputs("fault_site=NULL;\n",out);
     int handler_returns=flow_block();
+    merge_pending(normal,body_returns,handler_returns);
     locals.count=base;
     fprintf(out,"} done_%u: ; }\n",handler);
     return body_returns && handler_returns;
@@ -207,7 +244,9 @@ static int flow_if(void) {
         optional_return_proof=optional;
         optional_return_type=present==2?1:present==4?4:optional_mask(optional);
     }
+    Names entry=copy_pending();
     int then_exits=flow_block(), else_exits=0;
+    Names then_pending=copy_pending(); restore_pending(entry);
     if(take("else")) {
         fputs("} else {\n",out);
         if(optional.n && !present) {
@@ -218,6 +257,7 @@ static int flow_if(void) {
         else_exits=flow_block();
     }
     fputs("} }\n",out);
+    merge_pending(then_pending,then_exits,else_exits);
     return then_exits && else_exits;
 }
 
@@ -229,7 +269,7 @@ static int flow_block(void) {
     optional_return_type=0;
     optional_return_proof=optional_present_proof=(Span){0};
     begin_body();
-    if(proof.n && !seed_returns_bool && !decimal_result && !text_result && !collection_result && !optional_result && at("return")) {
+    if(proof.n && !none_result && !seed_returns_bool && !decimal_result && !text_result && !collection_result && !optional_result && at("return")) {
         const char *saved=cursor;
         expect("return");
         Span n=peek_word();
@@ -270,6 +310,9 @@ static int flow_block(void) {
             else { loop_continues[loop_depth-1]=1; expect("continue"); fputs("continue;\n",out); }
             break;
         }
+        if(at("return") && none_result) {
+            expect("return"); fputs("return ",out); none_value(); fputs(";\n",out); exits=1; break;
+        }
         if(at("return") && optional_result) {
             exits=1;
             expect("return"); fputs("{\n",out); optional_node(optional_result);
@@ -299,7 +342,11 @@ static int flow_block(void) {
         error("迴圈不允許跨迭代移交");
     size_t expired=invalid_aliases.count;
     size_t moves=moved_nodes.count;
-    end_body();
+    Names remaining={0};
+    Names entry=entry_pending[nesting-1];
+    for(size_t i=0;i<entry.count;i++)
+        if(contains(&uninitialized,entry.items[i])) append(&remaining,entry.items[i]);
+    end_body(); restore_pending(remaining);
     if(!exits || loop_depth) {
         for(size_t i=moved_nodes.count;i<moves;i++)
             if(declaration_in(&locals,moved_nodes.items[i])) error("容器移交後仍有可達路徑");
@@ -330,7 +377,9 @@ static void native_loop(void) {
     fputs("seed_enter(s,depth);\n",out);
     size_t expired=invalid_aliases.count;
     loop_continues[loop_depth++]=0;
+    Names initial=copy_pending();
     int exits=flow_block();
+    restore_pending(initial);
     --loop_depth;
     if(!exits || loop_continues[loop_depth]) {
         for(size_t i=expired;i<invalid_aliases.count;i++)
@@ -342,7 +391,9 @@ static void native_loop(void) {
 }
 
 static void native_simple(void) {
-    if(at("with")) native_with();
+    if(at_none_call()) { emit_none_call(); fputs(";\n",out); }
+    else if(delayed_declaration()) declare_delayed();
+    else if(at("with")) native_with();
     else if(at_optional_binding()) optional_binding();
     else if(at_collection_binding()) collection_binding();
     else if(collection_kind(peek_word())) collection_method();

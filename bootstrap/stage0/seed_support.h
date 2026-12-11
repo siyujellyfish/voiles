@@ -137,6 +137,25 @@ static inline int starts(const char *token) {
     cursor=saved;
     return match;
 }
+/* Outstanding initialization obligations on the current control-flow path. */
+static Names uninitialized, entry_pending[192];
+static Names copy_pending(void) {
+    Names copy={0};
+    for(size_t i=0;i<uninitialized.count;i++) append(&copy,uninitialized.items[i]);
+    return copy;
+}
+static void restore_pending(Names state) {
+    free(uninitialized.items);
+    uninitialized=state;
+}
+static void require_initialized(Span n) {
+    if(contains(&uninitialized,n)) error("讀取前必須初始化");
+}
+static void mark_initialized(Span n) {
+    for(size_t i=0;i<uninitialized.count;i++) if(same(uninitialized.items[i],n)) {
+        uninitialized.items[i]=uninitialized.items[--uninitialized.count]; return;
+    }
+}
 static Names bool_vars, bool_consts;
 static inline Span peek_word(void) {
     const char *saved=cursor;
@@ -171,6 +190,7 @@ static inline void emit_bool_value(void) {
     else if(take("false")) fputs(rust ? "false" : "0",out);
     else {
         Span n=name();
+        require_initialized(n);
         if(!bool_name(n)) error("需要已初始化的 bool 值");
         fputs(rust ? "v_" : "b_",out); write_span(n);
     }
@@ -192,6 +212,7 @@ static inline void bool_binding(void) {
     boolean_expression();
     if(!rust) { fputs("b_",out); write_span(n); fputs(" = done || part; }\n",out); }
     else fputs(";\n",out);
+    if(!declaration) mark_initialized(n);
     if(declaration) append(mutable ? &bool_vars : &bool_consts,n);
 }
 
@@ -237,6 +258,7 @@ static int collection_kind(Span n);
 #include "text_input.h"
 #include "containers.h"
 static inline void local_value(Span n) {
+    require_initialized(n);
     if(optional_int_name(n)) error("Optional 需要有效缺失比較縮限");
     if(collection_kind(n)) {
         if(collection_kind(n)!=1) error("需要整數清單");
@@ -369,6 +391,7 @@ static inline void checked_call(Span target,int boolean,int awaited) {
     SeedSignature *sig=signature_of(target);
     if(!rust && !host_imported) fputs("SEED_CHECK(",out);
     if(sig) {
+        if(is(sig->result,"none")) error("none 不可當作純量");
         if(node_signature_type(sig->result)) error("容器或 Optional 結果不可當作純量");
         multi_call(sig);
         if(!host_imported) fputs(")",out);
@@ -469,7 +492,7 @@ static inline int at_end(void) { space(); return !*cursor; }
 static inline void import_host(void) { expect("import"); expect("host"); host_imported=1; }
 #include "list_body.h"
 static inline void begin_function(void) {
-    decimal_result=text_result=collection_result=optional_result=0;
+    none_result=decimal_result=text_result=collection_result=optional_result=0;
     int asynchronous=!rust && take("async");
     expect("fn"); Span n=name();
     if(asynchronous) {
@@ -544,9 +567,27 @@ static inline void check_slot(const char *local) {
     if(!local || (strcmp(local,"left") && strcmp(local,"right") && strcmp(local,"result") && strcmp(local,"init")))
         error("無效種子暫存名稱");
 }
+static int at_none_call(void) {
+    SeedSignature *sig=signature_of(peek_word());
+    return sig && is(sig->result,"none");
+}
+static void emit_none_call(void) {
+    Span target=name();
+    expect("("); fputs("SEED_CHECK(",out);
+    multi_call(signature_of(target)); fputs(")",out);
+}
+static void none_value(void) {
+    if(take("none")) fputs("0",out);
+    else if(at_none_call()) emit_none_call();
+    else error("需要 none 返回值");
+    if(!at("}")) error("none 返回後需要結束區塊");
+}
 #include "native_integer.h"
 static inline void term(const char *local) {
     check_slot(local);
+    if(none_result && !strcmp(local,"result")) {
+        fputs("int64_t result=",out); none_value(); fputs(";\n",out); return;
+    }
     if(optional_result && !strcmp(local,"result")) {
         fputs("Node *result=({\n",out);
         optional_node(optional_result);
@@ -600,6 +641,7 @@ static const char *comparison_op[192];
 static int implicit_body[192], continuation;
 static inline void begin_body(void) {
     if(nesting==192) error("種子解析巢狀過深");
+    entry_pending[nesting]=copy_pending();
     scope_base[nesting].node_moves=moved_nodes.count;
     scope_base[nesting].moves=moved_records.count;
     scope_base[nesting].text_moves=moved_text.count;
@@ -616,7 +658,7 @@ static inline void begin_body(void) {
 }
 static inline void end_body(void) {
     if(!nesting) error("種子區塊邊界錯誤");
-    --nesting; locals.count=scope_base[nesting].ints; bool_vars.count=scope_base[nesting].vars;
+    --nesting; restore_pending(entry_pending[nesting]); locals.count=scope_base[nesting].ints; bool_vars.count=scope_base[nesting].vars;
     bool_consts.count=scope_base[nesting].constants; moved_records.count=scope_base[nesting].moves;
     moved_nodes.count=scope_base[nesting].node_moves;
     moved_text.count=scope_base[nesting].text_moves;

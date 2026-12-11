@@ -9,6 +9,7 @@ typedef struct {
 static SeedSignature *signatures;
 static size_t signature_count;
 static unsigned call_depth;
+static int none_result;
 
 static SeedSignature *signature_of(Span n) {
     for(size_t i=0;i<signature_count;i++)
@@ -51,6 +52,7 @@ static int scan_scalar_header(void) {
         Span n=name(), kind;
         if(!take(":")) goto skip;
         if(take("int")) kind=(Span){"int",3};
+        else if(take("float")) kind=(Span){"float",5};
         else if(take("bool")) kind=(Span){"bool",4};
         else {
             kind=scan_signature_type();
@@ -62,18 +64,21 @@ static int scan_scalar_header(void) {
     } while(take(","));
     if(!take(")") || !take("->")) goto skip;
     if(take("int")) sig.result=(Span){"int",3};
+    else if(take("none")) sig.result=(Span){"none",4};
+    else if(take("str")) sig.result=(Span){"str",3};
     else if(take("bool")) sig.result=(Span){"bool",4};
     else {
         sig.result=scan_signature_type();
         if(!sig.result.n) goto skip;
     }
-    if(!sig.names.count && !node_signature_type(sig.result)) goto skip;
+    if(!sig.names.count && !node_signature_type(sig.result) && !is(sig.result,"none")) goto skip;
     if(!at("{")) goto skip;
     if(signature_of(sig.function)) error("重複函式");
     SeedSignature *next=realloc(signatures,(signature_count+1)*sizeof *next);
     if(!next) error("記憶體不足");
     signatures=next;
     signatures[signature_count++]=sig;
+    if(is(sig.result,"str")) append(&text_results,sig.function);
     return 1;
 skip:
     free(sig.names.items); free(sig.types.items);
@@ -126,6 +131,9 @@ static void scalar_declaration(SeedSignature *sig,int asynchronous) {
             } else if(kind) {
                 if(asynchronous || scan_collection_type()!=kind) error("容器形參型別不符或跨等待");
                 register_collection(n,kind);
+            } else if(is(sig->types.items[i],"float")) {
+                if(asynchronous) error("直接等待引數需要 int");
+                expect("float"); append(&decimal_locals,n); uses_decimal=1;
             } else expect("int");
             append(&locals,n);
         }
@@ -137,6 +145,12 @@ static void scalar_declaration(SeedSignature *sig,int asynchronous) {
         if(asynchronous) error("種子僅支援整數等待結果");
         expect("bool");
         append(&seed_bool_functions,sig->function);
+    } else if(is(sig->result,"none")) {
+        if(asynchronous) error("直接等待結果需要 int");
+        expect("none"); none_result=1;
+    } else if(is(sig->result,"str")) {
+        if(asynchronous) error("直接等待結果需要 int");
+        expect("str"); uses_text=text_result=1;
     } else if((optional_result=optional_signature_mask(sig->result))) {
         if(asynchronous || !take("Optional") || scan_optional_candidates()!=optional_result) error("Optional 返回不符或跨等待");
         uses_nodes=uses_text=1;
@@ -144,7 +158,7 @@ static void scalar_declaration(SeedSignature *sig,int asynchronous) {
         if(asynchronous || scan_collection_type()!=collection_result) error("容器返回型別不符或跨等待");
         uses_nodes=uses_text=1;
     } else expect("int");
-    fputs((collection_result || optional_result)?"static Node *v_":"static int64_t v_",out); write_span(sig->function);
+    fputs((collection_result || optional_result)?"static Node *v_":text_result?"static Text *v_":"static int64_t v_",out); write_span(sig->function);
     fputs("(SeedMachine *s, unsigned depth",out);
     size_t slot=0;
     for(size_t i=0;i<sig->names.count;i++) {
@@ -246,6 +260,9 @@ static void multi_call(SeedSignature *sig) {
             append(&moved_nodes,locals.items[id]);
             /* 先核對並求完全部引數，再真正移交所有權。 */
             fprintf(out,"Node **arg_%zu=&local_%zu;\n",slot,id);
+        } else if(is(sig->types.items[slot],"float")) {
+            fprintf(out,"int64_t arg_%zu=",slot);
+            decimal_expression(); fputs(";\n",out);
         } else if(is(sig->types.items[slot],"str")) {
             fprintf(out,"AUTO_TEXT arg_%zu=",slot);
             Span n=peek_word();

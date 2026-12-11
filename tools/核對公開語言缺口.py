@@ -56,6 +56,9 @@ verify(cli, [
     (finish + "fn relay()->none{ return finish(42) }\n" + main("relay()\nreturn 42"), 42),
 ])
 
+if sys.argv[2:] == ["--initialization-and-signatures"]:
+    raise SystemExit(0)
+
 verify(cli, [(main("if(" + condition + "){ return 42 } else { return 0 }"), expected)
              for condition, expected in [
     ("2 + 3 == 5 and 1 < 2 and 2 <= 2 and 3 > 2 and 4 >= 4", 42),

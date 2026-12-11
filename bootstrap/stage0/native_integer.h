@@ -93,6 +93,7 @@ static int compound_return(void) {
     space();
     const char *operation=cursor;
     if(!take("+=")) { cursor=saved; return 0; }
+    require_initialized(target);
     size_t slot=local_index(target);
     if(!writable_slot(slot) || text_name(target) || decimal_name(target) ||
        optional_int_name(target) || collection_kind(target) || local_record_type(locals.items[slot]).n)

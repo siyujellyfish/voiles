@@ -97,6 +97,7 @@ static void decimal_atom(void) {
         fprintf(out,"local_%zu.f%zu",id,field_index(r,name()));
     } else {
         Span n=name();
+        require_initialized(n);
         if(decimal_name(n)) fprintf(out,"local_%zu",local_index(n));
         else {
             if(!contains(&decimal_functions,n)) error("需要 float 運算元");
