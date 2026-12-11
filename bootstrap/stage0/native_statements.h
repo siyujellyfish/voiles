@@ -237,12 +237,12 @@ static Span optional_condition(int *present) {
     if(declaration_in(&moved_nodes,locals.items[local_index(n)])) error("Optional 已移交");
     cursor=n.p+n.n;
     if(!negate && take("is")) {
-        if(!same(n,optional_present_proof)) error("is 需要直接非缺失證明");
+        if(!same(n,optional_present_proof)) { reject_condition_type(); error("is 需要直接非缺失證明"); }
         int mask=optional_mask(n);
         if(take("int") && (mask&1)) *present=2;
         else if(take("bool") && (mask&2)) *present=3;
         else if(take("str") && (mask&4)) *present=4;
-        else error("不在 Optional 候選集合");
+        else { reject_condition_type(); error("不在 Optional 候選集合"); }
         if(!at(")")) goto no_match;
         return locals.items[local_index(n)];
     }
@@ -274,6 +274,7 @@ static int decimal_optional_comparison(Span proof) {
 }
 
 static int flow_if(void) {
+    statement_site(); condition_site=last_emitted_site;
     expect("if"); expect("(");
     fputs("{\n",out);
     int present=0;
@@ -282,7 +283,7 @@ static int flow_if(void) {
         if(present>=2) fprintf(out,"int done=0,part=local_%zu->tag==%s;\n",local_index(optional),present==2?"INTEGER":present==3?"BOOLEAN":"STRING");
         else fprintf(out,"int done=0,part=local_%zu->tag%sMISSING;\n",local_index(optional),present?"!=":"==");
     } else if(!decimal_optional_comparison(optional_present_proof)) boolean_expression();
-    expect(")");
+    end_condition();
     fputs("if(done || part){\n",out);
     optional_present_proof=(Span){0};
     if(optional.n && present==1) optional_present_proof=optional;

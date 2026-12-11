@@ -78,7 +78,13 @@ static inline int take(const char *token) {
     cursor+=size;
     return 1;
 }
-static const char *last_emitted_site;
+static const char *last_emitted_site, *condition_site;
+static inline void reject_condition_type(void) {
+    if(public_cli && !single_source_io && condition_site) {
+        cursor=condition_site;
+        error("靜態錯誤: 分支需要 bool 條件");
+    }
+}
 static inline void statement_site(void) {
     if(!public_cli || rust || host_imported) return;
     space();
@@ -294,7 +300,7 @@ static int collection_kind(Span n);
 static void method_call(SeedRecord *,size_t,Span,int);
 static inline void local_value(Span n) {
     require_initialized(n);
-    if(optional_int_name(n)) error("Optional 需要有效缺失比較縮限");
+    if(optional_int_name(n)) { reject_condition_type(); error("Optional 需要有效缺失比較縮限"); }
     if(collection_kind(n)) {
         if(collection_kind(n)!=1) error("需要整數清單");
         size_t id=collection_slot(n,1);
@@ -385,7 +391,7 @@ static inline void checked_call(Span target,int boolean,int awaited) {
     SeedSignature *sig=signature_of(target);
     if(!rust && !host_imported) fputs("SEED_CHECK(",out);
     if(sig) {
-        if(is(sig->result,"none")) error("none 不可當作純量");
+        if(is(sig->result,"none")) { reject_condition_type(); error("none 不可當作純量"); }
         if(node_signature_type(sig->result)) error("容器或 Optional 結果不可當作純量");
         multi_call(sig);
         if(!host_imported) fputs(")",out);
@@ -600,6 +606,8 @@ static void none_value(void) {
 #include "native_integer.h"
 static inline void term(const char *local) {
     check_slot(local);
+    if(condition_site && (!strcmp(local,"left") || !strcmp(local,"right")) &&
+       (at("none") || at("true") || at("false") || at("\""))) reject_condition_type();
     if(returned_record && !strcmp(local,"result")) {
         size_t id=local_index(name());
         expect("."); expect("move"); expect("("); expect(")");
@@ -670,6 +678,7 @@ static inline void additive_term(const char *local) {
 static const char *comparison_op[192];
 static int implicit_body[192], continuation;
 static inline void begin_body(void) {
+    condition_site=NULL;
     if(nesting==192) error("種子解析巢狀過深");
     entry_pending[nesting]=copy_pending();
     scope_base[nesting].node_moves=moved_nodes.count;
@@ -698,7 +707,7 @@ static inline void end_body(void) {
 }
 static inline void begin_return(void) { statement_site(); space(); return_site=cursor; expect("return"); if(rust) fputs("Ok(",out); }
 static inline void end_return(void) { fputs(rust?")\n":"return result;\n",out); }
-static inline void begin_if(void) { statement_site(); expect("if"); expect("("); if(rust) fputs("if ",out); }
+static inline void begin_if(void) { statement_site(); condition_site=last_emitted_site; expect("if"); expect("("); if(rust) fputs("if ",out); }
 static inline int at_boolean_group(void) {
     if(!at("(")) return 0;
     const char *saved=cursor;
@@ -782,6 +791,12 @@ static inline void condition_operand(void) {
     } else if(at_boolean_condition()) {
         if(!rust) fputs("part = ",out);
         boolean_operand();
+        if(public_cli && !rust && take("!=")) {
+            fputs("; part = part != (",out);
+            if(at("none") || digit(*cursor)) reject_condition_type();
+            boolean_operand();
+            fputs(")",out);
+        }
         if(!rust) fputs(";\n",out);
     } else {
         term("left"); while(at("+") || at("-")) additive_term("left");
@@ -813,19 +828,24 @@ static inline void boolean_result(void) {
     boolean_expression();
     if(!rust) fputs("int64_t result = done || part;\n",out);
 }
+static inline void end_condition(void) {
+    if(at("<") || at(">") || at("==") || at("!=")) reject_condition_type();
+    expect(")");
+    condition_site=NULL;
+}
 static inline void boolean_branch(void) {
-    boolean_expression(); expect(")");
+    boolean_expression(); end_condition();
     fputs(rust ? " {\n" : "if (done || part) {\n",out);
 }
 static inline void branch(void) {
     if(!nesting || !comparison_op[nesting-1]) error("缺少比較運算子");
     if(at("and") || at("or")) {
         if(!rust) fprintf(out,"int done=0, part=left %s right;\n",comparison_op[nesting-1]);
-        condition_tail(); expect(")");
+        condition_tail(); end_condition();
         fputs(rust ? " {\n" : "if (done || part) {\n",out);
         return;
     }
-    expect(")");
+    end_condition();
     if(rust) fputs(" {\n",out);
     else fprintf(out,"if (left %s right) {\n",comparison_op[nesting-1]);
 }
