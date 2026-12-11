@@ -1,5 +1,5 @@
 /* A single sibling module stays alive until all source spans are released. */
-static char *module_data;
+static char *module_data, *module_path;
 
 static void read_shared_integers(void) {
     while(at("share")) {
@@ -12,6 +12,22 @@ static void read_shared_integers(void) {
         if(value==INT64_MIN) fputs("=INT64_MIN;\n",out);
         else fprintf(out,"=INT64_C(%" PRId64 ");\n",value);
         append(&shared_ints,n);
+    }
+}
+
+static void read_shared_text(void) {
+    if(at("share")) {
+        uses_text=1;
+        while(take("share")) {
+            Span n=name();
+            if(contains(&shared_text,n)) error("重複共享字串");
+            expect(":"); expect("str"); expect("=");
+            size_t id=shared_text.count;
+            fprintf(out,"static Text *local_%zu;\nstatic void init_%zu(void) {local_%zu=",id,id,id);
+            text_literal(0);
+            fputs(";}\n",out);
+            append(&shared_text,n); append(&text_locals,n); append(&mutable_slots,n);
+        }
     }
 }
 
@@ -166,16 +182,19 @@ static int parse_imported_entry(void) {
     import_file=NULL;
     if(at("import")) error("種子只支援單層匯入");
     read_shared_integers();
+    read_shared_text();
+    imported_text_count=shared_text.count;
     while(at("struct")) seed_record();
     imported_records=record_count;
     scan_scalar_signatures();
     parse_program();
     if(contains(&functions,(Span){"main",4})) error("匯入模組不可包含 main");
     if(imported_symbols.count) {
-        if(list_functions.count || record_count || decimal_functions.count)
+        if(list_functions.count || decimal_functions.count)
             error("具名匯入需要整數、布林或字串函式模組");
         for(size_t i=0;i<imported_symbols.count;i++)
-            if(!contains(&functions,imported_symbols.items[i])) error("未知模組函式");
+            if(!contains(&functions,imported_symbols.items[i]) && !record_type(imported_symbols.items[i]) &&
+               !contains(&shared_text,imported_symbols.items[i])) error("未知模組成員");
         for(size_t i=0;i<calls.count;i++)
             if(!contains(&functions,calls.items[i])) error("模組內有未知呼叫");
         for(size_t i=0;i<seed_bool_calls.count;i++)
@@ -186,10 +205,10 @@ static int parse_imported_entry(void) {
     file=entry_file;
     source=entry_source;
     cursor=body;
-    free(path);
+    module_path=path;
     reading_imported_entry=1;
     if(imported_symbols.count) return 0;
-    if(shared_ints.count || (imported_records && !list_functions.count)) {
+    if(!list_functions.count) {
         qualified_module=module; imported_count=functions.count;
         return 0;
     }

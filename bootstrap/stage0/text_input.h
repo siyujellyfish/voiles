@@ -105,7 +105,17 @@ static void transfer_text(size_t id) {
     fprintf(out,"take(&local_%zu)",id);
 }
 
+static size_t imported_text_slot(Span alias) {
+    if(reading_imported_entry && !contains(&locals,alias)) {
+        for(size_t i=0;i<imported_aliases.count;i++) if(same(imported_aliases.items[i],alias)) {
+            for(size_t j=0;j<imported_text_count;j++) if(same(imported_symbols.items[i],shared_text.items[j])) return j;
+        }
+    }
+    return SIZE_MAX;
+}
+
 static int text_name(Span n) {
+    if(imported_text_slot(n)!=SIZE_MAX) return 1;
     for(size_t i=0;i<locals.count;i++)
         if(same(locals.items[i],n))
             for(size_t j=0;j<text_locals.count;j++)
@@ -114,7 +124,9 @@ static int text_name(Span n) {
 }
 
 static size_t text_id(Span n) {
-    size_t id=local_index(n);
+    size_t id=imported_text_slot(n);
+    if(id!=SIZE_MAX) return id;
+    id=local_index(n);
     if(!text_name(n)) error("需要字串");
     for(size_t i=0;i<moved_text.count;i++)
         if(moved_text.items[i].p==locals.items[id].p) error("字串已移交");
@@ -138,13 +150,15 @@ static void text_index(void) {
     expect("]");
 }
 
-static void text_byte(Span n) {
-    fprintf(out,"byte_at(local_%zu,",text_id(n));
+static void text_byte_slot(size_t id) {
+    fprintf(out,"byte_at(local_%zu,",id);
     text_index();
     fputs(",",out);
     text_index();
     fputs(",SEED_SITE)",out);
 }
+
+static void text_byte(Span n) { text_byte_slot(text_id(n)); }
 
 static int at_text_binding(void) {
     if(rust) return 0;

@@ -45,8 +45,8 @@ static int delayed_declaration(void) {
     const char *saved=cursor;
     int found=0;
     if(take("var")) {
-        (void)name(); expect(":");
-        found=(take("int") || take("bool") || take("float")) && !at("=");
+        (void)name();
+        found=take(":") && (take("int") || take("bool") || take("float")) && !at("=");
     }
     cursor=saved;
     return found;
@@ -80,6 +80,12 @@ static int at_native_statement(void) {
     if(at_optional_binding() || at_collection_binding() || collection_kind(peek_word())) return 1;
     if(at("for") || at("while")) return 1;
     Span n=peek_word();
+    if(imported_text_slot(n)!=SIZE_MAX) {
+        const char *saved=cursor; cursor=n.p+n.n;
+        int write=at("[") || (at("=") && !at("=="));
+        cursor=saved;
+        if(write) { space(); error("靜態錯誤: 匯入的 share 不可寫入"); }
+    }
     if(!contains(&locals,n)) return 0;
     const char *saved=cursor;
     cursor=n.p+n.n;
@@ -95,7 +101,10 @@ static int at_native_statement(void) {
 static void native_assignment(void) {
     Span n=name();
     size_t id=local_index(n);
-    if(!writable_slot(id)) error("賦值需要可變名稱");
+    if(!writable_slot(id)) {
+        if(single_source_io) { cursor=n.p; error("靜態錯誤: const 宣告不可再次賦值"); }
+        error("賦值需要可變名稱");
+    }
     SeedRecord *record=record_type(local_record_type(locals.items[id]));
     if(optional_int_name(n)) {
         expect("=");
@@ -276,7 +285,7 @@ static int decimal_optional_comparison(Span proof) {
 
 static int flow_if(void) {
     statement_site(); condition_site=last_emitted_site;
-    expect("if"); expect("("); single_expression("condition");
+    if_condition_start();
     fputs("{\n",out);
     int present=0;
     Span optional=optional_condition(&present);

@@ -108,19 +108,7 @@ public_cli=getenv("VOILES_PUBLIC_CLI")!=NULL;
     }
     int entry=!rust && !digits && parse_imported_entry();
     if(!entry && !rust) read_shared_integers();
-    if(!entry && !rust && at("share")) {
-        uses_text=1;
-        while(take("share")) {
-            Span n=name();
-            if(contains(&shared_text,n)) error("重複共享字串");
-            expect(":"); expect("str"); expect("=");
-            size_t id=shared_text.count;
-            fprintf(out,"static Text *local_%zu;\nstatic void init_%zu(void) {local_%zu=",id,id,id);
-            text_literal(0);
-            fputs(";}\n",out);
-            append(&shared_text,n); append(&text_locals,n); append(&mutable_slots,n);
-        }
-    }
+    if(!entry && !rust) read_shared_text();
     if(!entry) {
         if(!digits) scan_scalar_signatures();
         parse_program();
@@ -150,7 +138,10 @@ public_cli=getenv("VOILES_PUBLIC_CLI")!=NULL;
     for(size_t i=0;i<nullary_calls.count;i++)
         if(contains(&unary_functions,nullary_calls.items[i]) || signature_of(nullary_calls.items[i])) error("實參數量不符");
     int module=list_functions.count && !contains(&functions,(Span){"main",4});
-    if(!module && !contains(&functions,(Span){"main",4})) error("缺少 main");
+    if(!module && !contains(&functions,(Span){"main",4})) {
+        if(single_source_io) { fprintf(stderr,"%s: 靜態錯誤: 首版單檔來源缺少合法的 fn main()\n",file); return 1; }
+        error("缺少 main");
+    }
     for(size_t i=0;i<list_functions.count;i++) if(contains(&calls,list_functions.items[i])) error("清單函式不可當作整數呼叫");
     for(size_t i=0;i<calls.count;i++)
         if(!contains(&functions,calls.items[i])) error("呼叫未宣告函式");
@@ -261,7 +252,7 @@ public_cli=getenv("VOILES_PUBLIC_CLI")!=NULL;
     free(shared_text.items); free(aliases.items); free(owners.items); free(invalid_aliases.items); free(invalidations);
     free(text_locals.items); free(moved_text.items);
     free(decimal_functions.items); free(decimal_locals.items);
-    free(tokens); free(module_data); free(list_results.items); free(list_flags);
+    free(tokens); free(module_data); free(module_path); free(list_results.items); free(list_flags);
     free(list_functions.items); free(writable_ints.items);
     free(unary_functions.items); free(unary_calls.items); free(nullary_calls.items);
     fclose(out); free(bool_vars.items); free(bool_consts.items); free(locals.items); free(calls.items); free(functions.items); free(data);

@@ -46,6 +46,13 @@ static void field_value(SeedRecord *r,size_t id,size_t slot) {
     }
 }
 
+static void field_default(SeedRecord *r,size_t id,size_t slot) {
+    const char *saved_file=file, *saved_source=source, *saved_cursor=cursor;
+    file=r->file; source=r->source; cursor=r->defaults.items[slot].p;
+    field_value(r,id,slot);
+    file=saved_file; source=saved_source; cursor=saved_cursor;
+}
+
 static void record_write(size_t id) {
     Span n=locals.items[id];
     require_live_record(n);
@@ -72,15 +79,21 @@ static void record_binding(void) {
     if(!mutable) expect("const");
     Span n=name(); expect(":");
     if(contains(&locals,n) || bool_name(n)) error("重複區域名稱");
-    Span type=name();
-    SeedRecord *r=record_type(type);
+    SeedRecord *r=visible_record(name());
     if(!r) error("未知結構");
     expect("=");
     Span init=name();
+    const char *after_init=cursor;
+    SeedRecord *constructor=visible_record(init);
+    if(constructor && at("(") && (contains(&locals,init) || bool_name(init))) {
+        cursor=init.p; error("靜態錯誤: 建構式名稱已被區域綁定遮蔽");
+    }
+    if(!constructor || !at("(")) { cursor=after_init; constructor=NULL; }
+    Span type=r->name;
     size_t id=locals.count, rid=(size_t)(r-records);
     if(r->owns_text) fprintf(out,"__attribute__((cleanup(drop_%zu))) ",rid);
     fprintf(out,"SeedRecord%zu local_%zu={0};\n",rid,id);
-    if(same(init,type)) {
+    if(constructor==r) {
         Names supplied={0};
         expect("(");
         if(!take(")")) {
@@ -98,10 +111,7 @@ static void record_binding(void) {
             if(contains(&supplied,r->fields.items[j])) continue;
             Span value=r->defaults.items[j];
             if(!value.n) { append(&pending,r->fields.items[j]); continue; }
-            const char *saved=cursor;
-            cursor=value.p;
-            field_value(r,id,j);
-            cursor=saved;
+            field_default(r,id,j);
         }
         free(supplied.items);
         if(pending.count) {
@@ -155,7 +165,7 @@ static void append_record(size_t id,int kind) {
     const char *saved=cursor;
     for(size_t i=0;i<r->fields.count;i++) if(!contains(&supplied,r->fields.items[i])) {
         if(!r->defaults.items[i].n) error("清單元素需要完整初始化");
-        cursor=r->defaults.items[i].p; field_value(r,temp,i);
+        field_default(r,temp,i);
     }
     cursor=saved; free(supplied.items);
     fputs("AUTO_NODE item=node(RECORD,0,SEED_SITE);\n",out);

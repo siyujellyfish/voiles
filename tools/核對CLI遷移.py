@@ -132,6 +132,8 @@ def main():
                     if result[0] != status or result[1] or bool(result[2]) != bool(status):
                         unexpected.append(source.stem)
                 if baseline != candidate_result:
+                    if args.strict:
+                        unexpected.append(source.stem)
                     print(json.dumps(dict(case=source.stem, reference=baseline, candidate=candidate_result),
                                      ensure_ascii=False))
                 identical += baseline == candidate_result
