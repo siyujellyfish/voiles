@@ -18,3 +18,10 @@ verify(Path(sys.argv[1]).resolve(strict=True), [
     ("fn id(v:Optional[float])->Optional[float]{return v}\n"
      "fn main()->int{var x:Optional[float]=id(0.5) if(x!=none){return 42} return 0}", 42),
 ])
+
+verify(Path(sys.argv[1]).resolve(strict=True), [
+    ("fn main()->int{var n:int=40 return n+=2}", 42),
+    ("fn main()->int{var n:int=9223372036854775807 try{return n+=1} "
+     "except EvaluationError{return n-9223372036854775765}}", 42),
+    ("fn main()->int{const n:int=40 return n+=2}", "reject"),
+])

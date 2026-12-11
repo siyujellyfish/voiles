@@ -577,7 +577,7 @@ static inline void term(const char *local) {
     if(element && !strcmp(local,"result")) { list_result(); return; }
     if(rust) { atom(); return; }
     fprintf(out,"int64_t %s; {\n",local);
-    native_product(0);
+    if(strcmp(local,"result") || !compound_return()) native_product(0);
     fprintf(out,"%s = operand_0; }\n",local);
 }
 static inline void additive_term(const char *local) {

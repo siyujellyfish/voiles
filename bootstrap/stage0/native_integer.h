@@ -83,3 +83,23 @@ static void native_sum(unsigned depth) {
                 depth,subtract?"sub":"add",depth,depth+1);
     }
 }
+
+/* Only the return production accepts a compound assignment. */
+static int compound_return(void) {
+    Span target=peek_word();
+    if(host_imported || !target.n) return 0;
+    const char *saved=cursor;
+    cursor=target.p+target.n;
+    space();
+    const char *operation=cursor;
+    if(!take("+=")) { cursor=saved; return 0; }
+    size_t slot=local_index(target);
+    if(!writable_slot(slot) || text_name(target) || decimal_name(target) ||
+       optional_int_name(target) || collection_kind(target) || local_record_type(locals.items[slot]).n)
+        error("加法賦值需要可變 int");
+    fprintf(out,"int64_t previous=local_%zu;\n",slot);
+    native_sum(0);
+    emit_arithmetic_site(operation);
+    fprintf(out,"local_%zu=seed_add(previous,operand_0); operand_0=local_%zu;\n",slot,slot);
+    return 1;
+}
