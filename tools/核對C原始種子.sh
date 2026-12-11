@@ -934,3 +934,38 @@ for body in \
         test -s "$work/err"
     done
 done
+
+# 純值 Optional 函式介面，前向簽章及 none 參數。
+cat > "$work/project/optional-fn-source" <<'SOURCE'
+fn main()->int{
+    var x:Optional[int]=make(42)
+    return use(x)
+}
+fn make(n:int)->Optional[int]{return n}
+fn use(x:Optional[int])->int{if(x!=none){return x} return 0}
+SOURCE
+for main in 'var x:Optional[int]=make(42) return use(x)' 'return use(none)+42' 'return use(42)' 'var x:Optional[int]=make(42) var y:Optional[int]=x x=none return use(y)'; do
+    { printf '%s\n' "fn main()->int{$main}"; sed '1,/^}/d' "$work/project/optional-fn-source"; } > "$work/project/main.voil"
+    "$cli" check "$work/project/main.voil"
+    env -i PATH="$work/bin" "$cli" run "$work/project/main.voil" > "$work/actual"
+    test "$(cat "$work/actual")" = 42
+    for mode in build pack; do
+        rm -f "$work/optional-fn-app"
+        env -i PATH="$work/bin" "$cli" "$mode" "$work/project/main.voil" -o "$work/optional-fn-app"
+        status=0
+        "$work/optional-fn-app" || status=$?
+        test "$status" -eq 42
+    done
+done
+for body in 'return make(42)' 'return use(false)' 'var x:Optional[int,bool]=42 return use(x)' 'var x:Optional[str]="*" return use(x)'; do
+    { printf '%s\n' "fn main()->int{$body}"; sed '1,/^}/d' "$work/project/optional-fn-source"; } > "$work/project/bad.voil"
+    for mode in check run build pack; do
+        rm -f "$work/optional-fn-invalid"
+        set -- "$work/project/bad.voil"
+        case "$mode" in build|pack) set -- "$@" -o "$work/optional-fn-invalid";; esac
+        if env -i PATH="$work/bin" "$cli" "$mode" "$@" > "$work/actual" 2> "$work/err"; then exit 1; fi
+        test ! -e "$work/optional-fn-invalid"
+        test ! -s "$work/actual"
+        test -s "$work/err"
+    done
+done

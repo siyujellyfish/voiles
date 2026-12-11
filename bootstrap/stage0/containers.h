@@ -12,7 +12,7 @@ static int bool_value_kind(int kind) {
 }
 static int optional_value_kind(int kind) { return kind==OPTIONAL_INT_LIST || kind==STR_OPTIONAL_INT_DICT || kind==OPTIONAL_UNION_LIST || kind==STR_OPTIONAL_UNION_DICT; }
 static int nested_kind(int kind) { return kind==3 || kind==4; }
-static int uses_nodes, collection_result;
+static int uses_nodes, collection_result, optional_result;
 static int union_kind(int kind) { return kind==OPTIONAL_UNION_LIST || kind==STR_OPTIONAL_UNION_DICT; }
 static int optional_union_name(Span n) {
     return optional_int_name(n) && declaration_in(&optional_unions,locals.items[local_index(n)]);
@@ -165,9 +165,13 @@ static void collection_key(int kind) {
     }
 }
 /* 初值先求值，再建立或提交節點；none 使用獨立標籤。 */
+static int at_optional_call(void);
+static void optional_call(int mask);
 static void optional_node(int mask) {
     if(take("none")) fputs("AUTO_NODE candidate=node(MISSING,0,SEED_SITE);\n",out);
-    else if(optional_int_name(peek_word())) {
+    else if(at_optional_call()) {
+        fputs("AUTO_NODE candidate=",out); optional_call(mask); fputs(";\n",out);
+    } else if(optional_int_name(peek_word())) {
         Span n=name();
         int source=optional_mask(n);
         if(source&~mask) error("不可縮小 Optional 候選集合");

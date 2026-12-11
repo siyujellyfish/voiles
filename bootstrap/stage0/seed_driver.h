@@ -170,11 +170,11 @@ int main(int argc,char **argv) {
         for(size_t i=0;i<functions.count;i++) {
             if(contains(&list_functions,functions.items[i])) continue;
             SeedSignature *sig=signature_of(functions.items[i]);
-            fputs(sig && collection_type_kind(sig->result)?"static Node *v_":contains(&text_results,functions.items[i])?"static Text *v_":"static int64_t v_",stdout);
+            fputs(sig && node_signature_type(sig->result)?"static Node *v_":contains(&text_results,functions.items[i])?"static Text *v_":"static int64_t v_",stdout);
             fwrite(functions.items[i].p,1,functions.items[i].n,stdout);
             fputs("(SeedMachine *, unsigned",stdout);
             if(sig) for(size_t j=0;j<sig->types.count;j++)
-                fputs(collection_type_kind(sig->types.items[j])?", Node *":is(sig->types.items[j],"str")?", Text *":", int64_t",stdout);
+                fputs(node_signature_type(sig->types.items[j])?", Node *":is(sig->types.items[j],"str")?", Text *":", int64_t",stdout);
             if(contains(&decimal_functions,functions.items[i])) fputs(", int64_t, int64_t",stdout);
             for(size_t j=0;j<unary_functions.count;j++) if(same(unary_functions.items[j],functions.items[i])) {
                 SeedRecord *r=record_type(parameter_types.items[j]);
