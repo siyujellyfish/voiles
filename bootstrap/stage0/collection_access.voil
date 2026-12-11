@@ -5,6 +5,7 @@ fn main()->int{
     const access:int = host.collection_fact("access")
     if(access != 0){
         if(host.collection_fact("selected") != 0 or host.collection_fact("borrowed") != 0){return 2}
+        if(access == 2 and host.collection_fact("outside_move_scope") != 0){return 4}
         if(access == 1 and host.collection_fact("writable") == 0){return 3}
     }
     return 0

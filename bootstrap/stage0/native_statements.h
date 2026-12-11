@@ -167,7 +167,7 @@ static int native_try(void) {
     fputs("{\n",out);
     set_handler(handler);
     Names entry=copy_pending();
-    int body_returns=flow_block();
+    int body_returns=collection_scope_block(locals.count);
     Names normal=copy_pending(); restore_pending(entry);
     set_handler(outer);
     expect("except");
@@ -187,7 +187,7 @@ static int native_try(void) {
         fprintf(out,"AUTO_TEXT local_%zu=text(fault_message(),strlen(fault_message()),SEED_SITE);\n",base);
     }
     fputs("fault_site=NULL;\n",out);
-    int handler_returns=flow_block();
+    int handler_returns=collection_scope_block(base);
     merge_pending(normal,body_returns,handler_returns);
     locals.count=base;
     fprintf(out,"} done_%u: ; }\n",handler);
@@ -447,7 +447,7 @@ static void native_loop(void) {
     size_t expired=invalid_aliases.count;
     loop_continues[loop_depth++]=0;
     Names initial=copy_pending();
-    int exits=flow_block();
+    int exits=collection_scope_block(base);
     restore_pending(initial);
     --loop_depth;
     if(!exits || loop_continues[loop_depth]) {
