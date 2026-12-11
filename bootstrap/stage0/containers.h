@@ -286,7 +286,21 @@ static int at_collection_binding(void) {
     return found;
 }
 
+static void declaration_move(int kind,const char *declaration) {
+    Span source_name=name();
+    if(public_cli && !single_source_io && collection_kind(source_name)) {
+        Span binding=locals.items[local_index(source_name)];
+        if(declaration_in(&selections,binding) || declaration_in(&borrowed_nodes,binding)) {
+            cursor=declaration;
+            error("靜態錯誤: 容器需要具型別常值或有效的整筆移動來源");
+        }
+    }
+    node_move(source_name,kind);
+}
+
 static void collection_binding(void) {
+    space();
+    const char *declaration=cursor;
     int mutable=take("var");
     if(!mutable) expect("const");
     Span n=name();
@@ -299,7 +313,7 @@ static void collection_binding(void) {
         expect("="); fprintf(out,"AUTO_NODE local_%zu=",locals.count);
         if(take("[")) { expect("]"); fputs("node(LIST,0,SEED_SITE)",out); }
         else if(at_collection_call()) collection_call(record_kind);
-        else node_move(name(),record_kind);
+        else declaration_move(record_kind,declaration);
         fputs(";\n",out); append(&locals,n); register_collection(n,record_kind);
         if(mutable) append(&mutable_slots,n);
         return;
@@ -349,7 +363,7 @@ static void collection_binding(void) {
     } else {
         if(kind==1 && standard_call_ahead()==STANDARD_BYTES) emit_standard(name());
         else if(at_collection_call()) collection_call(kind);
-        else node_move(name(),kind);
+        else declaration_move(kind,declaration);
         fputs(";\n",out);
     }
     append(&locals,n);
