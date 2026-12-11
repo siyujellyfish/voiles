@@ -21,7 +21,7 @@ static Span local_record_type(Span declaration) {
     return (Span){0};
 }
 static size_t local_index(Span n) {
-    for(size_t i=0;i<locals.count;i++) if(same(locals.items[i],n)) return i;
+    for(size_t i=locals.count;i>0;i--) if(same(locals.items[i-1],n)) return i-1;
     error("未知或未初始化的區域名稱"); return 0;
 }
 static void require_live_record(Span declaration) {

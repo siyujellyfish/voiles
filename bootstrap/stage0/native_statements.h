@@ -197,9 +197,48 @@ static int native_try(void) {
    證明不流入任意運算、函式呼叫、重新賦值或下一個陳述。 */
 static Span optional_return_proof, optional_present_proof;
 static int optional_return_type;
+static Span flag_name, flag_value;
+static const char *flag_consumer;
+static int flag_present;
+static int optional_flag_binding(void) {
+    const char *saved=cursor;
+    if(!take("const")) return 0;
+    Span flag=name();
+    if(!take(":") || !take("bool") || !take("=")) goto skip;
+    Span value=peek_word();
+    if(!optional_int_name(value)) goto skip;
+    (void)name();
+    int unequal=take("!=");
+    if(!unequal && !take("==")) goto skip;
+    if(!take("none")) goto skip;
+    size_t slot=local_index(value);
+    if(declaration_in(&moved_nodes,locals.items[slot])) error("Optional 已移交");
+    if(bool_name(flag) || contains(&locals,flag)) error("重複名稱");
+    append(&bool_consts,flag);
+    fputs("_Bool b_",out); write_span(flag);
+    fprintf(out,"=local_%zu->tag%sMISSING;\n",slot,unequal?"!=":"==");
+    flag_consumer=NULL;
+    if(at("if")) {
+        const char *end=cursor;
+        expect("if"); expect("("); flag_consumer=cursor; cursor=end;
+        flag_name=flag; flag_value=locals.items[slot]; flag_present=unequal;
+    }
+    return 1;
+skip:
+    cursor=saved; return 0;
+}
 static Span optional_condition(int *present) {
     if(rust || host_imported) return (Span){0};
     const char *saved=cursor;
+    if(cursor==flag_consumer) {
+        flag_consumer=NULL;
+        int inverted=take("not");
+        if(same(peek_word(),flag_name)) {
+            (void)name();
+            if(at(")")) { *present=flag_present!=inverted; return flag_value; }
+        }
+        cursor=saved;
+    }
     int negate=take("not");
     if(negate && !take("(")) goto no_match;
     Span n=peek_word();
@@ -228,6 +267,21 @@ no_match:
     return (Span){0};
 }
 
+/* A direct decimal comparison consumes the non-missing proof before entering either arm. */
+static int decimal_optional_comparison(Span proof) {
+    if(!proof.n || optional_mask(proof)!=8 || !same(peek_word(),proof)) return 0;
+    const char *saved=cursor;
+    (void)name();
+    if(!take("!=")) { cursor=saved; return 0; }
+    space();
+    if(!digit(*cursor)) { cursor=saved; return 0; }
+    uses_decimal=1;
+    fprintf(out,"int done=0,part=decimal_unequal(local_%zu->number,",local_index(proof));
+    decimal_literal();
+    fputs(");\n",out);
+    return 1;
+}
+
 static int flow_if(void) {
     expect("if"); expect("(");
     fputs("{\n",out);
@@ -236,7 +290,7 @@ static int flow_if(void) {
     if(optional.n) {
         if(present>=2) fprintf(out,"int done=0,part=local_%zu->tag==%s;\n",local_index(optional),present==2?"INTEGER":present==3?"BOOLEAN":"STRING");
         else fprintf(out,"int done=0,part=local_%zu->tag%sMISSING;\n",local_index(optional),present?"!=":"==");
-    } else boolean_expression();
+    } else if(!decimal_optional_comparison(optional_present_proof)) boolean_expression();
     expect(")");
     fputs("if(done || part){\n",out);
     optional_present_proof=(Span){0};
@@ -255,7 +309,10 @@ static int flow_if(void) {
             int mask=optional_mask(optional);
             if(mask==1 || mask==4 || mask==8) { optional_return_proof=optional; optional_return_type=mask; }
         }
-        else_exits=flow_block();
+        if(at("if") && present>=2) {
+            optional_present_proof=optional;
+            else_exits=flow_if();
+        } else else_exits=flow_block();
     }
     fputs("} }\n",out);
     merge_pending(then_pending,then_exits,else_exits);
@@ -396,6 +453,7 @@ static void native_loop(void) {
 }
 
 static void native_simple(void) {
+    if(optional_flag_binding()) return;
     if(at("match")) native_match();
     else if(at_none_call()) { emit_none_call(); fputs(";\n",out); }
     else if(delayed_declaration()) declare_delayed();

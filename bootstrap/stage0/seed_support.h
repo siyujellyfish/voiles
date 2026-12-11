@@ -249,7 +249,7 @@ static inline int at(const char *token) { return starts(token); }
 static int seed_returns_bool;
 #include "decimal_input.h"
 /* Optional[int] 的宣告身分與普通整數分開，不得由 C 隱含轉型。 */
-static Names optional_ints, optional_unions, optional_strings, optional_decimals;
+static Names optional_ints, optional_strings, optional_decimals;
 static int optional_int_name(Span n) {
     if(!contains(&locals,n)) return 0;
     Span declaration=locals.items[local_index(n)];

@@ -209,8 +209,8 @@ int main(int argc,char **argv) {
     for(size_t i=0;i<signature_count;i++) {
         free(signatures[i].names.items); free(signatures[i].types.items);
     }
-    for(int kind=BOOL_LIST;kind<=STR_OPTIONAL_UNION_DICT;kind++) free(scalar_collections[kind].items);
-    free(optional_ints.items); free(optional_unions.items); free(optional_strings.items); free(optional_decimals.items);
+    for(int kind=BOOL_LIST;kind<=STR_OPTIONAL_ALL_DICT;kind++) free(scalar_collections[kind].items);
+    free(optional_ints.items); free(optional_integer_values.items); free(optional_boolean_values.items); free(optional_strings.items); free(optional_decimals.items);
     free(integer_lists.items); free(text_dicts.items); free(nested_lists.items); free(nested_dicts.items); free(borrowed_nodes.items); free(moved_nodes.items); free(selections.items);
     free(signatures); free(multi_parameters.items);
     free(text_results.items); free(parameters.items); free(consuming.items);
