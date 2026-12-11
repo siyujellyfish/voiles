@@ -76,6 +76,7 @@ int main(int argc,char **argv) {
     rust=!strcmp(argv[1],"emit-rust");
     out=tmpfile(); if(!out) {perror("tmpfile");return 1;}
     int entry=!rust && !digits && parse_imported_entry();
+    if(!entry && !rust) read_shared_integers();
     if(!entry && !rust && at("share")) {
         uses_text=1;
         while(take("share")) {
@@ -204,7 +205,7 @@ int main(int argc,char **argv) {
     int failed=fflush(stdout)!=0;
     release_record_types();
     free(imported_symbols.items); free(imported_aliases.items);
-    free(mutable_slots.items);
+    free(mutable_slots.items); free(shared_ints.items);
     for(size_t i=0;i<signature_count;i++) {
         free(signatures[i].names.items); free(signatures[i].types.items);
     }

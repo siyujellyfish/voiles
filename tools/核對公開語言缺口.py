@@ -68,8 +68,23 @@ def verify_match():
         ("match(1){ case true{ return 1 } }\nreturn 0","reject"),
     ]])
 
+def verify_shared():
+    counter = "share i:int = 40\nfn next()->int{ return i+=1 }"
+    verify(cli, [
+        ("import counter\n" + main("const first:int = counter.next()\nreturn counter.i + counter.next() - first"),42),
+        ("import counter\n" + main("match(counter.next()){ case 0{ return 0 } case 41{ return counter.i + 1 } case _{ return 0 } }"),42),
+        ("import i from counter as number\n" + main("return number+=1"),"reject"),
+    ], {"counter.voil": counter})
+
+    verify(cli, [
+        ("share start:int = -0x8000000000000000\n" + main("return start + 9223372036854775807 + 43"),42),
+        ("share start:int = -9223372036854775809\n" + main("return start"),"reject"),
+        ("import float\n" + main("const x:float = float.nan()\nreturn 0"),"reject"),
+    ], {"float.voil":"fn marker()->int{ return 42 }"})
+
 if sys.argv[2:] == ["--initialization-and-signatures"]:
     verify_match()
+    verify_shared()
     raise SystemExit(0)
 
 verify(cli, [(main("if(" + condition + "){ return 42 } else { return 0 }"), expected)
@@ -124,15 +139,4 @@ verify(cli, [(program + main(body), expected) for body, expected in [
 
 verify_match()
 
-counter = "share i:int = 40\nfn next()->int{ return i+=1 }"
-verify(cli, [
-    ("import counter\n" + main("const first:int = counter.next()\nreturn counter.i + counter.next() - first"),42),
-    ("import counter\n" + main("match(counter.next()){ case 0{ return 0 } case 41{ return counter.i + 1 } case _{ return 0 } }"),42),
-    ("import i from counter as number\n" + main("return number+=1"),"reject"),
-], {"counter.voil": counter})
-
-verify(cli, [
-    ("share start:int = -0x8000000000000000\n" + main("return start + 9223372036854775807 + 43"),42),
-    ("share start:int = -9223372036854775809\n" + main("return start"),"reject"),
-    ("import float\n" + main("const x:float = float.nan()\nreturn 0"),"reject"),
-], {"float.voil":"fn marker()->int{ return 42 }"})
+verify_shared()

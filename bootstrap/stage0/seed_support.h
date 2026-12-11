@@ -12,6 +12,9 @@ static int rust, host_imported;
 static FILE *out;
 static Names functions, calls, locals, mutable_slots;
 static Span pending_local;
+static Names shared_ints;
+static Span qualified_module;
+static int reading_imported_entry, qualified_call;
 static unsigned nesting;
 static struct { size_t ints, vars, constants, moves, text_moves, expired, node_moves; } scope_base[192];
 
@@ -290,6 +293,9 @@ static inline void local_value(Span n) {
             return;
         }
     }
+    if(!reading_imported_entry && contains(&shared_ints,n)) {
+        fputs("shared_",out); write_span(n); return;
+    }
     error("未知或未初始化的區域名稱");
 }
 static inline int at_record_binding(void) {
@@ -378,7 +384,8 @@ static size_t imported_count;
 static Names async_functions, awaited_calls, immediate_calls;
 #include "arguments.h"
 static inline void checked_call(Span target,int boolean,int awaited) {
-    if(imported_count) {
+    int qualified=qualified_call; qualified_call=0;
+    if(imported_count && !qualified) {
         size_t slot=0;
         while(slot<imported_aliases.count && !same(target,imported_aliases.items[slot])) ++slot;
         if(slot<imported_aliases.count) target=imported_symbols.items[slot];
@@ -463,7 +470,19 @@ static inline void atom(void) {
     space();
     if(digit(*cursor)) { integer_literal(); return; }
     Span n=name();
-    if(!rust && (is(n,"len") || is(n,"stdout")) && starts("(") && uses_text) {
+    if(qualified_module.n && same(n,qualified_module) && take(".")) {
+        Span symbol=name();
+        if(symbol.p[0]=='_') error("私有模組成員");
+        if(at("(")) {
+            size_t i=0;
+            while(i<imported_count && !same(functions.items[i],symbol)) ++i;
+            if(i==imported_count || contains(&text_results,symbol)) error("需要模組整數函式");
+            qualified_call=1; scalar_call(symbol,0);
+        } else {
+            if(!contains(&shared_ints,symbol)) error("未知共享整數");
+            fputs("shared_",out); write_span(symbol);
+        }
+    } else if(!rust && (is(n,"len") || is(n,"stdout")) && starts("(") && uses_text) {
         expect("(");
         Span value=name();
         if(is(n,"len") && collection_kind(value)) {

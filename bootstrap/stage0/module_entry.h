@@ -1,6 +1,20 @@
 /* A single sibling module stays alive until all source spans are released. */
 static char *module_data;
 
+static void read_shared_integers(void) {
+    while(at("share")) {
+        const char *saved=cursor;
+        expect("share"); Span n=name(); expect(":");
+        if(!take("int")) { cursor=saved; break; }
+        if(contains(&shared_ints,n)) error("重複共享整數");
+        expect("="); int64_t value=case_integer();
+        fputs("static int64_t shared_",out); write_span(n);
+        if(value==INT64_MIN) fputs("=INT64_MIN;\n",out);
+        else fprintf(out,"=INT64_C(%" PRId64 ");\n",value);
+        append(&shared_ints,n);
+    }
+}
+
 static void entry_reference(Span expected) {
     if(!same(name(),expected)) error("名稱或型別不符");
 }
@@ -148,6 +162,7 @@ static int parse_imported_entry(void) {
     file=path;
     source=cursor=module_data=load(path);
     if(at("import")) error("種子只支援單層匯入");
+    read_shared_integers();
     scan_scalar_signatures();
     parse_program();
     if(contains(&functions,(Span){"main",4})) error("匯入模組不可包含 main");
@@ -167,7 +182,12 @@ static int parse_imported_entry(void) {
     source=entry_source;
     cursor=body;
     free(path);
+    reading_imported_entry=1;
     if(imported_symbols.count) return 0;
+    if(shared_ints.count) {
+        qualified_module=module; imported_count=functions.count;
+        return 0;
+    }
     entry_main(module);
     return 1;
 }
