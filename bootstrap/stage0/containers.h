@@ -17,13 +17,33 @@ static int union_kind(int kind) { return kind==OPTIONAL_UNION_LIST || kind==STR_
 static int optional_union_name(Span n) {
     return optional_int_name(n) && declaration_in(&optional_unions,locals.items[local_index(n)]);
 }
-/* 候選集合目前僅限 int 或 int,bool；不接受重複候選。 */
+/* 候選遮罩以宣告身分保存；資源候選不得透過純值複本路徑。 */
+static int optional_mask(Span n) {
+    if(!optional_int_name(n)) return 0;
+    Span d=locals.items[local_index(n)];
+    if(declaration_in(&optional_decimals,d)) return 8;
+    if(declaration_in(&optional_strings,d)) return optional_union_name(n)?5:4;
+    return optional_union_name(n)?3:1;
+}
+static void register_optional(Span n,int mask) {
+    append(&optional_ints,n);
+    if(mask==3 || mask==5) append(&optional_unions,n);
+    if(mask&4) append(&optional_strings,n);
+    if(mask&8) append(&optional_decimals,n);
+}
+
 static int scan_optional_candidates(void) {
     const char *saved=cursor;
-    if(take("[") && take("int")) {
-        int both=take(",");
-        if((!both || take("bool")) && take("]")) return both?3:1;
+    int mask=0;
+    if(take("[")) {
+        do {
+            int bit=take("int")?1:take("bool")?2:take("str")?4:take("float")?8:0;
+            if(!bit || (mask&bit)) goto fail;
+            mask|=bit;
+        } while(take(","));
+        if(take("]") && (mask==1 || mask==3 || mask==4 || mask==5 || mask==8)) return mask;
     }
+fail:
     cursor=saved;
     return 0;
 }
@@ -54,7 +74,7 @@ static int scan_collection_type(void) {
     if(optional) {
         if(nested || (dict && key!=1)) goto fail;
         optional=scan_optional_candidates();
-        if(!optional) goto fail;
+        if(optional!=1 && optional!=3) goto fail;
     } else {
         boolean=take("bool");
         if(!boolean && !take("int")) goto fail;
@@ -145,16 +165,23 @@ static void collection_key(int kind) {
     }
 }
 /* 初值先求值，再建立或提交節點；none 使用獨立標籤。 */
-static void optional_node(int both) {
+static void optional_node(int mask) {
     if(take("none")) fputs("AUTO_NODE candidate=node(MISSING,0,SEED_SITE);\n",out);
     else if(optional_int_name(peek_word())) {
         Span n=name();
-        if(optional_union_name(n) && !both) error("不可縮小 Optional 候選集合");
+        int source=optional_mask(n);
+        if(source&~mask) error("不可縮小 Optional 候選集合");
+        if(source&4) error("資源 Optional 複製尚未移植");
         fprintf(out,"AUTO_NODE candidate=keep(local_%zu);\n",local_index(n));
-    } else if(both && (at("true") || at("false") || bool_name(peek_word()))) {
+    } else if((mask&4) && at("\"")) {
+        fputs("AUTO_NODE candidate=text_node(",out); text_literal(0); fputs(",SEED_SITE);\n",out);
+    } else if((mask&8) && decimal_operand()) {
+        fputs("AUTO_NODE candidate=node(DECIMAL,",out); decimal_expression(); fputs(",SEED_SITE);\n",out);
+    } else if((mask&2) && (at("true") || at("false") || bool_name(peek_word()))) {
         fputs("int64_t value=",out); emit_bool_value(); fputs(";\n",out);
         fputs("AUTO_NODE candidate=node(BOOLEAN,value,SEED_SITE);\n",out);
     } else {
+        if(!(mask&1)) error("Optional 候選型別不符");
         native_sum(0);
         fputs("AUTO_NODE candidate=node(INTEGER,operand_0,SEED_SITE);\n",out);
     }
@@ -180,10 +207,9 @@ static void optional_binding(void) {
     uses_nodes=uses_text=1;
     size_t id=locals.count;
     fprintf(out,"AUTO_NODE local_%zu=NULL; {\n",id);
-    optional_node(mask==3);
+    optional_node(mask);
     fprintf(out,"put_node(&local_%zu,move_node(&candidate)); }\n",id);
-    append(&locals,n); append(&optional_ints,n);
-    if(mask==3) append(&optional_unions,n);
+    append(&locals,n); register_optional(n,mask);
     if(mutable) append(&mutable_slots,n);
 }
 
@@ -194,7 +220,7 @@ static void collection_insert(size_t id,int kind,int literal) {
         expect(literal?":":",");
     }
     if(optional_value_kind(kind)) {
-        optional_node(union_kind(kind));
+        optional_node(union_kind(kind)?3:1);
         if(dict_kind(kind)) fprintf(out,"set_key(local_%zu,0,take(&key),move_node(&candidate),SEED_SITE); }\n",id);
         else fprintf(out,"add_item(local_%zu,NULL,move_node(&candidate),SEED_SITE); }\n",id);
         return;
@@ -239,7 +265,7 @@ static void collection_binding(void) {
     if(optional) {
         if(nested || (dict && key_type!=1)) error("Optional 容器型別尚未移植");
         optional=scan_optional_candidates();
-        if(!optional) error("未支援 Optional 候選集合");
+        if(optional!=1 && optional!=3) error("未支援 Optional 容器候選集合");
     } else {
         boolean=take("bool");
         if(!boolean) expect("int");

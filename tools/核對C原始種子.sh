@@ -899,3 +899,38 @@ for body in \
         test -s "$work/err"
     done
 done
+
+# 資源候選採保守唯讀子集，拒絕隱含複製與未縮限讀取。
+for body in \
+    'const x:Optional[str,int]="*" if(x!=none){if(x is str){return x[0][0]}} return 0' \
+    'const x:Optional[str]="*" if(x!=none){return x[0][0]} return 0' \
+    'var x:Optional[float]=0.1+0.2 if(x!=none){return 42} return 0'; do
+    printf '%s\n' "fn main()->int{$body}" > "$work/project/main.voil"
+    "$cli" check "$work/project/main.voil"
+    env -i PATH="$work/bin" "$cli" run "$work/project/main.voil" > "$work/actual"
+    test "$(cat "$work/actual")" = 42
+    for mode in build pack; do
+        rm -f "$work/optional-resource-app"
+        env -i PATH="$work/bin" "$cli" "$mode" "$work/project/main.voil" -o "$work/optional-resource-app"
+        status=0
+        "$work/optional-resource-app" || status=$?
+        test "$status" -eq 42
+    done
+done
+for body in \
+    'const x:Optional[str]="*" return x[0][0]' \
+    'const x:Optional[str]="*" if(x!=none){return x} return 0' \
+    'var x:Optional[float]=0.3 if(x!=none){return x} return 0' \
+    'var x:Optional[str]=42 return 0' \
+    'var x:Optional[float]=42 return 0'; do
+    printf '%s\n' "fn main()->int{$body}" > "$work/project/bad.voil"
+    for mode in check run build pack; do
+        rm -f "$work/optional-resource-invalid"
+        set -- "$work/project/bad.voil"
+        case "$mode" in build|pack) set -- "$@" -o "$work/optional-resource-invalid";; esac
+        if env -i PATH="$work/bin" "$cli" "$mode" "$@" > "$work/actual" 2> "$work/err"; then exit 1; fi
+        test ! -e "$work/optional-resource-invalid"
+        test ! -s "$work/actual"
+        test -s "$work/err"
+    done
+done
