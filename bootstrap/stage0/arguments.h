@@ -24,22 +24,31 @@ static void skip_block(void);
 static int scan_scalar_header(void) {
     const char *saved=cursor;
     SeedSignature sig={.function=name(),.scalar=1};
-    if(!take("(") || at(")")) goto skip;
+    if(!take("(")) goto skip;
     do {
         if(at(")")) break;
         Span n=name(), kind;
         if(!take(":")) goto skip;
         if(take("int")) kind=(Span){"int",3};
         else if(take("bool")) kind=(Span){"bool",4};
-        else goto skip;
+        else {
+            int k=scan_collection_type();
+            if(!k) goto skip;
+            kind=(Span){collection_types[k],strlen(collection_types[k])};
+        }
         if(contains(&sig.names,n)) error("重複形參");
         append(&sig.names,n);
         append(&sig.types,kind);
     } while(take(","));
-    if(!sig.names.count || !take(")") || !take("->")) goto skip;
+    if(!take(")") || !take("->")) goto skip;
     if(take("int")) sig.result=(Span){"int",3};
     else if(take("bool")) sig.result=(Span){"bool",4};
-    else goto skip;
+    else {
+        int k=scan_collection_type();
+        if(!k) goto skip;
+        sig.result=(Span){collection_types[k],strlen(collection_types[k])};
+    }
+    if(!sig.names.count && !collection_type_kind(sig.result)) goto skip;
     if(!at("{")) goto skip;
     if(signature_of(sig.function)) error("重複函式");
     SeedSignature *next=realloc(signatures,(signature_count+1)*sizeof *next);
@@ -90,7 +99,11 @@ static void scalar_declaration(SeedSignature *sig,int asynchronous) {
             expect("bool");
             append(&bool_consts,n);
         } else {
-            expect("int");
+            int kind=collection_type_kind(sig->types.items[i]);
+            if(kind) {
+                if(asynchronous || scan_collection_type()!=kind) error("容器形參型別不符或跨等待");
+                register_collection(n,kind);
+            } else expect("int");
             append(&locals,n);
         }
     }
@@ -101,16 +114,26 @@ static void scalar_declaration(SeedSignature *sig,int asynchronous) {
         if(asynchronous) error("種子僅支援整數等待結果");
         expect("bool");
         append(&seed_bool_functions,sig->function);
+    } else if((collection_result=collection_type_kind(sig->result))) {
+        if(asynchronous || scan_collection_type()!=collection_result) error("容器返回型別不符或跨等待");
+        uses_nodes=uses_text=1;
     } else expect("int");
-    fputs("static int64_t v_",out); write_span(sig->function);
+    fputs(collection_result?"static Node *v_":"static int64_t v_",out); write_span(sig->function);
     fputs("(SeedMachine *s, unsigned depth",out);
     size_t slot=0;
     for(size_t i=0;i<sig->names.count;i++) {
         if(is(sig->types.items[i],"bool")) {
             fputs(", int64_t b_",out); write_span(sig->names.items[i]);
-        } else fprintf(out,", int64_t local_%zu",slot++);
+        } else if(collection_type_kind(sig->types.items[i])) fprintf(out,", Node *argument_%zu",slot++);
+        else fprintf(out,", int64_t local_%zu",slot++);
     }
     fputs(") {\nseed_enter(s, depth);\n",out);
+    slot=0;
+    for(size_t i=0;i<sig->names.count;i++) {
+        if(is(sig->types.items[i],"bool")) continue;
+        if(collection_type_kind(sig->types.items[i])) fprintf(out,"AUTO_NODE local_%zu=argument_%zu;\n",slot,slot);
+        ++slot;
+    }
 }
 
 static void multi_signature(Span n,Span parameter,Span type) {
@@ -183,7 +206,16 @@ static void multi_call(SeedSignature *sig) {
         } else if(named) error("具名引數之後需要參數名稱");
         if(contains(&given,sig->names.items[slot])) error("重複具名引數");
         append(&given,sig->names.items[slot]);
-        if(is(sig->types.items[slot],"str")) {
+        int kind=collection_type_kind(sig->types.items[slot]);
+        if(kind) {
+            Span n=name();
+            size_t id=collection_slot(n,2);
+            if(collection_kind(n)!=kind) error("容器實參型別不符");
+            expect("."); expect("move"); expect("("); expect(")");
+            append(&moved_nodes,locals.items[id]);
+            /* 先核對並求完全部引數，再真正移交所有權。 */
+            fprintf(out,"Node **arg_%zu=&local_%zu;\n",slot,id);
+        } else if(is(sig->types.items[slot],"str")) {
             fprintf(out,"AUTO_TEXT arg_%zu=",slot);
             Span n=peek_word();
             if(n.n && text_name(n)) {
@@ -216,8 +248,29 @@ static void multi_call(SeedSignature *sig) {
     expect(")");
     fputs("v_",out); write_span(sig->function); fputs("(s,depth+1",out);
     for(size_t i=0;i<sig->types.count;i++)
-        fprintf(out,is(sig->types.items[i],"str")?",take(&arg_%zu)":",arg_%zu",i);
+        fprintf(out,collection_type_kind(sig->types.items[i])?",move_node(arg_%zu)":is(sig->types.items[i],"str")?",take(&arg_%zu)":",arg_%zu",i);
     fputs("); })",out);
     free(given.items); free(borrowed.items);
     --call_depth;
+}
+
+/* 容器結果不能經純量入口隱含轉型。 */
+static int at_collection_call(void) {
+    Span n=peek_word();
+    const char *saved=cursor;
+    cursor=n.p+n.n;
+    int found=n.n && at("(");
+    cursor=saved;
+    return found;
+}
+static void collection_call(int kind) {
+    Span target=name();
+    SeedSignature *sig=signature_of(target);
+    if(!sig || collection_type_kind(sig->result)!=kind || imported_count)
+        error("需要同型容器結果函式");
+    append(&immediate_calls,target);
+    expect("(");
+    fputs("SEED_CHECK(",out);
+    multi_call(sig);
+    fputs(")",out);
 }

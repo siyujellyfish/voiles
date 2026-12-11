@@ -12,7 +12,51 @@ static int bool_value_kind(int kind) {
 }
 static int optional_value_kind(int kind) { return kind==OPTIONAL_INT_LIST || kind==STR_OPTIONAL_INT_DICT; }
 static int nested_kind(int kind) { return kind==3 || kind==4; }
-static int uses_nodes;
+static int uses_nodes, collection_result;
+static const char *const collection_types[]={
+    "", "list[int]", "dict{str,int}", "list[list[int]]", "dict{str,list[int]}",
+    "list[bool]", "dict{bool,bool}", "dict{int,int}", "dict{int,bool}",
+    "dict{bool,int}", "dict{str,bool}", "list[Optional[int]]", "dict{str,Optional[int]}"
+};
+static int collection_type_kind(Span type) {
+    for(int k=1;k<=STR_OPTIONAL_INT_DICT;k++) if(is(type,collection_types[k])) return k;
+    return 0;
+}
+/* 前置簽章掃描不能吞掉掃描器專用 list[Record] ABI。 */
+static int scan_collection_type(void) {
+    const char *saved=cursor;
+    int dict=take("dict"), key=0, nested=0, optional=0, boolean=0;
+    if(dict) {
+        if(!take("{")) goto fail;
+        if(take("str")) key=1;
+        else if(take("int")) key=2;
+        else if(take("bool")) key=3;
+        else goto fail;
+        if(!take(",")) goto fail;
+    } else if(!take("list") || !take("[")) goto fail;
+    nested=take("list");
+    if(nested && !take("[")) goto fail;
+    optional=take("Optional");
+    if(optional) {
+        if(nested || (dict && key!=1) || !take("[") || !take("int") || !take("]")) goto fail;
+    } else {
+        boolean=take("bool");
+        if(!boolean && !take("int")) goto fail;
+    }
+    if(nested && (boolean || (dict && key!=1) || !take("]"))) goto fail;
+    if(!take(dict?"}":"]")) goto fail;
+    return optional?(dict?STR_OPTIONAL_INT_DICT:OPTIONAL_INT_LIST):nested?(dict?4:3):!dict?(boolean?BOOL_LIST:1):
+           key==1?(boolean?STR_BOOL_DICT:2):key==2?(boolean?INT_BOOL_DICT:INT_INT_DICT):(boolean?BOOL_BOOL_DICT:BOOL_INT_DICT);
+fail:
+    cursor=saved;
+    return 0;
+}
+static void register_collection(Span n,int kind) {
+    append(kind>=BOOL_LIST?&scalar_collections[kind]:kind==1?&integer_lists:kind==2?&text_dicts:kind==3?&nested_lists:&nested_dicts,n);
+    uses_nodes=uses_text=1;
+}
+static int at_collection_call(void);
+static void collection_call(int kind);
 
 static int collection_kind(Span n) {
     if(!contains(&locals,n)) return 0;
@@ -196,11 +240,12 @@ static void collection_binding(void) {
             expect(dict?"}":"]");
         }
     } else {
-        node_move(name(),kind);
+        if(at_collection_call()) collection_call(kind);
+        else node_move(name(),kind);
         fputs(";\n",out);
     }
     append(&locals,n);
-    append(kind>=BOOL_LIST?&scalar_collections[kind]:nested?(dict?&nested_dicts:&nested_lists):(dict?&text_dicts:&integer_lists),n);
+    register_collection(n,kind);
     if(mutable) append(&mutable_slots,n);
 }
 
