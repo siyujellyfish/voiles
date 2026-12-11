@@ -811,10 +811,14 @@ s.enter(depth)?;
 if s.at_end()? != 0i64 {
 Ok(0i64)
 } else {
+if s.at("var")?.checked_add(s.at("const")?).ok_or(Fault::Overflow)? != 0i64 {
+Ok(s.native_action("single_global")?.checked_add(v_native_declarations(s, depth + 1)?).ok_or(Fault::Overflow)?)
+} else {
 if s.at("struct")? != 0i64 {
 Ok(s.native_action("record")?.checked_add(v_native_declarations(s, depth + 1)?).ok_or(Fault::Overflow)?)
 } else {
 Ok(s.native_action("function")?.checked_add(v_native_body(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.native_action("end")?).ok_or(Fault::Overflow)?.checked_add(v_native_declarations(s, depth + 1)?).ok_or(Fault::Overflow)?)
+}
 }
 }
 }

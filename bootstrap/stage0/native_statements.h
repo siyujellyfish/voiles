@@ -34,7 +34,8 @@ static void skip_block(void) {
 static int has_continuation(void) {
     const char *saved=cursor;
     skip_block();
-    if(take("else") || take("except")) skip_block();
+    while(take("else")) skip_block();
+    if(take("except")) skip_block();
     int more=!at("}");
     cursor=saved;
     return more;
@@ -130,7 +131,7 @@ static void native_assignment(void) {
         decimal_expression();
         fputs(";\n",out);
     } else {
-        expect("=");
+        expect("="); single_expression("assign");
         fputs("{\n",out);
         native_sum(0);
         fprintf(out,"local_%zu=operand_0; }\n",id);
@@ -275,7 +276,7 @@ static int decimal_optional_comparison(Span proof) {
 
 static int flow_if(void) {
     statement_site(); condition_site=last_emitted_site;
-    expect("if"); expect("(");
+    expect("if"); expect("("); single_expression("condition");
     fputs("{\n",out);
     int present=0;
     Span optional=optional_condition(&present);
@@ -301,8 +302,8 @@ static int flow_if(void) {
             int mask=optional_mask(optional);
             if(mask==1 || mask==4 || mask==8) { optional_return_proof=optional; optional_return_type=mask; }
         }
-        if(at("if") && present>=2) {
-            optional_present_proof=optional;
+        if(at("if")) {
+            if(present>=2) optional_present_proof=optional;
             else_exits=flow_if();
         } else else_exits=flow_block();
     }

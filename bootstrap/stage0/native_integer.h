@@ -19,6 +19,18 @@ static void native_factor(unsigned depth) {
     if(depth>=128) error("整數運算巢狀過深");
     space(); const char *position=cursor;
     if(take("-")) {
+#ifdef VOILES_SEED_DIGITS
+        if(public_cli && !tokens) {
+            space();
+            const char *saved=cursor;
+            if(digit(*cursor) && public_integer_magnitude((uint64_t)INT64_MAX+1)==(uint64_t)INT64_MAX+1) {
+                if(at("**")) error("冪次底數超出整數上限");
+                fprintf(out,"int64_t operand_%u = INT64_MIN;\n",depth);
+                return;
+            }
+            cursor=saved;
+        }
+#endif
         if(take("9223372036854775808")) {
             if(at("**")) error("冪次底數超出整數上限");
             fprintf(out,"int64_t operand_%u = INT64_MIN;\n",depth);

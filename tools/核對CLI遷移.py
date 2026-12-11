@@ -120,6 +120,23 @@ def main():
             if (not cur["preserved"] or cur["command"][0] is None or
                     (cur["command"][0] != 0 and cur["created"])):
                 unexpected.append(name)
+        fixtures = Path(__file__).resolve().parents[1] / "tests/fixtures/voiles"
+        identical = 0
+        total = 0
+        for prefix, count, status in (("正", 19, 0), ("反", 30, 1)):
+            for number in range(1, count + 1):
+                source = fixtures / f"P01-{prefix}{number:02d}.voil"
+                baseline = invoke([reference, source], fixtures, env)
+                candidate_result = invoke([candidate, source], fixtures, env)
+                for result in (baseline, candidate_result):
+                    if result[0] != status or result[1] or bool(result[2]) != bool(status):
+                        unexpected.append(source.stem)
+                if baseline != candidate_result:
+                    print(json.dumps(dict(case=source.stem, reference=baseline, candidate=candidate_result),
+                                     ensure_ascii=False))
+                identical += baseline == candidate_result
+                total += 1
+        print(f"P01 單檔診斷完全一致 {identical}/{total}")
     print(f"CLI 完全一致 {equal}/{len(CASES)}")
     if unexpected:
         raise SystemExit(f"待修正的 CLI 行為 {unexpected}")

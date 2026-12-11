@@ -255,11 +255,53 @@ static inline void bool_binding(void) {
 }
 
 #ifdef VOILES_SEED_DIGITS
-extern int64_t seed_digit_decimal(int64_t, int64_t);
+extern int64_t seed_digit_binary(int64_t,int64_t);
+extern int64_t seed_digit_octal(int64_t,int64_t);
+extern int64_t seed_digit_decimal(int64_t,int64_t);
+extern int64_t seed_digit_hexadecimal(int64_t,int64_t);
+
+static uint64_t public_integer_magnitude(uint64_t limit) {
+    const char *start=cursor;
+    unsigned base=10;
+    int64_t (*advance)(int64_t,int64_t)=seed_digit_decimal;
+    if(cursor[0]=='0') {
+        switch(cursor[1]) {
+            case 'b': base=2; advance=seed_digit_binary; break;
+            case 'o': base=8; advance=seed_digit_octal; break;
+            case 'x': base=16; advance=seed_digit_hexadecimal; break;
+        }
+        if(base!=10) cursor+=2;
+    }
+    uint64_t value=0;
+    int found=0;
+    for(;;) {
+        unsigned char c=(unsigned char)*cursor;
+        if(c=='_') { ++cursor; continue; }
+        unsigned d=digit(c) ? c-'0' : c>='a' && c<='f' ? c-'a'+10 :
+                                      c>='A' && c<='F' ? c-'A'+10 : 16;
+        if(d>=base) break;
+        if(value>(limit-d)/base) {
+            cursor=start;
+            error(single_source_io ? "靜態錯誤: 整數字面值超出有號 64 位元範圍" : "語法錯誤: 整數字面值無效或超出有號 64 位元範圍");
+        }
+        if(value>((uint64_t)INT64_MAX-d)/base) value=limit;
+        else value=(uint64_t)advance((int64_t)value,d);
+        ++cursor;
+        found=1;
+    }
+    if(!found) {
+        cursor=start;
+        error(single_source_io ? "靜態錯誤: 整數字面值格式不合法" : "語法錯誤: 整數字面值無效或超出有號 64 位元範圍");
+    }
+    return value;
+}
 #endif
 static inline uint64_t unsigned_literal(void) {
     space();
     if(!digit(*cursor)) error("需要十進位整數");
+#ifdef VOILES_SEED_DIGITS
+    if(public_cli && !tokens) return public_integer_magnitude(INT64_MAX);
+#endif
     uint64_t v=0;
     if(*cursor=='0' && digit(cursor[1])) error("種子只支援標準十進位拼字");
     const char *limit=tokens ? source+current_token()->end : NULL;
@@ -274,6 +316,7 @@ static inline uint64_t unsigned_literal(void) {
     }
     return v;
 }
+#include "single_expr.h"
 #include "records.h"
 static inline void integer_literal(void) {
     uint64_t v=unsigned_literal();
@@ -365,8 +408,10 @@ static inline void begin_local(void) { statement_site();
     if(!mutable) expect("const");
     pending_local=name();
     if(mutable && !rust) append(&mutable_slots,pending_local);
-    if(bool_name(pending_local) || contains(&locals,pending_local)) error("重複區域名稱");
-    expect(":"); expect("int"); expect("=");
+    if(bool_name(pending_local) || (contains(&locals,pending_local) &&
+       (!single_source_io || !nesting || local_index(pending_local)>=scope_base[nesting-1].ints)))
+        error("重複區域名稱");
+    expect(":"); expect("int"); expect("="); single_expression("initial");
     if(rust) {
         fputs(mutable?"let mut v_":"let v_",out); write_span(pending_local); fputs(": i64 = ",out);
     } else fprintf(out,"int64_t local_%zu; {\n",locals.count);
@@ -513,6 +558,51 @@ static inline void import_host(void) { expect("import"); expect("host"); host_im
 #include "list_body.h"
 static void set_handler(unsigned);
 static int single_outer_return;
+static Names single_globals, single_booleans, single_mutable, single_pending;
+
+static inline void single_global(void) {
+    space();
+    if(!single_source_io) error("種子模組頂層需要函式或結構");
+    int mutable=take("var");
+    if(!mutable) expect("const");
+    Span binding=name();
+    if(contains(&single_globals,binding) || contains(&functions,binding)) error("重複頂層名稱");
+    expect(":"); space();
+    int boolean=take("bool");
+    if(!boolean && !take("int")) error("語法錯誤: 首版僅接受明確的 int 或 bool 型別");
+    const char *after_type=cursor;
+    if(take("=")) {
+        space(); const char *value=cursor;
+        int rhs=take("true") || take("false");
+        if(!rhs && digit(*cursor)) (void)unsigned_literal();
+        else if(!rhs) {
+            Span n=name();
+            if(!contains(&single_globals,n) || contains(&single_pending,n)) { cursor=value; error("靜態錯誤: 具名來源不存在可見宣告"); }
+            rhs=contains(&single_booleans,n);
+        }
+        if(rhs!=boolean) { cursor=value; error("靜態錯誤: 宣告初值與標註型別不一致"); }
+    } else if(!mutable) error("語法錯誤: const 宣告時必須立即初始化");
+    else { cursor=after_type; append(&single_pending,binding); }
+    append(&single_globals,binding);
+    if(mutable) append(&single_mutable,binding);
+    if(boolean) append(&single_booleans,binding);
+    if(*cursor && *cursor!='\n' && *cursor!='\r' && *cursor!='#') {
+        const char *end=cursor+strspn(cursor," \t");
+        if(*end && *end!='\r' && *end!='\n' && *end!='#') { cursor=end; error("語法錯誤: 頂層宣告必須以換行分隔"); }
+    }
+}
+
+static void load_single_globals(void) {
+    uninitialized.count=0;
+    for(size_t i=0;i<single_globals.count;i++) {
+        Span n=single_globals.items[i];
+        int mutable=contains(&single_mutable,n);
+        if(contains(&single_booleans,n)) append(mutable ? &bool_vars : &bool_consts,n);
+        else append(&locals,n);
+        if(mutable && !declaration_in(&mutable_slots,n)) append(&mutable_slots,n);
+        if(contains(&single_pending,n)) append(&uninitialized,n);
+    }
+}
 static inline void single_decl_type(void) {
     if(!single_source_io || (!at("var") && !at("const"))) return;
     const char *saved=cursor;
@@ -544,6 +634,10 @@ static inline void begin_function(void) {
     locals.count=0;
     if(!rust && !host_imported) {
         bool_vars.count=bool_consts.count=0;
+        if(single_source_io) {
+            if(contains(&single_globals,n)) error("重複頂層名稱");
+            load_single_globals();
+        }
         SeedSignature *sig=signature_of(n);
         if(sig && sig->scalar) { scalar_declaration(sig,asynchronous); return; }
     }
@@ -737,9 +831,9 @@ static inline void end_body(void) {
         error("語法錯誤: 函式最外層最後一條語句必須為明確 return");
     }
 }
-static inline void begin_return(void) { if(nesting==1) single_outer_return=1; statement_site(); space(); return_site=cursor; expect("return"); if(rust) fputs("Ok(",out); }
+static inline void begin_return(void) { if(nesting==1) single_outer_return=1; statement_site(); space(); return_site=cursor; expect("return"); single_expression("return"); if(rust) fputs("Ok(",out); }
 static inline void end_return(void) { fputs(rust?")\n":"return result;\n",out); }
-static inline void begin_if(void) { statement_site(); condition_site=last_emitted_site; expect("if"); expect("("); if(rust) fputs("if ",out); }
+static inline void begin_if(void) { statement_site(); condition_site=last_emitted_site; expect("if"); expect("("); single_expression("condition"); if(rust) fputs("if ",out); }
 static inline int at_boolean_group(void) {
     if(!at("(")) return 0;
     const char *saved=cursor;
