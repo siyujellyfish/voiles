@@ -17,6 +17,25 @@ static SeedSignature *signature_of(Span n) {
 }
 
 static void skip_block(void);
+static int optional_signature_mask(Span t) {
+    return is(t,"Optional[int]")?1:is(t,"Optional[int,bool]")?3:0;
+}
+static Span scan_signature_type(void) {
+    const char *saved=cursor;
+    if(take("Optional")) {
+        int mask=scan_optional_candidates();
+        if(mask==1) return (Span){"Optional[int]",13};
+        if(mask==3) return (Span){"Optional[int,bool]",18};
+        cursor=saved;
+        return (Span){0};
+    }
+    int k=scan_collection_type();
+    if(k) return (Span){collection_types[k],strlen(collection_types[k])};
+    return (Span){0};
+}
+static int node_signature_type(Span t) {
+    return collection_type_kind(t) || optional_signature_mask(t);
+}
 
 /* Collect only ordinary scalar headers. The real parser still validates
    each declaration and body; the table makes forward calls typed before
@@ -32,9 +51,8 @@ static int scan_scalar_header(void) {
         if(take("int")) kind=(Span){"int",3};
         else if(take("bool")) kind=(Span){"bool",4};
         else {
-            int k=scan_collection_type();
-            if(!k) goto skip;
-            kind=(Span){collection_types[k],strlen(collection_types[k])};
+            kind=scan_signature_type();
+            if(!kind.n) goto skip;
         }
         if(contains(&sig.names,n)) error("重複形參");
         append(&sig.names,n);
@@ -44,11 +62,10 @@ static int scan_scalar_header(void) {
     if(take("int")) sig.result=(Span){"int",3};
     else if(take("bool")) sig.result=(Span){"bool",4};
     else {
-        int k=scan_collection_type();
-        if(!k) goto skip;
-        sig.result=(Span){collection_types[k],strlen(collection_types[k])};
+        sig.result=scan_signature_type();
+        if(!sig.result.n) goto skip;
     }
-    if(!sig.names.count && !collection_type_kind(sig.result)) goto skip;
+    if(!sig.names.count && !node_signature_type(sig.result)) goto skip;
     if(!at("{")) goto skip;
     if(signature_of(sig.function)) error("重複函式");
     SeedSignature *next=realloc(signatures,(signature_count+1)*sizeof *next);
@@ -100,7 +117,11 @@ static void scalar_declaration(SeedSignature *sig,int asynchronous) {
             append(&bool_consts,n);
         } else {
             int kind=collection_type_kind(sig->types.items[i]);
-            if(kind) {
+            int mask=optional_signature_mask(sig->types.items[i]);
+            if(mask) {
+                if(asynchronous || !take("Optional") || scan_optional_candidates()!=mask) error("Optional 形參不符或跨等待");
+                register_optional(n,mask); uses_nodes=uses_text=1;
+            } else if(kind) {
                 if(asynchronous || scan_collection_type()!=kind) error("容器形參型別不符或跨等待");
                 register_collection(n,kind);
             } else expect("int");
@@ -114,24 +135,27 @@ static void scalar_declaration(SeedSignature *sig,int asynchronous) {
         if(asynchronous) error("種子僅支援整數等待結果");
         expect("bool");
         append(&seed_bool_functions,sig->function);
+    } else if((optional_result=optional_signature_mask(sig->result))) {
+        if(asynchronous || !take("Optional") || scan_optional_candidates()!=optional_result) error("Optional 返回不符或跨等待");
+        uses_nodes=uses_text=1;
     } else if((collection_result=collection_type_kind(sig->result))) {
         if(asynchronous || scan_collection_type()!=collection_result) error("容器返回型別不符或跨等待");
         uses_nodes=uses_text=1;
     } else expect("int");
-    fputs(collection_result?"static Node *v_":"static int64_t v_",out); write_span(sig->function);
+    fputs((collection_result || optional_result)?"static Node *v_":"static int64_t v_",out); write_span(sig->function);
     fputs("(SeedMachine *s, unsigned depth",out);
     size_t slot=0;
     for(size_t i=0;i<sig->names.count;i++) {
         if(is(sig->types.items[i],"bool")) {
             fputs(", int64_t b_",out); write_span(sig->names.items[i]);
-        } else if(collection_type_kind(sig->types.items[i])) fprintf(out,", Node *argument_%zu",slot++);
+        } else if(node_signature_type(sig->types.items[i])) fprintf(out,", Node *argument_%zu",slot++);
         else fprintf(out,", int64_t local_%zu",slot++);
     }
     fputs(") {\nseed_enter(s, depth);\n",out);
     slot=0;
     for(size_t i=0;i<sig->names.count;i++) {
         if(is(sig->types.items[i],"bool")) continue;
-        if(collection_type_kind(sig->types.items[i])) fprintf(out,"AUTO_NODE local_%zu=argument_%zu;\n",slot,slot);
+        if(node_signature_type(sig->types.items[i])) fprintf(out,"AUTO_NODE local_%zu=argument_%zu;\n",slot,slot);
         ++slot;
     }
 }
@@ -207,7 +231,12 @@ static void multi_call(SeedSignature *sig) {
         if(contains(&given,sig->names.items[slot])) error("重複具名引數");
         append(&given,sig->names.items[slot]);
         int kind=collection_type_kind(sig->types.items[slot]);
-        if(kind) {
+        int mask=optional_signature_mask(sig->types.items[slot]);
+        if(mask) {
+            fprintf(out,"AUTO_NODE arg_%zu=NULL; {\n",slot);
+            optional_node(mask);
+            fprintf(out,"arg_%zu=move_node(&candidate); }\n",slot);
+        } else if(kind) {
             Span n=name();
             size_t id=collection_slot(n,2);
             if(collection_kind(n)!=kind) error("容器實參型別不符");
@@ -248,7 +277,7 @@ static void multi_call(SeedSignature *sig) {
     expect(")");
     fputs("v_",out); write_span(sig->function); fputs("(s,depth+1",out);
     for(size_t i=0;i<sig->types.count;i++)
-        fprintf(out,collection_type_kind(sig->types.items[i])?",move_node(arg_%zu)":is(sig->types.items[i],"str")?",take(&arg_%zu)":",arg_%zu",i);
+        fprintf(out,optional_signature_mask(sig->types.items[i])?",move_node(&arg_%zu)":collection_type_kind(sig->types.items[i])?",move_node(arg_%zu)":is(sig->types.items[i],"str")?",take(&arg_%zu)":",arg_%zu",i);
     fputs("); })",out);
     free(given.items); free(borrowed.items);
     --call_depth;
@@ -273,4 +302,19 @@ static void collection_call(int kind) {
     fputs("SEED_CHECK(",out);
     multi_call(sig);
     fputs(")",out);
+}
+
+static int at_optional_call(void) {
+    Span n=peek_word();
+    SeedSignature *sig=signature_of(n);
+    return sig && optional_signature_mask(sig->result) && at_collection_call();
+}
+static void optional_call(int mask) {
+    Span target=name();
+    SeedSignature *sig=signature_of(target);
+    int result=sig?optional_signature_mask(sig->result):0;
+    if(!result || (result&~mask) || imported_count) error("Optional 返回候選不符");
+    append(&immediate_calls,target);
+    expect("(");
+    fputs("SEED_CHECK(",out); multi_call(sig); fputs(")",out);
 }
