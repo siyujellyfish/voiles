@@ -166,6 +166,7 @@ static Span optional_condition(int *present) {
     if(negate && !take("(")) goto no_match;
     Span n=peek_word();
     if(!optional_int_name(n)) goto no_match;
+    if(declaration_in(&moved_nodes,locals.items[local_index(n)])) error("Optional 已移交");
     cursor=n.p+n.n;
     if(!negate && take("is")) {
         if(!same(n,optional_present_proof)) error("is 需要直接非缺失證明");
@@ -286,7 +287,9 @@ static int flow_block(void) {
         if(at("return") && !seed_returns_bool && !decimal_result && !text_result) {
             exits=1;
             expect("return");
-            fputs("{\n",out); native_sum(0); fputs("return operand_0; }\n",out);
+            fputs("{\n",out);
+            if(!compound_return()) native_sum(0);
+            fputs("return operand_0; }\n",out);
             break;
         }
         if(at("var") || at("const") || at_bool_binding() || at_native_statement()) native_simple();
