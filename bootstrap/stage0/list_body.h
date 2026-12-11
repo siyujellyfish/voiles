@@ -25,8 +25,9 @@ static void list_signature(Span fn,Span input) {
     }
     expect(")"); expect("->"); expect("list"); expect("[");
     element=record_type(name());
-    if(!element || element->bool_fields.count || element->decimal_fields.count) error("掃描器清單需要純整數結構");
+    if(!element) error("掃描器清單需要純整數結構");
     expect("]");
+    for(size_t i=0;i<element->types.count;i++) if(!is(element->types.items[i],"int")) error("掃描器需要純整數結構");
     element_id=(size_t)(element-records);
     append(&list_results,element->name);
     size_t *flags=realloc(list_flags,list_functions.count*sizeof *flags);

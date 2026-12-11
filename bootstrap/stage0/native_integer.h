@@ -93,6 +93,14 @@ static int compound_return(void) {
     space();
     const char *operation=cursor;
     if(!take("+=")) { cursor=saved; return 0; }
+    require_initialized(target);
+    if(!reading_imported_entry && contains(&shared_ints,target) && !contains(&locals,target) && !bool_name(target)) {
+        fputs("int64_t previous=shared_",out); write_span(target); fputs(";\n",out);
+        native_sum(0); emit_arithmetic_site(operation);
+        fputs("operand_0=seed_add(previous,operand_0); shared_",out); write_span(target);
+        fputs("=operand_0;\n",out);
+        return 1;
+    }
     size_t slot=local_index(target);
     if(!writable_slot(slot) || text_name(target) || decimal_name(target) ||
        optional_int_name(target) || collection_kind(target) || local_record_type(locals.items[slot]).n)

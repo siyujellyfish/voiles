@@ -137,6 +137,7 @@ HOST(value, 0)
 HOST(while_scope_finish, 0)
 HOST(while_scope_start, 0)
 /* 初始編譯器專用的輸出動作。 */
+HOST(seed_match, 0)
 HOST(seed_with, 0)
 HOST(seed_try, 0)
 HOST(seed_import, 0)

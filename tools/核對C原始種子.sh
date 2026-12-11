@@ -971,3 +971,6 @@ for body in 'return make(42)' 'return use(false)' 'var x:Optional[int,bool]=42 r
 done
 
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子Optional移交.py" "$cli"
+env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對公開語言缺口.py" "$cli"
+env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對M7容器.py" "$cli"
+env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對M7結構.py" "$cli"

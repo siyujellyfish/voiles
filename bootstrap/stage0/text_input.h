@@ -62,6 +62,7 @@ static void text_index(void) {
     if(digit(*cursor)) integer_literal();
     else {
         Span n=name();
+        require_initialized(n);
         if(text_name(n) || decimal_name(n) || optional_int_name(n) || collection_kind(n) || local_record_type(locals.items[local_index(n)]).n)
             error("索引需要 int");
         fprintf(out,"local_%zu",local_index(n));
@@ -154,6 +155,7 @@ static void text_literal(int formatted) {
 static void text_expression(void) {
     if(++result_depth>128) error("字串運算過深");
     if(at("\"")) text_literal(0);
+    else if(at("f") && peek_word().p[1]=='"') { expect("f"); text_literal(1); }
     else {
         Span origin=name();
         if(at("(")) {

@@ -40,9 +40,42 @@ static int has_continuation(void) {
     return more;
 }
 
+static int delayed_declaration(void) {
+    const char *saved=cursor;
+    int found=0;
+    if(take("var")) {
+        (void)name(); expect(":");
+        found=(take("int") || take("bool") || take("float")) && !at("=");
+    }
+    cursor=saved;
+    return found;
+}
+
+static void declare_delayed(void) {
+    expect("var"); Span n=name(); expect(":");
+    if(contains(&locals,n) || bool_name(n)) error("重複區域名稱");
+    if(take("bool")) {
+        append(&bool_vars,n);
+        fputs("_Bool b_",out); write_span(n); fputs(";\n",out);
+    } else {
+        if(take("float")) { append(&decimal_locals,n); uses_decimal=1; } else expect("int");
+        fprintf(out,"int64_t local_%zu;\n",locals.count);
+        append(&locals,n); append(&mutable_slots,n);
+    }
+    append(&uninitialized,n);
+}
+
+/* A name stays pending if either reachable successor needs initialization. */
+static void merge_pending(Names other,int other_exits,int current_exits) {
+    if(current_exits) uninitialized.count=0;
+    if(!other_exits) for(size_t i=0;i<other.count;i++)
+        if(!contains(&uninitialized,other.items[i])) append(&uninitialized,other.items[i]);
+    free(other.items);
+}
 static int at_native_statement(void) {
     if(rust) return 0;
-    if(at("if") || at("try") || at("with")) return has_continuation();
+    if(delayed_declaration() || at_none_call()) return 1;
+    if(at("match") || at("if") || at("try") || at("with")) return has_continuation();
     if(at_optional_binding() || at_collection_binding() || collection_kind(peek_word())) return 1;
     if(at("for") || at("while")) return 1;
     Span n=peek_word();
@@ -69,21 +102,7 @@ static void native_assignment(void) {
         optional_node(optional_mask(n));
         fprintf(out,"put_node(&local_%zu,move_node(&candidate)); }\n",id);
     } else if(record) {
-        require_live_record(locals.items[id]);
-        expect(".");
-        Span field=name();
-        size_t slot=field_index(record,field);
-        if(contains(&record->const_fields,field)) error("const 欄位不可賦值");
-        expect("=");
-        fputs("{\n",out);
-        int boolean=contains(&record->bool_fields,field), decimal=contains(&record->decimal_fields,field);
-        if(decimal) {
-            fprintf(out,"local_%zu.f%zu=",id,slot);
-            decimal_expression(); fputs("; }\n",out);
-        } else {
-            if(boolean) boolean_expression(); else native_sum(0);
-            fprintf(out,"local_%zu.f%zu=%s; }\n",id,slot,boolean?"done || part":"operand_0");
-        }
+        record_write(id);
     } else if(text_name(n)) {
         if(at("[")) {
             size_t owner=text_id(n);
@@ -116,15 +135,18 @@ static void native_assignment(void) {
         native_sum(0);
         fprintf(out,"local_%zu=operand_0; }\n",id);
     }
+    mark_initialized(n);
 }
 
 static void native_simple(void);
 static int flow_block(void);
+#include "native_match.h"
 static unsigned handler_count, active_handler;
 static void set_handler(unsigned handler) {
     active_handler=handler;
     fputs("\n#undef PROPAGATE\n",out);
     if(handler) fprintf(out,"#define PROPAGATE goto handle_%u\n",handler);
+    else if(returned_record) fprintf(out,"#define PROPAGATE return (SeedRecord%zu){0}\n",(size_t)(returned_record-records));
     else fputs("#define PROPAGATE return 0\n",out);
 }
 
@@ -133,7 +155,9 @@ static int native_try(void) {
     unsigned outer=active_handler, handler=++handler_count;
     fputs("{\n",out);
     set_handler(handler);
+    Names entry=copy_pending();
     int body_returns=flow_block();
+    Names normal=copy_pending(); restore_pending(entry);
     set_handler(outer);
     expect("except");
     Span kind=name();
@@ -150,6 +174,7 @@ static int native_try(void) {
     }
     fputs("fault_site=NULL;\n",out);
     int handler_returns=flow_block();
+    merge_pending(normal,body_returns,handler_returns);
     locals.count=base;
     fprintf(out,"} done_%u: ; }\n",handler);
     return body_returns && handler_returns;
@@ -159,9 +184,48 @@ static int native_try(void) {
    證明不流入任意運算、函式呼叫、重新賦值或下一個陳述。 */
 static Span optional_return_proof, optional_present_proof;
 static int optional_return_type;
+static Span flag_name, flag_value;
+static const char *flag_consumer;
+static int flag_present;
+static int optional_flag_binding(void) {
+    const char *saved=cursor;
+    if(!take("const")) return 0;
+    Span flag=name();
+    if(!take(":") || !take("bool") || !take("=")) goto skip;
+    Span value=peek_word();
+    if(!optional_int_name(value)) goto skip;
+    (void)name();
+    int unequal=take("!=");
+    if(!unequal && !take("==")) goto skip;
+    if(!take("none")) goto skip;
+    size_t slot=local_index(value);
+    if(declaration_in(&moved_nodes,locals.items[slot])) error("Optional 已移交");
+    if(bool_name(flag) || contains(&locals,flag)) error("重複名稱");
+    append(&bool_consts,flag);
+    fputs("_Bool b_",out); write_span(flag);
+    fprintf(out,"=local_%zu->tag%sMISSING;\n",slot,unequal?"!=":"==");
+    flag_consumer=NULL;
+    if(at("if")) {
+        const char *end=cursor;
+        expect("if"); expect("("); flag_consumer=cursor; cursor=end;
+        flag_name=flag; flag_value=locals.items[slot]; flag_present=unequal;
+    }
+    return 1;
+skip:
+    cursor=saved; return 0;
+}
 static Span optional_condition(int *present) {
     if(rust || host_imported) return (Span){0};
     const char *saved=cursor;
+    if(cursor==flag_consumer) {
+        flag_consumer=NULL;
+        int inverted=take("not");
+        if(same(peek_word(),flag_name)) {
+            (void)name();
+            if(at(")")) { *present=flag_present!=inverted; return flag_value; }
+        }
+        cursor=saved;
+    }
     int negate=take("not");
     if(negate && !take("(")) goto no_match;
     Span n=peek_word();
@@ -190,6 +254,21 @@ no_match:
     return (Span){0};
 }
 
+/* A direct decimal comparison consumes the non-missing proof before entering either arm. */
+static int decimal_optional_comparison(Span proof) {
+    if(!proof.n || optional_mask(proof)!=8 || !same(peek_word(),proof)) return 0;
+    const char *saved=cursor;
+    (void)name();
+    if(!take("!=")) { cursor=saved; return 0; }
+    space();
+    if(!digit(*cursor)) { cursor=saved; return 0; }
+    uses_decimal=1;
+    fprintf(out,"int done=0,part=decimal_unequal(local_%zu->number,",local_index(proof));
+    decimal_literal();
+    fputs(");\n",out);
+    return 1;
+}
+
 static int flow_if(void) {
     expect("if"); expect("(");
     fputs("{\n",out);
@@ -198,7 +277,7 @@ static int flow_if(void) {
     if(optional.n) {
         if(present>=2) fprintf(out,"int done=0,part=local_%zu->tag==%s;\n",local_index(optional),present==2?"INTEGER":present==3?"BOOLEAN":"STRING");
         else fprintf(out,"int done=0,part=local_%zu->tag%sMISSING;\n",local_index(optional),present?"!=":"==");
-    } else boolean_expression();
+    } else if(!decimal_optional_comparison(optional_present_proof)) boolean_expression();
     expect(")");
     fputs("if(done || part){\n",out);
     optional_present_proof=(Span){0};
@@ -207,7 +286,9 @@ static int flow_if(void) {
         optional_return_proof=optional;
         optional_return_type=present==2?1:present==4?4:optional_mask(optional);
     }
+    Names entry=copy_pending();
     int then_exits=flow_block(), else_exits=0;
+    Names then_pending=copy_pending(); restore_pending(entry);
     if(take("else")) {
         fputs("} else {\n",out);
         if(optional.n && !present) {
@@ -215,9 +296,13 @@ static int flow_if(void) {
             int mask=optional_mask(optional);
             if(mask==1 || mask==4 || mask==8) { optional_return_proof=optional; optional_return_type=mask; }
         }
-        else_exits=flow_block();
+        if(at("if") && present>=2) {
+            optional_present_proof=optional;
+            else_exits=flow_if();
+        } else else_exits=flow_block();
     }
     fputs("} }\n",out);
+    merge_pending(then_pending,then_exits,else_exits);
     return then_exits && else_exits;
 }
 
@@ -229,7 +314,7 @@ static int flow_block(void) {
     optional_return_type=0;
     optional_return_proof=optional_present_proof=(Span){0};
     begin_body();
-    if(proof.n && !seed_returns_bool && !decimal_result && !text_result && !collection_result && !optional_result && at("return")) {
+    if(proof.n && !returned_record && !none_result && !seed_returns_bool && !decimal_result && !text_result && !collection_result && !optional_result && at("return")) {
         const char *saved=cursor;
         expect("return");
         Span n=peek_word();
@@ -251,6 +336,10 @@ static int flow_block(void) {
     }
     while(!at("}")) {
         if(!at("if")) present_proof=(Span){0};
+        if(at("match")) {
+            if(native_match()) { exits=1; break; }
+            continue;
+        }
         if(at("with")) {
             if(native_with()) { exits=1; break; }
             continue;
@@ -269,6 +358,12 @@ static int flow_block(void) {
             if(take("break")) { exits=1; fputs("break;\n",out); }
             else { loop_continues[loop_depth-1]=1; expect("continue"); fputs("continue;\n",out); }
             break;
+        }
+        if(at("return") && returned_record) {
+            expect("return"); term("result"); end_return(); exits=1; break;
+        }
+        if(at("return") && none_result) {
+            expect("return"); fputs("return ",out); none_value(); fputs(";\n",out); exits=1; break;
         }
         if(at("return") && optional_result) {
             exits=1;
@@ -299,7 +394,11 @@ static int flow_block(void) {
         error("迴圈不允許跨迭代移交");
     size_t expired=invalid_aliases.count;
     size_t moves=moved_nodes.count;
-    end_body();
+    Names remaining={0};
+    Names entry=entry_pending[nesting-1];
+    for(size_t i=0;i<entry.count;i++)
+        if(contains(&uninitialized,entry.items[i])) append(&remaining,entry.items[i]);
+    end_body(); restore_pending(remaining);
     if(!exits || loop_depth) {
         for(size_t i=moved_nodes.count;i<moves;i++)
             if(declaration_in(&locals,moved_nodes.items[i])) error("容器移交後仍有可達路徑");
@@ -330,7 +429,9 @@ static void native_loop(void) {
     fputs("seed_enter(s,depth);\n",out);
     size_t expired=invalid_aliases.count;
     loop_continues[loop_depth++]=0;
+    Names initial=copy_pending();
     int exits=flow_block();
+    restore_pending(initial);
     --loop_depth;
     if(!exits || loop_continues[loop_depth]) {
         for(size_t i=expired;i<invalid_aliases.count;i++)
@@ -342,7 +443,11 @@ static void native_loop(void) {
 }
 
 static void native_simple(void) {
-    if(at("with")) native_with();
+    if(optional_flag_binding()) return;
+    if(at("match")) native_match();
+    else if(at_none_call()) { emit_none_call(); fputs(";\n",out); }
+    else if(delayed_declaration()) declare_delayed();
+    else if(at("with")) native_with();
     else if(at_optional_binding()) optional_binding();
     else if(at_collection_binding()) collection_binding();
     else if(collection_kind(peek_word())) collection_method();

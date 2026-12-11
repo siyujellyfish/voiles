@@ -1,0 +1,168 @@
+static SeedRecord *factory(Span n) {
+    for(size_t i=0;i<factories.count;i++)
+        if(same(factories.items[i],n)) return record_type(factory_types.items[i]);
+    return NULL;
+}
+
+static void default_value(Span type) {
+    if(is(type,"int")) { (void)unsigned_literal(); return; }
+    if(is(type,"bool")) { if(!take("true")) expect("false"); return; }
+    if(is(type,"float")) {
+        (void)decimal_literal_value();
+        return;
+    }
+    expect("\"");
+    while(*cursor && *cursor!='"') {
+        if(*cursor=='\\' && cursor[1]) ++cursor;
+        ++cursor;
+    }
+    expect("\"");
+}
+
+static void emit_record_move(size_t id,SeedRecord *record) {
+    Span n=locals.items[id];
+    if(!record || record_type(local_record_type(n))!=record) error("移交的結構型別不符");
+    if(declaration_in(&borrowed_nodes,n)) error("不可移交借用元素");
+    require_live_record(n); require_complete(n);
+    append(&moved_records,n);
+    fprintf(out,"move_%zu(&local_%zu)",(size_t)(record-records),id);
+}
+
+static void field_value(SeedRecord *r,size_t id,size_t slot) {
+    Span type=r->types.items[slot];
+    if(is(type,"str")) {
+        fprintf(out,"store(&local_%zu.f%zu,",id,slot);
+        text_expression(); fputs(");\n",out);
+    } else if(is(type,"float")) {
+        fprintf(out,"local_%zu.f%zu=",id,slot);
+        decimal_expression(); fputs(";\n",out);
+    } else if(is(type,"bool")) {
+        fputs("{\n",out); boolean_expression();
+        fprintf(out,"local_%zu.f%zu=done || part; }\n",id,slot);
+    } else {
+        fputs("{\n",out);
+        native_sum(0);
+        fprintf(out,"local_%zu.f%zu=operand_0; }\n",id,slot);
+    }
+}
+
+static void record_write(size_t id) {
+    Span n=locals.items[id];
+    require_live_record(n);
+    SeedRecord *r=record_type(local_record_type(n));
+    expect(".");
+    Span field=name();
+    size_t slot=field_index(r,field);
+    if(contains(&r->constants,field)) error("不可寫入 const 欄位");
+    Names *pending=pending_fields(n);
+    if(pending && pending->count && !contains(pending,field)) error("請先初始化剩餘欄位");
+    expect("=");
+    field_value(r,id,slot);
+    if(pending && pending->count) {
+        if(nesting!=1) error("延後初始化需要無條件路徑");
+        for(size_t i=0;i<pending->count;i++) if(same(pending->items[i],field)) {
+            pending->items[i]=pending->items[--pending->count];
+            break;
+        }
+    }
+}
+
+static void record_binding(void) {
+    int mutable=take("var");
+    if(!mutable) expect("const");
+    Span n=name(); expect(":");
+    if(contains(&locals,n) || bool_name(n)) error("重複區域名稱");
+    Span type=name();
+    SeedRecord *r=record_type(type);
+    if(!r) error("未知結構");
+    expect("=");
+    Span init=name();
+    size_t id=locals.count, rid=(size_t)(r-records);
+    if(r->owns_text) fprintf(out,"__attribute__((cleanup(drop_%zu))) ",rid);
+    fprintf(out,"SeedRecord%zu local_%zu={0};\n",rid,id);
+    if(same(init,type)) {
+        Names supplied={0};
+        expect("(");
+        if(!take(")")) {
+            do {
+                Span f=name();
+                if(contains(&supplied,f)) error("重複建構引數");
+                append(&supplied,f);
+                expect("=");
+                field_value(r,id,field_index(r,f));
+            } while(take(",") && !at(")"));
+            expect(")");
+        }
+        Names pending={0};
+        for(size_t j=0;j<r->fields.count;j++) {
+            if(contains(&supplied,r->fields.items[j])) continue;
+            Span value=r->defaults.items[j];
+            if(!value.n) { append(&pending,r->fields.items[j]); continue; }
+            const char *saved=cursor;
+            cursor=value.p;
+            field_value(r,id,j);
+            cursor=saved;
+        }
+        free(supplied.items);
+        if(pending.count) {
+            if(!mutable) error("不可變結構需要完整初始化");
+            Partial *next=realloc(partials,(partial_count+1)*sizeof *next);
+            if(!next) error("記憶體不足");
+            partials=next;
+            partials[partial_count++]=(Partial){n,pending};
+        }
+    } else if(factory(init)==r) {
+        expect("("); expect(")");
+        fprintf(out,"local_%zu=SEED_CHECK(v_",id); write_span(init); fputs("(s,depth+1));\n",out);
+    } else {
+        size_t from=local_index(init);
+        if(record_type(local_record_type(locals.items[from]))!=r) error("結構型別不符");
+        require_live_record(locals.items[from]); require_complete(locals.items[from]);
+        fprintf(out,"local_%zu=",id);
+        if(take(".")) {
+            expect("move"); expect("("); expect(")");
+            emit_record_move(from,r);
+        } else {
+            if(r->owns_text) error("字串結構需要顯式移交");
+            fprintf(out,"local_%zu",from);
+        }
+        fputs(";\n",out);
+    }
+    if(mutable) append(&mutable_slots,n);
+    append(&locals,n); append(&record_bindings,n); append(&binding_types,type);
+}
+
+/* Encode pure record fields in declaration order in an owned runtime node. */
+static void append_record(size_t id,int kind) {
+    SeedRecord *r=&records[kind-RECORD_LIST_BASE];
+    if(reading_imported_entry && (size_t)(r-records)<imported_records) {
+        if(!same(name(),qualified_module)) error("匯入結構需要模組名稱");
+        expect(".");
+    }
+    if(!same(name(),r->name)) error("結構元素型別不符");
+    size_t rid=(size_t)(r-records), temp=locals.count;
+    fprintf(out,"{ SeedRecord%zu local_%zu={0};\n",rid,temp);
+    Names supplied={0};
+    expect("(");
+    if(!take(")")) {
+        do {
+            Span f=name(); expect("=");
+            if(contains(&supplied,f)) error("重複建構引數");
+            append(&supplied,f); field_value(r,temp,field_index(r,f));
+        } while(take(",") && !at(")"));
+        expect(")");
+    }
+    const char *saved=cursor;
+    for(size_t i=0;i<r->fields.count;i++) if(!contains(&supplied,r->fields.items[i])) {
+        if(!r->defaults.items[i].n) error("清單元素需要完整初始化");
+        cursor=r->defaults.items[i].p; field_value(r,temp,i);
+    }
+    cursor=saved; free(supplied.items);
+    fputs("AUTO_NODE item=node(RECORD,0,SEED_SITE);\n",out);
+    for(size_t i=0;i<r->fields.count;i++) {
+        const char *tag=is(r->types.items[i],"bool")?"BOOLEAN":is(r->types.items[i],"float")?"DECIMAL":"INTEGER";
+        fprintf(out,"add_item(item,NULL,node(%s,local_%zu.f%zu,SEED_SITE),SEED_SITE);\n",tag,temp,i);
+    }
+    fprintf(out,"add_item(local_%zu,NULL,move_node(&item),SEED_SITE); }\n",id);
+}
+#include "record_methods.h"
