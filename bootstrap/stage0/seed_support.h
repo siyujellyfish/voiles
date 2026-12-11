@@ -783,7 +783,7 @@ static inline void term(const char *local) {
     }
     if(optional_result && !strcmp(local,"result")) {
         fputs("Node *result=({\n",out);
-        optional_node(optional_result);
+        optional_value(optional_result,OPTIONAL_RETURN);
         if(!at("}")) error("Optional 返回後需要結束區塊");
         fputs("move_node(&candidate); });\n",out);
         return;

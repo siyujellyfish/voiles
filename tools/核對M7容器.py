@@ -147,3 +147,11 @@ verify(cli, [(branch_owner + body + " }", expected) for body, expected in [
     ("with a[0] as x { var local:list[int] = [1]\nvar b:list[int] = local.move() }\n"
      "var result:list[int] = a.move()\nreturn len(result)", 1),
 ]])
+
+optional_owner = "fn main()->int{ var source:Optional[int] = 42\n"
+verify(cli, [(optional_owner + body + "\n}", expected) for body, expected in [
+    ("var dest:Optional[int] = source.move()\nif(dest != none){ return dest }\nreturn 0", 42),
+    ("var dest:Optional[int] = source.move()\nvar again:Optional[int] = source\nreturn 0", "reject"),
+    ("var wider:Optional[int,bool] = source.move()\nreturn 0", "reject"),
+    ("var wider:Optional[int,bool] = source\nif(source != none){ return source }\nreturn 0", 42),
+]])

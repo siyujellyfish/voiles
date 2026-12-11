@@ -1,12 +1,23 @@
 import host
 
 fn main()->int{
+    const mode:int = host.collection_fact("access")
+    if(mode >= 3){
+        if(host.collection_fact("moved") != 0){return 1}
+        if(mode == 3){
+            if(host.collection_fact("subset") == 0 or host.collection_fact("has_text") != 0){return 5}
+        }else{
+            if(host.collection_fact("exact") == 0 or host.collection_fact("borrowed") != 0){return 5}
+            if(mode == 4 and host.collection_fact("outside_move_scope") != 0){return 4}
+            if(mode == 5 and host.collection_fact("outside_block") != 0){return 4}
+        }
+        return 0
+    }
     if(host.collection_fact("present") == 0 or host.collection_fact("moved") != 0){return 1}
-    const access:int = host.collection_fact("access")
-    if(access != 0){
+    if(mode != 0){
         if(host.collection_fact("selected") != 0 or host.collection_fact("borrowed") != 0){return 2}
-        if(access == 2 and host.collection_fact("outside_move_scope") != 0){return 4}
-        if(access == 1 and host.collection_fact("writable") == 0){return 3}
+        if(mode == 2 and host.collection_fact("outside_move_scope") != 0){return 4}
+        if(mode == 1 and host.collection_fact("writable") == 0){return 3}
     }
     return 0
 }

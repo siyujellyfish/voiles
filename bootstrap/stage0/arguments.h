@@ -256,7 +256,7 @@ static void multi_call(SeedSignature *sig) {
         int mask=optional_signature_mask(sig->types.items[slot]);
         if(mask) {
             fprintf(out,"AUTO_NODE arg_%zu=NULL; {\n",slot);
-            optional_node(mask);
+            optional_value(mask,OPTIONAL_ARGUMENT);
             fprintf(out,"arg_%zu=move_node(&candidate); }\n",slot);
         } else if(kind) {
             Span n=name();
