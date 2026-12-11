@@ -238,6 +238,8 @@ static int at_optional_binding(void) {
 }
 
 static void optional_binding(void) {
+    space();
+    const char *declaration=cursor;
     int mutable=take("var");
     if(!mutable) expect("const");
     Span n=name();
@@ -248,6 +250,10 @@ static void optional_binding(void) {
     uses_nodes=uses_text=1;
     size_t id=locals.count;
     fprintf(out,"AUTO_NODE local_%zu=NULL; {\n",id);
+    if(public_cli && !single_source_io && !(mask&2) && (at("true") || at("false"))) {
+        cursor=declaration;
+        error("靜態錯誤: 容器需要具型別常值或有效的整筆移動來源");
+    }
     optional_node(mask);
     fprintf(out,"put_node(&local_%zu,move_node(&candidate)); }\n",id);
     append(&locals,n); register_optional(n,mask);
