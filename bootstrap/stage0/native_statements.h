@@ -104,11 +104,7 @@ static void declare_delayed(void) {
 
 /* A name stays pending if either reachable successor needs initialization. */
 static void merge_pending(Names other,int other_exits,int current_exits) {
-    /* 位元 1、2 分別代表保留目前與另一條可達路徑。 */
-    int paths=local_rule((LocalQuery){.kind=JOIN_PATHS,.other_exits=other_exits,.current_exits=current_exits});
-    if(!(paths&1)) uninitialized.count=0;
-    if(paths&2) for(size_t i=0;i<other.count;i++)
-        if(!contains(&uninitialized,other.items[i])) append(&uninitialized,other.items[i]);
+    join_pending(&uninitialized,&other,other_exits,current_exits);
     free(other.items);
 }
 static int at_native_statement(void) {
@@ -429,6 +425,8 @@ static int flow_block(void) {
     return flow_branch(NULL);
 }
 
+#include "flow.h"
+
 static int flow_branch(Names *changes) {
     int exits=0;
     size_t previous_moves=moved_text.count;
@@ -458,72 +456,12 @@ static int flow_branch(Names *changes) {
         }
         if(!exits) cursor=saved;
     }
-    while(!at("}")) {
-        statement_site();
-        if(!at("if")) present_proof=(Span){0};
-        if(at("match")) {
-            if(native_match()) { exits=1; break; }
-            continue;
-        }
-        if(at("with")) {
-            if(native_with()) { exits=1; break; }
-            continue;
-        }
-        if(at("try")) {
-            if(native_try()) { exits=1; break; }
-            continue;
-        }
-        if(at("if")) {
-            optional_present_proof=present_proof;
-            present_proof=(Span){0};
-            if(flow_if() && at("}")) { exits=1; break; }
-            continue;
-        }
-        if(loop_depth && (at("break") || at("continue"))) {
-            if(take("break")) { exits=1; fputs("break;\n",out); }
-            else { exits=1; loop_continues[loop_depth-1]=1; expect("continue"); fputs("continue;\n",out); }
-            break;
-        }
-        if(at("return")) return_site=last_emitted_site;
-        if(at("return") && returned_record) {
-            expect("return"); term("result"); end_return(); exits=1; break;
-        }
-        if(at("return") && none_result) {
-            expect("return"); fputs("return ",out); none_value(); fputs(";\n",out); exits=1; break;
-        }
-        if(at("return") && optional_result) {
-            exits=1;
-            expect("return"); fputs("{\n",out); optional_value(optional_result,OPTIONAL_RETURN);
-            fputs("return move_node(&candidate); }\n",out);
-            break;
-        }
-        if(at("return") && collection_result) {
-            exits=1;
-            expect("return"); fputs("return ",out);
-            if(at_collection_call()) collection_call(collection_result);
-            else node_move(name(),collection_result);
-            fputs(";\n",out);
-            break;
-        }
-        if(at("return") && !seed_returns_bool && !decimal_result && !text_result) {
-            exits=1;
-            expect("return");
-            fputs("{\n",out);
-            if(!compound_return()) native_sum(0);
-            fputs("return operand_0; }\n",out);
-            break;
-        }
-        if(at("var") || at("const") || at_bool_binding() || at_native_statement()) native_simple();
-        else error("種子迴圈不支援此陳述");
-    }
+    if(!exits) exits=flow_sequence(present_proof);
     if(moved_text.count!=previous_moves || moved_records.count!=scope_base[nesting-1].moves)
         error("迴圈不允許跨迭代移交");
     size_t expired=invalid_aliases.count;
     size_t moves=node_changes.count;
-    Names remaining={0};
-    Names entry=entry_pending[nesting-1];
-    for(size_t i=0;i<entry.count;i++)
-        if(contains(&uninitialized,entry.items[i])) append(&remaining,entry.items[i]);
+    Names remaining=pending_after_scope(&entry_pending[nesting-1]);
     end_body(); restore_pending(remaining);
     branch_changes(changes,moves,exits);
     invalid_aliases.count=expired;

@@ -45,13 +45,14 @@ static size_t owner_slot(size_t id) {
     return id;
 }
 
-enum BorrowMode { INVALIDATE, SHARED_BORROW, MUTABLE_BORROW, AWAIT_BORROW };
+enum BorrowMode { INVALIDATE, SHARED_BORROW, MUTABLE_BORROW, AWAIT_BORROW, TRANSFER_TEXT, BORROW_SOURCE };
 #ifdef VOILES_BORROWS
 #include "seed_runtime.h"
 extern int64_t voiles_borrow_entry(SeedMachine *);
 typedef struct {
     size_t owner, next, limit, current;
     enum BorrowMode mode;
+    int exclusive;
 } BorrowVisit;
 
 static int64_t borrow_operation(void *context,const char *op,const char *fact) {
@@ -62,6 +63,17 @@ static int64_t borrow_operation(void *context,const char *op,const char *fact) {
         return 1;
     }
     if(!strcmp(op,"borrow_fact") && !strcmp(fact,"mode")) return visit->mode;
+    if(visit->mode==TRANSFER_TEXT || visit->mode==BORROW_SOURCE) {
+        if(strcmp(op,"borrow_fact")) abort();
+        size_t id=visit->owner;
+        if(!strcmp(fact,"alias")) return owner_slot(id)!=id;
+        if(!strcmp(fact,"shared")) return id<shared_text.count;
+        if(!strcmp(fact,"parameter")) return declaration_in(&parameters,locals.items[id]) ||
+            declaration_in(&multi_parameters,locals.items[id]);
+        if(!strcmp(fact,"exclusive")) return visit->exclusive;
+        if(!strcmp(fact,"writable")) return writable_slot(id);
+        abort();
+    }
     Span alias=aliases.items[visit->current];
     if(!strcmp(op,"expire_alias")) {
         expire_text_alias(alias,visit->mode==AWAIT_BORROW ? DIRECT_AWAIT : OWNER_EDIT);
@@ -98,10 +110,24 @@ static int visit_borrows(size_t owner,enum BorrowMode mode) {
 
 static void invalidate_borrows(size_t id) { (void)visit_borrows(id,INVALIDATE); }
 
+/* -1 拒絕，0 一般來源，1 需記錄會消耗參數的函式。 */
+static int text_source(size_t id,enum BorrowMode mode,int exclusive) {
+#ifdef VOILES_BORROWS
+    BorrowVisit visit={.owner=id,.mode=mode,.exclusive=exclusive};
+    SeedMachine machine={.context=&visit,.host=borrow_operation};
+    return (int)voiles_borrow_entry(&machine);
+#else
+    if(owner_slot(id)!=id) return -1;
+    if(mode==BORROW_SOURCE) return exclusive && !writable_slot(id) ? -1 : 0;
+    if(id<shared_text.count) return -1;
+    return declaration_in(&parameters,locals.items[id]) || declaration_in(&multi_parameters,locals.items[id]);
+#endif
+}
+
 static void transfer_text(size_t id) {
-    if(owner_slot(id)!=id || id<shared_text.count) value_failure("不可移交借用或共享字串");
-    if(declaration_in(&parameters,locals.items[id]) || declaration_in(&multi_parameters,locals.items[id]))
-        append(&consuming,functions.items[functions.count-1]);
+    int disposition=text_source(id,TRANSFER_TEXT,0);
+    if(disposition<0) value_failure("不可移交借用或共享字串");
+    if(disposition>0) append(&consuming,functions.items[functions.count-1]);
     invalidate_borrows(id);
     append(&moved_text,locals.items[id]);
     fprintf(out,"take(&local_%zu)",id);
@@ -310,7 +336,7 @@ static void text_binding(void) {
         Span origin=name();
         size_t id=text_id(origin);
         expect("."); expect("borrow"); expect("("); expect(")");
-        if(id!=local_index(origin) || (mutable && !writable_slot(id)))
+        if(text_source(local_index(origin),BORROW_SOURCE,mutable)<0)
             error("借用來源不可變或已是借用");
         if(visit_borrows(id,mutable ? MUTABLE_BORROW : SHARED_BORROW)) {
             if(public_cli && !single_source_io && last_emitted_site) {

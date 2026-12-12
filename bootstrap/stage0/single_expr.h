@@ -32,8 +32,6 @@ static int64_t single_operation(void *context,const char *op,const char *arg) {
     if(!strcmp(op,"single_reduce")) {
         if(e->count<2) abort();
         ConstantTerm rhs=e->terms[--e->count], *lhs=&e->terms[e->count-1];
-        if(lhs->type==2) { cursor=lhs->site; error("靜態錯誤: 整數加減左運算元必須為 int"); }
-        if(rhs.type==2) { cursor=rhs.site; error("靜態錯誤: 整數加減右運算元必須為 int"); }
         lhs->type=1;
         lhs->known=lhs->known && rhs.known;
         if(lhs->known && (*arg=='+' ? __builtin_add_overflow(lhs->value,rhs.value,&lhs->value)
@@ -43,18 +41,26 @@ static int64_t single_operation(void *context,const char *op,const char *arg) {
         }
         return 1;
     }
-    if(!strcmp(op,"single_validate")) {
-        if(!e->count) return 0;
-        ConstantTerm value=e->terms[e->count-1];
-        int condition=!strcmp(arg,"condition");
-        int expected=condition || seed_returns_bool ? 2 : 1;
-        if(value.type && value.type!=expected) {
-            cursor=value.site;
-            error(condition ? "靜態錯誤: if 條件必須具有 bool 型別" : "靜態錯誤: 回傳值型別與函式標註不一致");
-        }
-        return 0;
+    if(!strcmp(op,"single_type")) {
+        if(!strcmp(arg,"result")) return seed_returns_bool ? 2 : 1;
+        if(!strcmp(arg,"top")) return e->count ? e->terms[e->count-1].type : 0;
+        if(!strcmp(arg,"left") && e->count>=2) return e->terms[e->count-2].type;
+        abort();
     }
     if(!strcmp(op,"single_error")) {
+        if(!strcmp(arg,"left_type")) {
+            cursor=e->terms[e->count-2].site;
+            error("靜態錯誤: 整數加減左運算元必須為 int");
+        }
+        if(!strcmp(arg,"right_type")) {
+            cursor=e->terms[e->count-1].site;
+            error("靜態錯誤: 整數加減右運算元必須為 int");
+        }
+        if(!strcmp(arg,"condition_type") || !strcmp(arg,"return_type")) {
+            cursor=e->terms[e->count-1].site;
+            error(!strcmp(arg,"condition_type") ? "靜態錯誤: if 條件必須具有 bool 型別" :
+                                                  "靜態錯誤: 回傳值型別與函式標註不一致");
+        }
         if(!strcmp(arg,"return")) { --cursor; error("語法錯誤: 語句之間必須以換行分隔"); }
         if(!strcmp(arg,"condition")) { space(); error("語法錯誤: if 與 else if 條件缺少右圓括號"); }
         error(!strcmp(e->mode,"assign") ? "語法錯誤: 首版 var 賦值只接受同型別常值或合法具名變數" :

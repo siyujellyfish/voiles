@@ -59,8 +59,7 @@ static int native_match(void) {
         fputs("{\n",out);
         if(!flow_block()) {
             reachable=1;
-            for(size_t i=0;i<uninitialized.count;i++)
-                if(!contains(&joined,uninitialized.items[i])) append(&joined,uninitialized.items[i]);
+            join_pending(&joined,&uninitialized,0,0);
         }
         fputs("}\n",out);
         restore_pending(entry); entry=copy_pending();

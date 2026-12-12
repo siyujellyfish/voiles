@@ -1,14 +1,20 @@
 import host
 
-fn main()->int{
-    if(host.local_fact("join") != 0){
-        if(host.local_fact("other_exits") != 0){
-            if(host.local_fact("current_exits") != 0){return 0}
-            return 1
+fn pending_set()->int{
+    var status:int = 0
+    if(host.local_fact("current_exits") != 0){status = host.clear_pending()}
+    if(host.local_fact("other_exits") != 0){return status}
+    const scope:int = host.local_fact("scope")
+    while(host.next_pending() != 0){
+        if(host.local_fact("member") == scope){
+            status = status + host.keep_pending()
         }
-        if(host.local_fact("current_exits") != 0){return 2}
-        return 3
     }
+    return status
+}
+
+fn main()->int{
+    if(host.local_fact("set") != 0){return pending_set()}
     if(host.local_fact("pending") != 0){
         if(host.local_fact("visible") != 0){return host.local_fact("pending_slot")}
         return host.local_fact("pending_name")

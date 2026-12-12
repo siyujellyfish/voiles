@@ -1,6 +1,15 @@
 import host
 
+fn argument_order()->int{
+    if(host.signature_fact("labeled") != 0){
+        if(host.signature_fact("found") == 0){return 1}
+    }else if(host.signature_fact("after_named") != 0){return 2}
+    if(host.signature_fact("given") != 0){return 3}
+    return 0
+}
+
 fn main()->int{
+    if(host.signature_fact("argument") != 0){return argument_order()}
     while(host.next_signature("boolean") != 0){
         if(host.signature_fact("bool_result") == 0){return 1}
     }

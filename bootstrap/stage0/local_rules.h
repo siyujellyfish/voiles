@@ -5,8 +5,17 @@ extern int64_t voiles_local_rules_entry(SeedMachine *);
 static int64_t local_fact(void *context,const char *op,const char *key) {
     LocalQuery *q=context;
     Span n=q->name;
+    if(!strcmp(op,"next_pending")) {
+        if(q->index>=q->input->count) return 0;
+        q->name=q->input->items[q->index++];
+        return 1;
+    }
+    if(!strcmp(op,"keep_pending")) { append(q->output,n); return 0; }
+    if(!strcmp(op,"clear_pending")) { q->output->count=0; return 0; }
     if(strcmp(op,"local_fact")) abort();
-    if(!strcmp(key,"join")) return q->kind==JOIN_PATHS;
+    if(!strcmp(key,"set")) return q->kind==JOIN_PATHS || q->kind==LEAVE_SCOPE;
+    if(!strcmp(key,"scope")) return q->kind==LEAVE_SCOPE;
+    if(!strcmp(key,"member")) return declaration_in(q->lookup,n);
     if(!strcmp(key,"other_exits")) return q->other_exits;
     if(!strcmp(key,"current_exits")) return q->current_exits;
     if(!strcmp(key,"pending")) return q->kind==PENDING_READ;
@@ -36,7 +45,14 @@ static int local_rule(LocalQuery q) {
 }
 #else
 static int local_rule(LocalQuery q) {
-    if(q.kind==JOIN_PATHS) return !q.current_exits + 2*!q.other_exits;
+    if(q.kind==JOIN_PATHS || q.kind==LEAVE_SCOPE) {
+        if(q.current_exits) q.output->count=0;
+        if(!q.other_exits) for(size_t i=0;i<q.input->count;i++) {
+            Span n=q.input->items[i];
+            if(declaration_in(q.lookup,n)==(q.kind==LEAVE_SCOPE)) append(q.output,n);
+        }
+        return 0;
+    }
     if(q.kind==PENDING_READ) return q.index==SIZE_MAX ? contains(&uninitialized,q.name)
         : declaration_in(&uninitialized,locals.items[q.index]);
     if(q.kind==WRITE_BOOL) return contains(&bool_vars,q.name);
@@ -49,3 +65,16 @@ static int local_rule(LocalQuery q) {
         !collection_kind(q.name) && !local_record_type(slot).n && !declaration_in(&borrowed_nodes,slot);
 }
 #endif
+
+/* 分支合併取聯集，離開作用域時只保留入口即存在且仍未初始化的宣告。 */
+static void join_pending(Names *output,const Names *other,int other_exits,int current_exits) {
+    LocalQuery q={.kind=JOIN_PATHS,.input=other,.lookup=output,.output=output,
+                  .other_exits=other_exits,.current_exits=current_exits};
+    if(local_rule(q)) abort();
+}
+static Names pending_after_scope(const Names *entry) {
+    Names remaining={0};
+    LocalQuery q={.kind=LEAVE_SCOPE,.input=entry,.lookup=&uninitialized,.output=&remaining};
+    if(local_rule(q)) abort();
+    return remaining;
+}
