@@ -1,0 +1,9 @@
+import host
+
+fn main()->int{
+    var status:int = 0
+    while(host.at_simple_local() != 0){
+        status = status + host.simple_local()
+    }
+    return status
+}

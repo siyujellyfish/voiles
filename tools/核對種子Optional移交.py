@@ -25,3 +25,22 @@ verify(Path(sys.argv[1]).resolve(strict=True), [
      "except EvaluationError{return n-9223372036854775765}}", 42),
     ("fn main()->int{const n:int=40 return n+=2}", "reject"),
 ])
+
+# 同層語句不應占用解析遞迴深度。65 組持有者亦跨越狀態表的兩次擴容。
+def wide_block(restore_first):
+    slots = range(65)
+    owners = "".join(f"var x{i}:Optional[int] = 1\nvar old{i}:Optional[int] = x{i}.move()\n"
+                     for i in slots)
+    yes = "".join(f"x{i} = 42\n" for i in slots)
+    no = "".join(f"x{i} = 42\n" for i in reversed(slots) if i or restore_first)
+    checks = "".join(f"if(x{i} == none){{ return 0 }}\n" for i in slots)
+    return ("fn main()->int{\n" + owners + "if(false){\n" + yes + "} else {\n" + no
+            + "}\n" + checks + "if(x0 != none){ return x0 }\nreturn 0\n}")
+
+
+verify(Path(sys.argv[1]).resolve(strict=True), [
+    (wide_block(True), 42),
+    (wide_block(False), "reject"),
+    ("fn main()->int{\n" + "".join(f"var n{i}:int = {i}\n" for i in range(240))
+     + "return n239 - n197\n}", 42),
+])
