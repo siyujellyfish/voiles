@@ -116,8 +116,14 @@ static void scan_scalar_signatures(void) {
     cursor=saved;
 }
 
-static void scalar_declaration(SeedSignature *sig,int asynchronous) {
-    if(is(sig->function,"main")) error("main 不接受參數");
+static void scalar_declaration(SeedSignature *sig,int asynchronous,const char *function_site) {
+    if(is(sig->function,"main")) {
+        if(public_cli && !single_source_io) {
+            cursor=function_site;
+            error("靜態錯誤: 跨檔直線執行需要已驗證的 int 函式簽章");
+        }
+        error("main 不接受參數");
+    }
     if(shared_text.count) error("共享字串子集僅支援無參數函式");
     expect("(");
     for(size_t i=0;i<sig->names.count;i++) {
@@ -292,7 +298,7 @@ static void multi_call(SeedSignature *sig) {
                     append(&borrowed,locals.items[id]);
                     fprintf(out,"retain(local_%zu)",id);
                 } else {
-                    if(contains(&borrowed,locals.items[id])) error("引數借用衝突");
+                    if(contains(&borrowed,locals.items[id])) value_failure("引數借用衝突");
                     cursor=saved;
                     text_expression();
                 }
@@ -341,10 +347,10 @@ static void collection_call(int kind) {
     SeedSignature *sig=signature_of(target);
     if(!sig || collection_type_kind(sig->result)!=kind || (imported_count && !qualified))
         error("需要同型容器結果函式");
-    append(&immediate_calls,target);
     expect("(");
     fputs("SEED_CHECK(",out);
     multi_call(sig);
+    remember_call(target,0);
     fputs(")",out);
 }
 
@@ -358,7 +364,6 @@ static void optional_call(int mask) {
     SeedSignature *sig=signature_of(target);
     int result=sig?optional_signature_mask(sig->result):0;
     if(!result || (result&~mask) || imported_count) error("Optional 返回候選不符");
-    append(&immediate_calls,target);
     expect("(");
-    fputs("SEED_CHECK(",out); multi_call(sig); fputs(")",out);
+    fputs("SEED_CHECK(",out); multi_call(sig); remember_call(target,0); fputs(")",out);
 }

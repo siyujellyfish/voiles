@@ -113,11 +113,7 @@ public_cli=getenv("VOILES_PUBLIC_CLI")!=NULL;
         if(!digits) scan_scalar_signatures();
         parse_program();
     }
-    for(size_t i=0;i<awaited_calls.count;i++)
-        if(!contains(&async_functions,awaited_calls.items[i])) error("等待需要 async 函式");
-    for(size_t i=0;i<immediate_calls.count;i++)
-        if(contains(&async_functions,immediate_calls.items[i])) error("async 呼叫需要直接等待");
-    free(async_functions.items); free(awaited_calls.items); free(immediate_calls.items);
+    verify_calls();
     for(size_t i=0;i<seed_bool_calls.count;i++)
         if(!contains(&seed_bool_functions,seed_bool_calls.items[i])) error("呼叫需要 bool 返回函式");
     for(size_t i=0;i<calls.count;i++)
@@ -132,8 +128,6 @@ public_cli=getenv("VOILES_PUBLIC_CLI")!=NULL;
         Span expected=parameter_types.items[j], actual=argument_types.items[i];
         if(expected.n!=actual.n || (expected.n && !same(expected,actual))) error("實參型別不符");
     }
-    for(size_t i=0;i<read_calls.count;i++)
-        if(contains(&consuming,read_calls.items[i])) error("需要明確移交字串");
     for(size_t i=0;i<calls.count;i++) if(contains(&decimal_functions,calls.items[i])) error("需要 float 呼叫位置");
     for(size_t i=0;i<nullary_calls.count;i++)
         if(contains(&unary_functions,nullary_calls.items[i]) || signature_of(nullary_calls.items[i])) error("實參數量不符");
@@ -248,7 +242,8 @@ public_cli=getenv("VOILES_PUBLIC_CLI")!=NULL;
     free(single_globals.items); free(single_booleans.items); free(single_mutable.items); free(single_pending.items);
     free(signatures); free(source_function_names.items); free(multi_parameters.items);
     free(text_results.items); free(parameters.items); free(consuming.items);
-    free(read_calls.items); free(named_arguments.items);
+    free(delayed_names.items); free(delayed_sites.items);
+    free(last_alias_read); free(named_arguments.items);
     free(shared_text.items); free(aliases.items); free(owners.items); free(invalid_aliases.items); free(invalidations);
     free(text_locals.items); free(moved_text.items);
     free(decimal_functions.items); free(decimal_locals.items);

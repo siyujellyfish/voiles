@@ -40,6 +40,7 @@ static inline void error(const char *reason) {
     fprintf(stderr,"%s:%zu:%zu: %s\n",file,line,column,reason);
     exit(1);
 }
+#include "diagnostic.h"
 static inline int first(char c) { return (c>='a'&&c<='z') || (c>='A'&&c<='Z') || c=='_'; }
 static inline int digit(char c) { return c>='0' && c<='9'; }
 static inline int word(char c) { return first(c) || digit(c); }
@@ -88,11 +89,19 @@ static inline void reject_condition_type(void) {
         error("靜態錯誤: 分支需要 bool 條件");
     }
 }
+static inline int starts(const char *token);
 static inline void statement_site(void) {
     if(!public_cli || rust || host_imported) return;
     space();
     if(last_emitted_site==cursor) return;
     last_emitted_site=cursor;
+    diagnostic.field_error=NULL;
+    diagnostic.path=file;
+    diagnostic.input=source;
+    diagnostic.site=cursor;
+    diagnostic.role=starts("return") ? VALUE_RETURN : VALUE_OTHER;
+    if(starts("if") || starts("try") || starts("with") || starts("while") || starts("for"))
+        diagnostic.control_flow=1;
     size_t line,column;
     voiles_position(source,cursor,&line,&column);
     fputs("\n#undef SEED_SITE\n#define SEED_SITE \"",out);
@@ -108,7 +117,13 @@ static inline void finish_declaration(void) {
     if(p>source && p[-1]!='\r' && p[-1]!='\n')
         error("語法錯誤: 語句之間必須換行");
 }
-static inline void expect(const char *s) { if (!take(s)) error(s); }
+static inline void expect(const char *s) {
+    if(!take(s)) {
+        if(diagnostic.role==VALUE_TEXT || diagnostic.role==VALUE_TEXT_RESULT ||
+           diagnostic.role==VALUE_RECORD_RESULT || diagnostic.role==VALUE_UPPER) value_failure(s);
+        error(s);
+    }
+}
 static inline Span name(void) {
     space();
     if(tokens) {
@@ -117,11 +132,11 @@ static inline Span name(void) {
         cursor=source+t->end;
         return (Span){source+t->start,t->end-t->start};
     }
-    if (!first(*cursor)) error(public_cli && !single_source_io ? "語法錯誤: 需要合法的名稱或型別名稱" : "預期名稱");
+    if (!first(*cursor)) value_failure(public_cli && !single_source_io ? "語法錯誤: 需要合法的名稱或型別名稱" : "預期名稱");
     const char *start=cursor++;
     while (word(*cursor)) ++cursor;
     Span result={start,(size_t)(cursor-start)};
-    if(keyword(result)) error("關鍵字不能作為名稱");
+    if(keyword(result)) value_failure("關鍵字不能作為名稱");
     return result;
 }
 static inline int contains(const Names *names,Span n) {
@@ -179,7 +194,7 @@ static inline int starts(const char *token) {
     return match;
 }
 /* Outstanding initialization obligations on the current control-flow path. */
-static Names uninitialized, entry_pending[192];
+static Names uninitialized, entry_pending[192], delayed_names, delayed_sites;
 static Names copy_pending(void) {
     Names copy={0};
     for(size_t i=0;i<uninitialized.count;i++) append(&copy,uninitialized.items[i]);
@@ -189,17 +204,33 @@ static void restore_pending(Names state) {
     free(uninitialized.items);
     uninitialized=state;
 }
+static int pending_name(Span n) {
+    if(!contains(&uninitialized,n)) return 0;
+    for(size_t i=locals.count;i>0;i--) if(same(locals.items[i-1],n)) {
+        for(size_t j=0;j<uninitialized.count;j++)
+            if(uninitialized.items[j].p==locals.items[i-1].p) return 1;
+        return 0;
+    }
+    return 1;
+}
 static void require_initialized(Span n) {
-    if(contains(&uninitialized,n)) {
+    if(pending_name(n)) {
         if(single_source_io) { cursor=n.p; error("靜態錯誤: 變數在所有可達路徑完成初始化前不可讀取"); }
+        if(public_cli && diagnostic.site && !flow_diagnostic(diagnostic)) {
+            for(size_t i=delayed_names.count;i>0;i--) if(same(delayed_names.items[i-1],n)) {
+                cursor=delayed_sites.items[i-1].p;
+                error("靜態錯誤: 此執行路徑需要初值");
+            }
+        }
         if(public_cli && return_site && return_site==last_emitted_site) {
             cursor=return_site;
             error("靜態錯誤: 回傳型別不符");
         }
-        error("讀取前必須初始化");
+        value_failure("讀取前必須初始化");
     }
 }
 static void mark_initialized(Span n) {
+    if(!pending_name(n)) return;
     for(size_t i=0;i<uninitialized.count;i++) if(same(uninitialized.items[i],n)) {
         uninitialized.items[i]=uninitialized.items[--uninitialized.count]; return;
     }
@@ -261,7 +292,7 @@ static inline void bool_binding(void) {
     if(!rust) { fputs("b_",out); write_span(n); fputs(" = done || part; }\n",out); }
     else fputs(";\n",out);
     if(!declaration) mark_initialized(n);
-    if(declaration) append(mutable ? &bool_vars : &bool_consts,n);
+    if(declaration) { diagnostic.typed_local=1; append(mutable ? &bool_vars : &bool_consts,n); }
 }
 
 #ifdef VOILES_SEED_DIGITS
@@ -377,7 +408,8 @@ static inline void local_value(Span n) {
         return;
     }
     if(decimal_name(n)) error("float 不可作為 int");
-    for(size_t i=0;i<locals.count;i++) {
+    for(size_t end=locals.count;end>0;--end) {
+        size_t i=end-1;
         if(same(locals.items[i],n)) {
             SeedRecord *r=record_type(local_record_type(locals.items[i]));
             if(r) {
@@ -401,11 +433,17 @@ static inline void local_value(Span n) {
             return;
         }
     }
+    if(reading_imported_entry) {
+        for(size_t i=0;i<imported_aliases.count;i++)
+            if(same(imported_aliases.items[i],n) && contains(&shared_ints,imported_symbols.items[i])) {
+                fputs("shared_",out); write_span(imported_symbols.items[i]); return;
+            }
+    }
     if(!reading_imported_entry && contains(&shared_ints,n)) {
         fputs("shared_",out); write_span(n); return;
     }
     if(single_source_io) { cursor=n.p; error("靜態錯誤: 找不到已宣告且可讀取的具名變數"); }
-    error("未知或未初始化的區域名稱");
+    value_failure("未知或未初始化的區域名稱");
 }
 /* Resolve the source spelling before emitting the canonical record type. */
 static SeedRecord *visible_record(Span root) {
@@ -437,8 +475,12 @@ static inline void begin_local(void) { statement_site();
     if(!mutable) expect("const");
     pending_local=name();
     if(mutable && !rust) append(&mutable_slots,pending_local);
-    if(bool_name(pending_local) || (contains(&locals,pending_local) &&
-       (!single_source_io || !nesting || local_index(pending_local)>=scope_base[nesting-1].ints))) {
+    int shadows_outer_int=!rust && nesting && contains(&locals,pending_local) &&
+        local_index(pending_local)<scope_base[nesting-1].ints &&
+        !text_name(pending_local) && !decimal_name(pending_local) && !optional_int_name(pending_local) &&
+        !collection_kind(pending_local) && !local_record_type(locals.items[local_index(pending_local)]).n &&
+        !declaration_in(&borrowed_nodes,locals.items[local_index(pending_local)]);
+    if(bool_name(pending_local) || (contains(&locals,pending_local) && !shadows_outer_int)) {
         if(single_source_io) { cursor=last_emitted_site; error("靜態錯誤: 同一作用域重複宣告變數"); }
         error("重複區域名稱");
     }
@@ -458,7 +500,8 @@ static inline void end_local(void) {
 }
 static Names unary_functions, unary_calls, nullary_calls, seed_bool_functions, seed_bool_calls;
 static size_t imported_count;
-static Names async_functions, awaited_calls, immediate_calls;
+static Names async_functions;
+#include "call_checks.h"
 #include "arguments.h"
 static inline void checked_call(Span target,int boolean,int awaited) {
     int qualified=qualified_call; qualified_call=0;
@@ -469,15 +512,16 @@ static inline void checked_call(Span target,int boolean,int awaited) {
         else for(size_t i=0;i<imported_count;i++)
             if(same(functions.items[i],target)) error("不可直接呼叫未匯入的模組函式");
     }
-    append(awaited ? &awaited_calls : &immediate_calls,target);
+    int reads_text=0;
     append(boolean ? &seed_bool_calls : &calls,target);
     expect("(");
     SeedSignature *sig=signature_of(target);
     if(!rust && !host_imported) fputs("SEED_CHECK(",out);
     if(sig) {
-        if(is(sig->result,"none")) { reject_condition_type(); error("none 不可當作純量"); }
+        if(is(sig->result,"none")) { reject_condition_type(); value_failure("none 不可當作純量"); }
         if(node_signature_type(sig->result)) error("容器或 Optional 結果不可當作純量");
         multi_call(sig);
+        remember_call(target,awaited);
         if(!host_imported) fputs(")",out);
         return;
     }
@@ -511,7 +555,7 @@ static inline void checked_call(Span target,int boolean,int awaited) {
                 type=(Span){"str",3};
                 transfer_text(id);
             } else if(text_name(arg) && starts(")")) {
-                append(&read_calls,target);
+                reads_text=1;
                 type=(Span){"str",3};
                 fprintf(out,"retain(local_%zu)",text_id(arg));
             } else if(type.n && starts(".")) {
@@ -528,6 +572,8 @@ static inline void checked_call(Span target,int boolean,int awaited) {
     }
     fputs(rust ? ")?" : ")",out);
     if(!rust && !host_imported) fputs(")",out);
+    size_t check=remember_call(target,awaited);
+    call_checks.items[check].reads_text=reads_text;
     if(boolean && rust) fputs("\n}",out);
 }
 static inline void scalar_call(Span target,int boolean) {
@@ -535,12 +581,8 @@ static inline void scalar_call(Span target,int boolean) {
 }
 static inline void atom(void) {
     if(!rust && take("await")) {
-        if(selections.count) error("元素借用不能跨越等待");
-        Span caller=functions.items[functions.count-1];
-        if(!is(caller,"main") && !contains(&async_functions,caller))
-            error("直接等待限 main 或 async 函式");
-        (void)visit_borrows(0,AWAIT_BORROW);
         checked_call(name(),0,1);
+        (void)visit_borrows(0,AWAIT_BORROW);
         return;
     }
     space();
@@ -588,7 +630,7 @@ static inline void atom(void) {
         expect(")"); fputs(rust?")?":")",out);
     } else if(!starts("(")) local_value(n);
     else {
-        if(contains(&text_results,n) || factory(n)) error("結果不可當作整數");
+        if(contains(&text_results,n) || factory(n)) value_failure("結果不可當作整數");
         scalar_call(n,0);
     }
 }
@@ -657,6 +699,8 @@ static inline void single_decl_type(void) {
     cursor=saved;
 }
 static inline void begin_function(void) {
+    diagnostic=(DiagnosticSite){0};
+    delayed_names.count=delayed_sites.count=0;
     single_outer_return=0;
     space(); const char *function_site=cursor;
     if(single_source_io && !at("fn")) { space(); error("語法錯誤: 首版頂層只接受 fn、const、var 宣告"); }
@@ -684,7 +728,7 @@ static inline void begin_function(void) {
             load_single_globals();
         }
         SeedSignature *sig=signature_of(n);
-        if(sig && sig->scalar) { scalar_declaration(sig,asynchronous); return; }
+        if(sig && sig->scalar) { scalar_declaration(sig,asynchronous,function_site); return; }
     }
     expect("(");
     Span parameter={0}, param_type={0};
@@ -764,12 +808,13 @@ static int at_none_call(void) {
 static void emit_none_call(void) {
     Span target=name();
     expect("("); fputs("SEED_CHECK(",out);
-    multi_call(signature_of(target)); fputs(")",out);
+    multi_call(signature_of(target));
+    remember_call(target,0); fputs(")",out);
 }
 static void none_value(void) {
     if(take("none")) fputs("0",out);
     else if(at_none_call()) emit_none_call();
-    else error("需要 none 返回值");
+    else value_failure("需要 none 返回值");
     if(!at("}")) error("none 返回後需要結束區塊");
 }
 #include "native_integer.h"
@@ -779,6 +824,7 @@ static inline void term(const char *local) {
     if(condition_site && (!strcmp(local,"left") || !strcmp(local,"right")) &&
        (at("none") || at("true") || at("false") || at("\""))) reject_condition_type();
     if(returned_record && !strcmp(local,"result")) {
+        diagnostic.role=VALUE_RECORD_RESULT;
         size_t id=local_index(name());
         expect("."); expect("move"); expect("("); expect(")");
         fprintf(out,"SeedRecord%zu result=",(size_t)(returned_record-records));
@@ -806,6 +852,7 @@ static inline void term(const char *local) {
         return;
     }
     if(text_result && !strcmp(local,"result")) {
+        diagnostic.role=VALUE_TEXT_RESULT;
         fputs("Text *result=",out);
         text_expression();
         if(!at("}")) error("字串返回值後需要結束區塊");
@@ -848,9 +895,16 @@ static inline void additive_term(const char *local) {
 static const char *comparison_op[192];
 static int implicit_body[192], continuation;
 static const char *single_body_start[192];
+static void inspect_flow_body(void);
 static inline void begin_body(void) {
     condition_site=NULL;
     if(nesting==192) error("種子解析巢狀過深");
+    if(!nesting && public_cli && !single_source_io) {
+        diagnostic.object_result=returned_record!=NULL;
+        diagnostic.text_result=text_result;
+        diagnostic.typed_signature=seed_returns_bool || decimal_result || none_result || optional_result || collection_result ||
+            bool_consts.count || bool_vars.count;
+    }
     entry_pending[nesting]=copy_pending();
     scope_base[nesting].node_moves=node_changes.count;
     scope_base[nesting].moves=moved_records.count;
@@ -862,6 +916,7 @@ static inline void begin_body(void) {
     if(!continuation) expect("{");
     continuation=0;
     if(single_source_io) { space(); single_body_start[nesting-1]=cursor; }
+    if(public_cli && !single_source_io && nesting==1) inspect_flow_body();
     if(element) {
         scope_base[nesting-1].constants=0;
         list_statements(0);
@@ -956,7 +1011,7 @@ static inline const char *read_comparison(void) {
             return operators[i];
         }
     }
-    error("需要比較運算子");
+    value_failure("需要比較運算子");
     return NULL;
 }
 static inline void comparison(void) {

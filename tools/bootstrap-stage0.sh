@@ -40,6 +40,7 @@ cmp "$work/1/voiles" "$work/2/voiles"
 "$previous" emit-c "$src/utf8.voil" > "$work/utf8.c"
 "$previous" emit-c "$src/text_borrows.voil" > "$work/text_borrows.c"
 "$previous" emit-c "$src/collection_access.voil" > "$work/collection_access.c"
+"$previous" emit-c "$src/diagnostic.voil" > "$work/diagnostic.c"
 "$previous" emit-c "$src/bindings.voil" > "$work/bindings.c"
 "$previous" emit-c "$src/single_expr.voil" > "$work/single_expr.c"
 link_compiler() {
@@ -51,7 +52,8 @@ link_compiler() {
         cc -std=c11 -O2 -Wall -Wextra -Werror -Dvoiles_seed_entry=voiles_collection_entry -I"$src" -c collection_access.c -o collection_access.o &&
         cc -std=c11 -O2 -Wall -Wextra -Werror -Dvoiles_seed_entry=voiles_single_expr_entry -I"$src" -c single_expr.c -o single_expr.o &&
         cc -std=c11 -O2 -Wall -Wextra -Werror -Dvoiles_seed_entry=voiles_bindings_entry -I"$src" -c bindings.c -o bindings.o &&
-        cc -std=c11 -O2 -Wall -Wextra -Werror -DVOILES_BINDINGS -DVOILES_SINGLE_EXPR -DVOILES_BORROWS -DVOILES_SOURCE_POSITION -DVOILES_SEED_DIGITS "-DVOILES_VERSION=\"$version\"" -I"$src" compiler.c digits.c position.o utf8.o text_borrows.o collection_access.o bindings.o single_expr.o "$src/position_host.c" "$src/compiler_host.c" -o compiler)
+        cc -std=c11 -O2 -Wall -Wextra -Werror -Dvoiles_seed_entry=voiles_diagnostic_entry -I"$src" -c diagnostic.c -o diagnostic.o &&
+        cc -std=c11 -O2 -Wall -Wextra -Werror -DVOILES_DIAGNOSTIC -DVOILES_BINDINGS -DVOILES_SINGLE_EXPR -DVOILES_BORROWS -DVOILES_SOURCE_POSITION -DVOILES_SEED_DIGITS "-DVOILES_VERSION=\"$version\"" -I"$src" compiler.c digits.c position.o utf8.o text_borrows.o collection_access.o diagnostic.o bindings.o single_expr.o "$src/position_host.c" "$src/compiler_host.c" -o compiler)
 }
 cp "$work/2/parser.c" "$work/parser.c"
 link_compiler "$work"
@@ -72,8 +74,10 @@ rebuild position "$src/position.voil" emit-c
 rebuild utf8 "$src/utf8.voil" emit-c
 rebuild text_borrows "$src/text_borrows.voil" emit-c
 rebuild collection_access "$src/collection_access.voil" emit-c
+rebuild diagnostic "$src/diagnostic.voil" emit-c
 rebuild bindings "$src/bindings.voil" emit-c
 rebuild single_expr "$src/single_expr.voil" emit-c
+cmp "$work/diagnostic.c" "$work/rebuilt/diagnostic.c"
 cmp "$work/bindings.c" "$work/rebuilt/bindings.c"
 cmp "$work/single_expr.c" "$work/rebuilt/single_expr.c"
 cmp "$work/text_borrows.c" "$work/rebuilt/text_borrows.c"

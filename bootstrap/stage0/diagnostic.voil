@@ -1,0 +1,9 @@
+import host
+
+fn main()->int{
+    if(host.diagnostic_fact("object_result") != 0){return 0}
+    if(host.diagnostic_fact("text_result") != 0){return 1}
+    if(host.diagnostic_fact("typed_signature") != 0){return 1}
+    if(host.diagnostic_fact("control_flow") != 0){return 1}
+    return host.diagnostic_fact("typed_local")
+}

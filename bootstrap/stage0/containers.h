@@ -471,6 +471,11 @@ static void collection_binding(void) {
     expect(":");
     const char *start=cursor;
     int record_kind=scan_collection_type();
+    if(!record_kind && public_cli && !single_source_io && take("list") && take("[") &&
+       peek_word().n && !keyword(peek_word())) {
+        cursor=declaration;
+        error("靜態錯誤: 容器需要具型別常值或有效的整筆移動來源");
+    }
     if(record_kind>=RECORD_LIST_BASE) {
         expect("="); fprintf(out,"AUTO_NODE local_%zu=",locals.count);
         if(take("[")) { expect("]"); fputs("node(LIST,0,SEED_SITE)",out); }
@@ -551,7 +556,7 @@ static void collection_method(void) {
         cursor=n.p;
         error("靜態錯誤: 容器操作的權限或參數型別不符");
     }
-    if(kind>=RECORD_LIST_BASE) append_record(id,kind);
+    if(kind>=RECORD_LIST_BASE) { diagnostic.role=VALUE_APPEND; append_record(id,kind); }
     else collection_insert(id,kind,0);
     expect(")");
     if(public_cli && !single_source_io && (take("+") || take("-"))) {

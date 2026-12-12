@@ -100,6 +100,7 @@ static int compound_return(void) {
     space();
     const char *operation=cursor;
     if(!take("+=")) { cursor=saved; return 0; }
+    diagnostic.role=VALUE_EFFECT;
     require_initialized(target);
     if(!reading_imported_entry && contains(&shared_ints,target) && !contains(&locals,target) && !bool_name(target)) {
         fputs("int64_t previous=shared_",out); write_span(target); fputs(";\n",out);
@@ -111,7 +112,7 @@ static int compound_return(void) {
     size_t slot=local_index(target);
     if(!writable_slot(slot) || text_name(target) || decimal_name(target) ||
        optional_int_name(target) || collection_kind(target) || local_record_type(locals.items[slot]).n)
-        error("加法賦值需要可變 int");
+        value_failure("加法賦值需要可變 int");
     fprintf(out,"int64_t previous=local_%zu;\n",slot);
     native_sum(0);
     emit_arithmetic_site(operation);

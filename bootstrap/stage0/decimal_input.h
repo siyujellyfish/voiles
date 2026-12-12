@@ -47,7 +47,7 @@ static int64_t decimal_literal_value(void) {
     if(!digit(*cursor)) error("需要十進位常值");
     if(*cursor=='0' && digit(cursor[1])) error("十進位常值不可含多餘前導零");
     for(int fraction=0;fraction<=1;fraction++) {
-        if(fraction && (*cursor!='.' || !digit(cursor[1]))) error("float 需要小數部分");
+        if(fraction && (*cursor!='.' || !digit(cursor[1]))) value_failure("float 需要小數部分");
         if(fraction) ++cursor;
         while(digit(*cursor)) {
             int d=*cursor++-'0';
@@ -79,7 +79,7 @@ static void decimal_atom(void) {
     } else if(take("(")) {
         decimal_expression(); expect(")");
     } else if(take("float")) {
-        if(qualified_module.n && is(qualified_module,"float")) error("靜態錯誤: 模組名稱遮蔽了 float 特殊值");
+        if(qualified_module.n && is(qualified_module,"float")) value_failure("靜態錯誤: 模組名稱遮蔽了 float 特殊值");
         expect(".");
         if(take("nan")) fputs("DEC_NAN",out);
         else { expect("infinity"); fputs("DEC_INF",out); }
@@ -141,6 +141,7 @@ static int at_decimal_binding(void) {
 }
 
 static void decimal_binding(void) {
+    diagnostic.role=VALUE_DECIMAL;
     int mutable=take("var");
     if(!mutable) expect("const");
     Span n=name();
