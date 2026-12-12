@@ -1,0 +1,38 @@
+import host
+
+fn main()->int{
+    const boolean:int = host.pattern_action("subject")
+    var count:int = 0
+    var wildcard:int = 0
+    var reachable:int = 0
+    var status:int = 0
+    while(host.pattern_action("case") != 0){
+        if(wildcard != 0){return -1}
+        wildcard = host.pattern_action("wildcard")
+        if(wildcard == 0){
+            if(boolean == 0){
+                status = host.pattern_action("integer")
+            }else if(host.at("true") != 0){
+                status = host.pattern_action("true")
+            }else{
+                status = host.pattern_action("false")
+            }
+            while(host.pattern_action("next") != 0){
+                if(host.pattern_action("same") != 0){return -2}
+            }
+            status = host.pattern_action("label")
+            count = count + 1
+        }
+        if(host.pattern_action("body") == 0){
+            status = host.pattern_action("join")
+            reachable = 1
+        }
+        status = host.pattern_action("restore")
+    }
+    if(count == 0 and wildcard == 0){return -3}
+    if(wildcard != 0 or (boolean != 0 and count == 2)){
+        if(reachable == 0){return 2}
+        return 1
+    }
+    return status
+}

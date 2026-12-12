@@ -38,7 +38,45 @@ cases = [
     ('var a:list[list[int]]=[[42]]\nwith a[0] as row {with row[0] as x {return x}}', True),
     ('var a:list[Optional[int]]=[42]\nwith a[0] as x {if(x!=none){return x}}\nreturn 0', True),
     ('var a:list[Optional[int]]=[42]\nwith a[0] as x {var b:Optional[int]=x.move()}\nreturn 0', False),
+    (data + 'with a[0] as x {return x}', True),
+    (data + 'with a[0] as a {return a}', False),
+    (data + 'with a[0] as x {with a[0] as x {return x}}', False),
+    (data + 'with a[0] as x {var n:int=x}\na.append(1)\nreturn len(a)+40', True),
+    (data + 'with a[0] as x {var n:int=x}\nreturn x', False),
+    ('var d:dict{str,int}={"a":42}\nwith d["a"] as x {return x}', True),
+    ('var d:dict{int,int}={2:42}\nwith d[1+1] as x {return x}', True),
+    ('var d:dict{bool,int}={true:42}\nwith d[true] as x {return x}', True),
+    ('var d:dict{str,bool}={"a":true}\nwith d["a"] as x {if(x){return 42}else{return 0}}', True),
+    ('var d:dict{str,list[int]}={"a":[42]}\nwith d["a"] as row {with row[0] as x {return x}}', True),
+    ('var v:Optional[int]=none\nv=42\nif(v!=none){return v}\nreturn 0', True),
+    ('var v:Optional[int]=40+2\nvar x:Optional[int]=v\nif(x!=none){return x}\nreturn 0', True),
+    ('var v:Optional[int]=42\nvar x:Optional[int]=v.move()\nif(v!=none){return v}\nreturn 0', False),
+    ('var v:Optional[str]="abc"\nreturn 42', True),
+    ('var v:Optional[float]=4.2\nreturn 42', True),
+    ('var v:Optional[bool]=true\nreturn 42', True),
+    ('var b:bool=false\nvar v:Optional[int,bool]=b\nreturn 42', True),
+    ('var v:Optional[bool]=42\nreturn 0', False),
+    ('var v:Optional[str]=42\nreturn 0', False),
+    ('var v:Optional[int]=42\nvar xs:list[Optional[int]]=[v.move()]\nreturn 0', False),
 ]
+
+# 同一型別同時經過函式簽章預掃描與區域宣告。
+for element in ('int', 'bool', 'list[int]', 'Optional[int]', 'Optional[int,bool]',
+                'Optional[str]', 'Optional[int,str]', 'Optional[bool,str]',
+                'Optional[int,bool,str]', 'Optional[bool]', 'Optional[float]'):
+    for key in ('', 'str', 'int', 'bool'):
+        if key in ('int', 'bool') and element not in ('int', 'bool'):
+            continue
+        kind = f'dict{{{key},{element}}}' if key else f'list[{element}]'
+        empty = '{}' if key else '[]'
+        cases.append((f'var xs:{kind}={empty}\nreturn count(xs.move())', True,
+                      f'fn count(xs:{kind})->int{{return len(xs)+42}}\n'))
+
+for kind, empty in [('list[list[bool]]', '[]'), ('dict{int,list[int]}', '{}'),
+                    ('dict{bool,Optional[int]}', '{}'), ('list[list[Optional[int]]]', '[]'),
+                    ('list[Optional[int,int]]', '[]'), ('list[Optional[int,float]]', '[]')]:
+    cases.append((f'var xs:{kind}={empty}\nreturn 42', False))
+
 
 def invoke(compiler, mode, path):
     result = subprocess.run([compiler, mode, path], capture_output=True, encoding='utf-8', timeout=20)
@@ -47,8 +85,8 @@ def invoke(compiler, mode, path):
 seed, compiler = sys.argv[1:]
 with tempfile.TemporaryDirectory() as directory:
     path = Path(directory) / 'main.voil'
-    for body, valid in cases:
-        path.write_text(schema + 'fn main()->int{\n' + body + '\n}\n', encoding='utf-8')
+    for body, valid, *prefix in cases:
+        path.write_text(schema + ''.join(prefix) + 'fn main()->int{\n' + body + '\n}\n', encoding='utf-8')
         mode = 'emit-c' if valid else 'check'
         first = invoke(seed, mode, path)
         rebuilt = invoke(compiler, mode, path)

@@ -128,7 +128,8 @@ static inline Span name(void) {
     space();
     if(tokens) {
         const SeedToken *t=current_token();
-        if(t->kind!=2) error("需要識別字記號");
+        if(t->kind==1) { cursor=source+t->end; value_failure("關鍵字不能作為名稱"); }
+        if(t->kind!=2) value_failure(public_cli && !single_source_io ? "語法錯誤: 需要合法的名稱或型別名稱" : "預期名稱");
         cursor=source+t->end;
         return (Span){source+t->start,t->end-t->start};
     }
@@ -376,7 +377,11 @@ static inline void integer_literal(void) {
     fprintf(out,rust ? "%" PRIu64 "i64" : "INT64_C(%" PRIu64 ")",v);
 }
 
-static inline int at(const char *token) { return starts(token); }
+static inline int at(const char *token) {
+    /* 引號是整個字串記號的前綴，探測時不切割記號。 */
+    if(tokens && !strcmp(token,"\"")) return current_token()->kind==4;
+    return starts(token);
+}
 static int record_operand(const char *);
 static void record_scalar(const char *);
 #include "decimal_input.h"

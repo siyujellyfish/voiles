@@ -128,3 +128,38 @@ fn ready()->bool{return self.ok}
         ('if(true){x=42}else{x=2\nvar lost:Optional[int]=x.move()}', None),
     ]:
         verify(main(moved + branch + read), expected)
+
+    for body, expected, reason in [
+        ('match(42){case 0{return 0} case 0x2a{return 42} case _{return 1}}',42,''),
+        ('match(true){case false{return 0} case true{return 42}}',42,''),
+        ('match(false){case _{return 42}}',42,''),
+        ('match(-9223372036854775808){case -9223372036854775808{return 42} case _{return 0}}',42,''),
+        ('var n:int\nmatch(true){case true{n=42} case false{n=0}}\nreturn n',42,''),
+        ('var n:int\nmatch(1){case 0{return 1} case _{n=42}}\nreturn n',42,''),
+        ('match(1){case 0{return 0}}\nreturn 42',42,''),
+        ('match(1){case 1{match(false){case true{return 1} case false{return 42}}} case _{return 0}}',42,''),
+        ('match(1){case 1{return 0} case 0x1{return 1} case _{return 2}}',None,'重複模式'),
+        ('match(false){case true{return 1} case true{return 0}}',None,'重複模式'),
+        ('match(1){case _{return 1} case 2{return 2}}',None,'萬用模式必須是最後一臂'),
+        ('match(1){}',None,'缺少模式'),
+        ('var n:int\nmatch(1){case 1{n=42}}\nreturn n',None,''),
+    ]:
+        verify(main(body), expected, reason)
+
+    optional = 'var x:Optional[int]=42\n'
+    for body, expected in [
+        ('if(x!=none){return x}\nreturn 0', 42),
+        ('if(x==none){return 0}else{return x}', None),
+        ('if(not (x==none)){return x}\nreturn 0', 42),
+        ('if(not (x!=none)){return 0}else{return x}', None),
+        ('var ok:bool=x!=none\nif(ok){return x}\nreturn 0', 42),
+        ('const missing:bool=x==none\nif(not missing){return x}\nreturn 0', 42),
+        ('const ok:bool=x!=none\nif(not false){return 42}\nreturn 0', 42),
+        ('if(x!=none){if(x is int){return x}}\nreturn 0', 42),
+        ('if(x is int){return x}\nreturn 0', None),
+        ('if(x!=none){if(x is str){return 42}}\nreturn 0', None),
+        ('var y:Optional[int]=x.move()\nif(x!=none){return 1}\nreturn 0', None),
+        ('if(x==none){return x}\nreturn 0', None),
+        ('while(x!=none){return x}\nreturn 0', None),
+    ]:
+        verify(main(optional + body), expected)

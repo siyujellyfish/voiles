@@ -338,6 +338,57 @@ static int optional_flag_binding(void) {
 skip:
     cursor=saved; return 0;
 }
+#ifdef VOILES_CONDITIONS
+#include "seed_runtime.h"
+typedef struct { const char *saved; Span value; } ConditionFrame;
+extern int64_t voiles_conditions_entry(SeedMachine *);
+static int64_t condition_host(void *context,const char *op,const char *key) {
+    ConditionFrame *frame=context;
+    if(!strcmp(op,"optional_take")) return take(key);
+    if(!strcmp(op,"at")) return at(key);
+    if(strcmp(op,"condition_fact")) abort();
+    if(!strcmp(key,"flag")) {
+        if(cursor!=flag_consumer) return 0;
+        flag_consumer=NULL;
+        return 1;
+    }
+    if(!strcmp(key,"alias")) {
+        if(!same(peek_word(),flag_name)) return 0;
+        (void)name();
+        frame->value=flag_value;
+        return 1;
+    }
+    if(!strcmp(key,"present")) return flag_present;
+    if(!strcmp(key,"reset")) { cursor=frame->saved; return 1; }
+    if(!strcmp(key,"optional")) {
+        frame->value=peek_word();
+        return optional_int_name(frame->value);
+    }
+    if(!strcmp(key,"readable")) {
+        Span n=frame->value;
+        if(!readable_optional(n,0)) return 0;
+        cursor=n.p+n.n;
+        frame->value=locals.items[local_index(n)];
+        return 1;
+    }
+    if(!strcmp(key,"proof")) return same(frame->value,optional_present_proof);
+    abort();
+}
+static Span optional_condition(int *present) {
+    if(rust || host_imported) return (Span){0};
+    ConditionFrame frame={.saved=cursor};
+    SeedMachine machine={.context=&frame,.host=condition_host};
+    int tag=(int)voiles_conditions_entry(&machine);
+    if(tag==-2) { reject_condition_type(); error("Optional 已移交"); }
+    if(tag==-3) { reject_condition_type(); error("is 需要直接非缺失證明"); }
+    if(tag==-4 || (tag>=2 && !readable_optional(frame.value,1<<(tag-2)))) {
+        reject_condition_type(); error("不在 Optional 候選集合");
+    }
+    if(tag<0 || !at(")")) { cursor=frame.saved; return (Span){0}; }
+    *present=tag;
+    return frame.value;
+}
+#else
 static Span optional_condition(int *present) {
     if(rust || host_imported) return (Span){0};
     const char *saved=cursor;
@@ -377,6 +428,8 @@ no_match:
     cursor=saved;
     return (Span){0};
 }
+
+#endif
 
 /* A direct decimal comparison consumes the non-missing proof before entering either arm. */
 static int decimal_optional_comparison(Span proof) {

@@ -1,0 +1,14 @@
+import host
+
+fn main()->int{
+    var status:int = 0
+    if(host.selection_action("dictionary") != 0){
+        status = host.selection_action("key")
+    }else{
+        status = host.selection_action("index")
+    }
+    if(host.selection_action("alias") == 0){return -1}
+    status = status + host.selection_action("bind")
+    const terminal:int = host.selection_action("body")
+    return terminal + status + host.selection_action("leave")
+}
