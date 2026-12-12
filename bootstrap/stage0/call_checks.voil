@@ -1,0 +1,22 @@
+import host
+
+fn main()->int{
+    var marked:int = 0
+    while(host.next_call() != 0){
+        if(host.call_fact("awaited") != host.call_fact("async")){return 1}
+        if(host.call_fact("reads_text") != 0 and host.call_fact("consumes") != 0){return 2}
+        if(host.call_fact("awaited") != 0){marked = marked + host.mark_caller()}
+    }
+    while(marked > 0){
+        marked = marked - 1
+        while(host.next_incoming() != 0){
+            marked = marked + host.mark_caller()
+        }
+    }
+    while(host.next_call() != 0){
+        if(host.call_fact("awaited") != 0 or host.call_fact("target_waits") != 0){
+            if(host.call_fact("active_view") != 0 or host.call_fact("future_read") != 0){return 3}
+        }
+    }
+    return 0
+}
