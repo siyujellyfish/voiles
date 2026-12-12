@@ -430,6 +430,93 @@ static void prove_optional_return(Span n,int test,int alternative) {
     }
 }
 
+typedef struct {
+    Span optional, binding;
+    int present, then_exits, else_exits;
+    Names yes, no, then_pending;
+    size_t next_yes, next_no;
+} BranchFrame;
+
+static int flow_if(void);
+
+static int branch_action(BranchFrame *b,const char *key) {
+    if(!strcmp(key,"then")) {
+        Names entry=copy_pending();
+        b->then_exits=flow_branch(&b->yes);
+        b->then_pending=copy_pending();
+        restore_pending(entry);
+        return b->then_exits;
+    }
+    if(!strcmp(key,"else")) {
+        if(!take("else")) return 0;
+        fputs("} else {\n",out);
+        if(b->optional.n && !b->present) {
+            optional_present_proof=b->optional;
+            prove_optional_return(b->optional,b->present,1);
+        }
+        return 1;
+    }
+    if(!strcmp(key,"chain")) {
+        if(b->present>=2) optional_present_proof=b->optional;
+        size_t entry_moves=node_changes.count;
+        b->else_exits=flow_if();
+        size_t end_moves=node_changes.count;
+        node_changes.count=entry_moves;
+        branch_changes(&b->no,end_moves,b->else_exits);
+        return b->else_exits;
+    }
+    if(!strcmp(key,"block")) {
+        b->else_exits=flow_branch(&b->no);
+        return b->else_exits;
+    }
+    if(!strcmp(key,"merge")) {
+        fputs("} }\n",out);
+        merge_pending(b->then_pending,b->then_exits,b->else_exits);
+        return 0;
+    }
+    if(!strcmp(key,"next_yes")) {
+        if(b->next_yes==b->yes.count) return 0;
+        b->binding=b->yes.items[b->next_yes++];
+        return 1;
+    }
+    if(!strcmp(key,"next_no")) {
+        if(b->next_no==b->no.count) return 0;
+        b->binding=b->no.items[b->next_no++];
+        return 1;
+    }
+    if(!strcmp(key,"in_yes")) return declaration_in(&b->yes,b->binding);
+    if(!strcmp(key,"in_no")) return declaration_in(&b->no,b->binding);
+    if(!strcmp(key,"all")) join_collection(b->binding,1);
+    else if(!strcmp(key,"some")) join_collection(b->binding,0);
+    else abort();
+    return 0;
+}
+
+#ifdef VOILES_BRANCHES
+#include "seed_runtime.h"
+extern int64_t voiles_branches_entry(SeedMachine *);
+static int64_t branch_host(void *context,const char *op,const char *key) {
+    if(!strcmp(op,"at")) return at(key);
+    if(!strcmp(op,"branch_action")) return branch_action(context,key);
+    abort();
+}
+static int parse_branches(BranchFrame *b) {
+    SeedMachine machine={.context=b,.host=branch_host};
+    return voiles_branches_entry(&machine)!=0;
+}
+#else
+static int parse_branches(BranchFrame *b) {
+    branch_action(b,"then");
+    if(branch_action(b,"else")) branch_action(b,at("if")?"chain":"block");
+    branch_action(b,"merge");
+    for(size_t i=0;i<b->yes.count;i++)
+        join_collection(b->yes.items[i],b->else_exits || declaration_in(&b->no,b->yes.items[i]));
+    for(size_t i=0;i<b->no.count;i++)
+        if(!declaration_in(&b->yes,b->no.items[i])) join_collection(b->no.items[i],b->then_exits);
+    return b->then_exits && b->else_exits;
+}
+#endif
+
 static int flow_if(void) {
     statement_site(); condition_site=last_emitted_site;
     if_condition_start();
@@ -445,34 +532,11 @@ static int flow_if(void) {
     optional_present_proof=(Span){0};
     if(optional.n && present==1) optional_present_proof=optional;
     if(optional.n) prove_optional_return(optional,present,0);
-    Names entry=copy_pending();
-    Names yes={0},no={0};
-    int then_exits=flow_branch(&yes), else_exits=0;
-    Names then_pending=copy_pending(); restore_pending(entry);
-    if(take("else")) {
-        fputs("} else {\n",out);
-        if(optional.n && !present) {
-            optional_present_proof=optional;
-            prove_optional_return(optional,present,1);
-        }
-        if(at("if")) {
-            if(present>=2) optional_present_proof=optional;
-            size_t entry_moves=node_changes.count;
-            else_exits=flow_if();
-            size_t end_moves=node_changes.count;
-            node_changes.count=entry_moves;
-            branch_changes(&no,end_moves,else_exits);
-        } else else_exits=flow_branch(&no);
-    }
-    fputs("} }\n",out);
-    merge_pending(then_pending,then_exits,else_exits);
-    for(size_t i=0;i<yes.count;i++)
-        join_collection(yes.items[i],else_exits || declaration_in(&no,yes.items[i]));
-    for(size_t i=0;i<no.count;i++)
-        if(!declaration_in(&yes,no.items[i])) join_collection(no.items[i],then_exits);
-    free(yes.items);
-    free(no.items);
-    return then_exits && else_exits;
+    BranchFrame frame={.optional=optional,.present=present};
+    int exits=parse_branches(&frame);
+    free(frame.yes.items);
+    free(frame.no.items);
+    return exits;
 }
 
 static int flow_block(void) {
@@ -522,47 +586,102 @@ static int flow_branch(Names *changes) {
     return exits;
 }
 
-static void native_loop(void) {
-    if(nesting>=191) error("迴圈巢狀過深");
-    size_t base=locals.count;
-    if(take("for")) {
-        Span index=name();
-        if(!local_allowed(DECLARE_UNIQUE,index)) error("重複索引名稱");
+typedef struct {
+    size_t base, expired;
+    Span index, optional;
+    int present;
+} LoopFrame;
+
+static int loop_action(LoopFrame *frame,const char *key) {
+    size_t base=frame->base;
+    if(!strcmp(key,"depth")) return (int)nesting;
+    if(!strcmp(key,"index")) {
+        expect("for");
+        frame->index=name();
+        return local_allowed(DECLARE_UNIQUE,frame->index);
+    }
+    if(!strcmp(key,"lower")) {
         expect("in");
         fputs("{ int64_t first,limit; {\n",out);
         diagnostic.role=VALUE_LOWER;
         native_sum(0); expect("..");
+    } else if(!strcmp(key,"upper")) {
         diagnostic.role=VALUE_UPPER;
         fputs("first=operand_0; } {\n",out);
         native_sum(0);
         fprintf(out,"limit=operand_0; } for(int64_t local_%zu=first;local_%zu<limit;++local_%zu){\n",base,base,base);
-        append(&locals,index);
-    } else {
+        append(&locals,frame->index);
+    } else if(!strcmp(key,"condition")) {
         expect("while"); expect("(");
         fputs("{ for(;;) {\n",out);
-        /* 迴圈條件每輪重新求值，不把非缺失證明帶入本體。 */
-        int present=0;
-        Span optional=optional_condition(&present);
-        if(optional.n) {
-            if(present>=2) error("迴圈條件缺少 Optional 候選證明");
-            fprintf(out,"int done=0,part=local_%zu->tag%sMISSING;\n",local_index(optional),present?"!=":"==");
-        } else boolean_expression();
+        frame->optional=optional_condition(&frame->present);
+        return frame->optional.n ? (frame->present>=2 ? 2 : 1) : 0;
+    } else if(!strcmp(key,"optional") || !strcmp(key,"boolean")) {
+        if(!strcmp(key,"optional"))
+            fprintf(out,"int done=0,part=local_%zu->tag%sMISSING;\n",local_index(frame->optional),frame->present?"!=":"==");
+        else boolean_expression();
         expect(")");
         fputs("if(!(done || part)) break;\n",out);
+    } else if(!strcmp(key,"body")) {
+        fputs("seed_enter(s,depth);\n",out);
+        frame->expired=invalid_aliases.count;
+        loop_continues[loop_depth++]=0;
+        Names initial=copy_pending();
+        int exits=collection_scope_block(base);
+        restore_pending(initial);
+        --loop_depth;
+        return exits;
+    } else if(!strcmp(key,"continues")) return loop_continues[loop_depth];
+    else if(!strcmp(key,"next")) {
+        if(frame->expired>=invalid_aliases.count) return 0;
+        ++frame->expired;
+        return 1;
+    } else if(!strcmp(key,"visible"))
+        return declaration_in(&locals,invalid_aliases.items[frame->expired-1]);
+    else abort();
+    return 0;
+}
+
+#ifdef VOILES_LOOPS
+#include "seed_runtime.h"
+extern int64_t voiles_loops_entry(SeedMachine *);
+static int64_t loop_host(void *context,const char *op,const char *key) {
+    if(!strcmp(op,"at")) return at(key);
+    if(!strcmp(op,"loop_action")) return loop_action(context,key);
+    abort();
+}
+static int parse_loop(LoopFrame *frame) {
+    SeedMachine machine={.context=frame,.host=loop_host};
+    return (int)voiles_loops_entry(&machine);
+}
+#else
+static int parse_loop(LoopFrame *frame) {
+    if(nesting>=191) return -1;
+    if(at("for")) {
+        if(!loop_action(frame,"index")) return -2;
+        loop_action(frame,"lower");
+        loop_action(frame,"upper");
+    } else {
+        int test=loop_action(frame,"condition");
+        if(test>1) return -3;
+        loop_action(frame,test?"optional":"boolean");
     }
-    fputs("seed_enter(s,depth);\n",out);
-    size_t expired=invalid_aliases.count;
-    loop_continues[loop_depth++]=0;
-    Names initial=copy_pending();
-    int exits=collection_scope_block(base);
-    restore_pending(initial);
-    --loop_depth;
-    if(!exits || loop_continues[loop_depth]) {
-        for(size_t i=expired;i<invalid_aliases.count;i++)
-            if(declaration_in(&locals,invalid_aliases.items[i]))
-                report_expired_alias(i,"迴圈下一次迭代會讀到失效的借用");
+    if(!loop_action(frame,"body") || loop_continues[loop_depth]) {
+        while(loop_action(frame,"next"))
+            if(loop_action(frame,"visible")) return -4;
     }
-    locals.count=base;
+    return 0;
+}
+#endif
+
+static void native_loop(void) {
+    LoopFrame frame={.base=locals.count};
+    int status=parse_loop(&frame);
+    if(status==-1) error("迴圈巢狀過深");
+    if(status==-2) error("重複索引名稱");
+    if(status==-3) error("迴圈條件缺少 Optional 候選證明");
+    if(status==-4) report_expired_alias(frame.expired-1,"迴圈下一次迭代會讀到失效的借用");
+    locals.count=frame.base;
     fputs("} }\n",out);
 }
 

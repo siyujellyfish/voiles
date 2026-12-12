@@ -1,0 +1,26 @@
+import host
+
+fn header()->int{
+    if(host.at("for") != 0){
+        if(host.loop_action("index") == 0){return -2}
+        var status:int = host.loop_action("lower")
+        return status + host.loop_action("upper")
+    }
+    const test:int = host.loop_action("condition")
+    if(test > 1){return -3}
+    if(test == 1){return host.loop_action("optional")}
+    return host.loop_action("boolean")
+}
+
+fn main()->int{
+    if(host.loop_action("depth") >= 191){return -1}
+    const status:int = header()
+    if(status != 0){return status}
+    const exits:int = host.loop_action("body")
+    if(exits == 0 or host.loop_action("continues") != 0){
+        while(host.loop_action("next") != 0){
+            if(host.loop_action("visible") != 0){return -4}
+        }
+    }
+    return 0
+}
