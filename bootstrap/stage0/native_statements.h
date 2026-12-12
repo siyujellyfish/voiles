@@ -89,7 +89,7 @@ static int delayed_declaration(void) {
 
 static void declare_delayed(void) {
     expect("var"); Span n=name(); expect(":");
-    if(contains(&locals,n) || bool_name(n)) error("重複區域名稱");
+    if(!local_allowed(DECLARE_UNIQUE,n)) error("重複區域名稱");
     if(take("bool")) {
         append(&bool_vars,n);
         fputs("_Bool b_",out); write_span(n); fputs(";\n",out);
@@ -104,8 +104,10 @@ static void declare_delayed(void) {
 
 /* A name stays pending if either reachable successor needs initialization. */
 static void merge_pending(Names other,int other_exits,int current_exits) {
-    if(current_exits) uninitialized.count=0;
-    if(!other_exits) for(size_t i=0;i<other.count;i++)
+    /* 位元 1、2 分別代表保留目前與另一條可達路徑。 */
+    int paths=local_rule((LocalQuery){.kind=JOIN_PATHS,.other_exits=other_exits,.current_exits=current_exits});
+    if(!(paths&1)) uninitialized.count=0;
+    if(paths&2) for(size_t i=0;i<other.count;i++)
         if(!contains(&uninitialized,other.items[i])) append(&uninitialized,other.items[i]);
     free(other.items);
 }
@@ -236,7 +238,7 @@ static int native_try(void) {
     size_t base=locals.count;
     if(take("as")) {
         Span n=name();
-        if(contains(&locals,n) || bool_name(n)) error("重複例外綁定");
+        if(!local_allowed(DECLARE_UNIQUE,n)) error("重複例外綁定");
         uses_text=1;
         append(&locals,n); append(&text_locals,n);
         fprintf(out,"AUTO_TEXT local_%zu=text(fault_message(),strlen(fault_message()),SEED_SITE);\n",base);
@@ -273,7 +275,7 @@ static int optional_flag_binding(void) {
         if(public_cli && !single_source_io) { cursor=saved; error("靜態錯誤: 區域純量初值型別不符"); }
         error("Optional 已移交");
     }
-    if(bool_name(flag) || contains(&locals,flag)) error("重複名稱");
+    if(!local_allowed(DECLARE_UNIQUE,flag)) error("重複名稱");
     append(mutable ? &bool_vars : &bool_consts,flag);
     fputs("_Bool b_",out); write_span(flag);
     fprintf(out,"=local_%zu->tag%sMISSING;\n",slot,unequal?"!=":"==");
@@ -533,7 +535,7 @@ static void native_loop(void) {
     size_t base=locals.count;
     if(take("for")) {
         Span index=name();
-        if(contains(&locals,index) || bool_name(index)) error("重複索引名稱");
+        if(!local_allowed(DECLARE_UNIQUE,index)) error("重複索引名稱");
         expect("in");
         fputs("{ int64_t first,limit; {\n",out);
         diagnostic.role=VALUE_LOWER;
@@ -572,6 +574,62 @@ static void native_loop(void) {
     fputs("} }\n",out);
 }
 
+static void integer_binding(void) {
+    begin_local();
+    native_sum(0);
+    fputs("int64_t init=operand_0;\n",out);
+    end_local();
+}
+
+#ifdef VOILES_STATEMENTS
+#include "seed_runtime.h"
+extern int64_t voiles_statements_entry(SeedMachine *);
+
+static int64_t statement_host(void *context,const char *op,const char *key) {
+    (void)context;
+    if(!strcmp(op,"at")) return at(key);
+    if(!strcmp(op,"statement_fact")) {
+        if(!strcmp(key,"standard")) return standard_call_ahead()==STANDARD_INT;
+        if(!strcmp(key,"bool")) return at_bool_binding();
+        if(!strcmp(key,"collection")) return at_collection_binding();
+        if(!strcmp(key,"optional")) return at_optional_binding();
+        if(!strcmp(key,"none")) return at_none_call();
+        if(!strcmp(key,"delayed")) return delayed_declaration();
+        if(!strcmp(key,"method")) return collection_kind(peek_word())!=0;
+        if(!strcmp(key,"text")) return at_text_binding();
+        if(!strcmp(key,"decimal")) return at_decimal_binding();
+        if(!strcmp(key,"record")) return at_record_binding();
+        abort();
+    }
+    if(strcmp(op,"statement_action")) abort();
+    if(!strcmp(key,"typed")) diagnostic.typed_local=1;
+    else if(!strcmp(key,"try_flag")) return optional_flag_binding();
+    else if(!strcmp(key,"standard")) { emit_standard(name()); fputs(";\n",out); }
+    else if(!strcmp(key,"match")) native_match();
+    else if(!strcmp(key,"none")) { diagnostic.role=VALUE_EFFECT; emit_none_call(); fputs(";\n",out); }
+    else if(!strcmp(key,"delayed")) declare_delayed();
+    else if(!strcmp(key,"with")) native_with();
+    else if(!strcmp(key,"optional")) optional_binding();
+    else if(!strcmp(key,"collection")) collection_binding();
+    else if(!strcmp(key,"method")) collection_method();
+    else if(!strcmp(key,"try")) native_try();
+    else if(!strcmp(key,"if")) flow_if();
+    else if(!strcmp(key,"loop")) native_loop();
+    else if(!strcmp(key,"text")) text_binding();
+    else if(!strcmp(key,"decimal")) decimal_binding();
+    else if(!strcmp(key,"record")) record_binding();
+    else if(!strcmp(key,"bool")) bool_binding();
+    else if(!strcmp(key,"integer")) integer_binding();
+    else if(!strcmp(key,"assign")) native_assignment();
+    else abort();
+    return 0;
+}
+
+static void native_simple_body(void) {
+    SeedMachine machine={.host=statement_host};
+    if(voiles_statements_entry(&machine)) error("語句解析失敗");
+}
+#else
 static void native_simple_body(void) {
     if(standard_call_ahead()==STANDARD_INT) {
         emit_standard(name()); fputs(";\n",out); return;
@@ -592,13 +650,10 @@ static void native_simple_body(void) {
     else if(at_decimal_binding()) decimal_binding();
     else if(at_record_binding()) record_binding();
     else if(at_bool_binding()) bool_binding();
-    else if(at("var") || at("const")) {
-        begin_local();
-        native_sum(0);
-        fputs("int64_t init=operand_0;\n",out);
-        end_local();
-    } else native_assignment();
+    else if(at("var") || at("const")) integer_binding();
+    else native_assignment();
 }
+#endif
 
 static void native_simple(void) {
     statement_site();

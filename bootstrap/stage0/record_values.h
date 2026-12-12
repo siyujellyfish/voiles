@@ -90,7 +90,7 @@ static void record_binding(void) {
     int mutable=take("var");
     if(!mutable) expect("const");
     Span n=name(); expect(":");
-    if(contains(&locals,n) || bool_name(n)) error("重複區域名稱");
+    if(!local_allowed(DECLARE_UNIQUE,n)) error("重複區域名稱");
     SeedRecord *r=visible_record(name());
     if(!r) error("未知結構");
     expect("=");

@@ -287,7 +287,7 @@ static void text_binding(void) {
     int mutable=take("var");
     if(!mutable) expect("const");
     Span n=name();
-    if(contains(&locals,n) || bool_name(n)) error("重複區域名稱");
+    if(!local_allowed(DECLARE_UNIQUE,n)) error("重複區域名稱");
     expect(":"); expect("str"); expect("=");
     if(mutable) append(&mutable_slots,n);
     uses_text=1;

@@ -146,7 +146,7 @@ static void decimal_binding(void) {
     if(!mutable) expect("const");
     Span n=name();
     if(mutable) append(&mutable_slots,n);
-    if(contains(&locals,n) || bool_name(n)) error("重複區域名稱");
+    if(!local_allowed(DECLARE_UNIQUE,n)) error("重複區域名稱");
     expect(":"); expect("float"); expect("=");
     fprintf(out,"int64_t local_%zu=",locals.count);
     decimal_expression();

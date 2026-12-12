@@ -15,26 +15,33 @@ static void emit_arithmetic_site(const char *position) {
     fprintf(out,":%zu:%zu\";\n",line,column);
 }
 
+static int emit_minimum(unsigned depth) {
+#ifdef VOILES_SEED_DIGITS
+    if(public_cli && !tokens) {
+        space();
+        const char *saved=cursor;
+        if(digit(*cursor) && public_integer_magnitude((uint64_t)INT64_MAX+1)==(uint64_t)INT64_MAX+1) {
+            if(at("**")) error("冪次底數超出整數上限");
+            fprintf(out,"int64_t operand_%u = INT64_MIN;\n",depth);
+            return 1;
+        }
+        cursor=saved;
+    }
+#endif
+    if(take("9223372036854775808")) {
+        if(at("**")) error("冪次底數超出整數上限");
+        fprintf(out,"int64_t operand_%u = INT64_MIN;\n",depth);
+        return 1;
+    }
+    return 0;
+}
+
+#ifndef VOILES_OPERATORS
 static void native_factor(unsigned depth) {
     if(depth>=128) error("整數運算巢狀過深");
     space(); const char *position=cursor;
     if(take("-")) {
-#ifdef VOILES_SEED_DIGITS
-        if(public_cli && !tokens) {
-            space();
-            const char *saved=cursor;
-            if(digit(*cursor) && public_integer_magnitude((uint64_t)INT64_MAX+1)==(uint64_t)INT64_MAX+1) {
-                if(at("**")) error("冪次底數超出整數上限");
-                fprintf(out,"int64_t operand_%u = INT64_MIN;\n",depth);
-                return;
-            }
-            cursor=saved;
-        }
-#endif
-        if(take("9223372036854775808")) {
-            if(at("**")) error("冪次底數超出整數上限");
-            fprintf(out,"int64_t operand_%u = INT64_MIN;\n",depth);
-        } else {
+        if(!emit_minimum(depth)) {
             native_factor(depth+1);
             emit_arithmetic_site(position);
             fprintf(out,"int64_t operand_%u = seed_sub(0,operand_%u);\n",depth,depth+1);
@@ -90,6 +97,98 @@ static void native_sum(unsigned depth) {
                 depth,subtract?"sub":"add",depth,depth+1);
     }
 }
+
+#else
+static void parse_operators(const char *mode,unsigned depth);
+static void native_factor(unsigned depth) {
+    if(depth>=128) error("整數運算巢狀過深");
+    parse_operators("factor",depth);
+}
+
+#include "seed_runtime.h"
+extern int64_t voiles_operators_entry(SeedMachine *);
+static inline void condition_operand(void);
+static inline void additive_term(const char *local);
+static void native_product(unsigned depth);
+typedef struct { const char *mode, *position, *operation, *local; unsigned depth; } OperatorFrame;
+
+static int64_t operator_host(void *context,const char *op,const char *arg) {
+    OperatorFrame *frame=context;
+    unsigned depth=frame->depth;
+    if(!strcmp(op,"at")) return at(arg);
+    if(!strcmp(op,"operator_add")) {
+        if(!frame->local) abort();
+        additive_term(frame->local);
+        return 0;
+    }
+    if(!strcmp(op,"operator_mode")) return !strcmp(frame->mode,arg);
+    if(!strcmp(op,"operator_take")) {
+        const char *saved=cursor;
+        space();
+        frame->position=cursor;
+        if(take(arg)) return 1;
+        if(strcmp(frame->mode,"product") && strcmp(frame->mode,"factor")) cursor=saved;
+        return 0;
+    }
+    if(!strcmp(op,"factor_action")) {
+        if(!strcmp(arg,"minimum")) return emit_minimum(depth);
+        if(!strcmp(arg,"nested")) native_factor(depth+1);
+        else if(!strcmp(arg,"negate")) {
+            emit_arithmetic_site(frame->position);
+            fprintf(out,"int64_t operand_%u = seed_sub(0,operand_%u);\n",depth,depth+1);
+        } else if(!strcmp(arg,"sum")) native_sum(depth+1);
+        else if(!strcmp(arg,"close_group")) {
+            expect(")");
+            fprintf(out,"int64_t operand_%u = operand_%u;\n",depth,depth+1);
+        } else if(!strcmp(arg,"atom")) {
+            fprintf(out,"int64_t operand_%u = ",depth);
+            atom();
+            fputs(";\n",out);
+        } else abort();
+        return 0;
+    }
+    if(!strcmp(op,"operator_operand")) {
+        unsigned slot=depth+(frame->operation!=NULL);
+        if(!strcmp(arg,"factor")) native_factor(slot);
+        else if(!strcmp(arg,"product")) native_product(slot);
+        else if(!strcmp(arg,"condition")) condition_operand();
+        else abort();
+        return 0;
+    }
+    int condition=!strcmp(frame->mode,"condition");
+    if(!strcmp(op,"operator_open")) {
+        if(frame->operation) abort();
+        frame->operation=arg;
+        if(!condition) fputs("{\n",out);
+        else {
+            int conjunction=!strcmp(arg,"and");
+            if(rust) fputs(conjunction ? " && " : " || ",out);
+            else fputs(conjunction ? "if (!done && part) {\n" :
+                       "done = done || part; if (!done) {\n",out);
+        }
+        return 1;
+    }
+    if(strcmp(op,"operator_close") || !frame->operation) abort();
+    if(condition) {
+        if(!rust) fputs("}\n",out);
+    } else {
+        emit_arithmetic_site(frame->position);
+        fprintf(out,"operand_%u = seed_%s(operand_%u,operand_%u); }\n",
+                depth,frame->operation,depth,depth+1);
+    }
+    frame->operation=NULL;
+    return 0;
+}
+static void drive_operators(OperatorFrame frame) {
+    SeedMachine machine={.host=operator_host,.context=&frame};
+    if(voiles_operators_entry(&machine)) abort();
+}
+static void parse_operators(const char *mode,unsigned depth) {
+    drive_operators((OperatorFrame){.mode=mode,.depth=depth});
+}
+static void native_product(unsigned depth) { parse_operators("product",depth); }
+static void native_sum(unsigned depth) { parse_operators("sum",depth); }
+#endif
 
 /* Only the return production accepts a compound assignment. */
 static int compound_return(void) {

@@ -404,7 +404,7 @@ static void optional_binding(void) {
     int mutable=take("var");
     if(!mutable) expect("const");
     Span n=name();
-    if(contains(&locals,n) || bool_name(n)) error("重複 Optional 名稱");
+    if(!local_allowed(DECLARE_UNIQUE,n)) error("重複 Optional 名稱");
     expect(":"); expect("Optional"); int mask=scan_optional_candidates();
     if(!mask) error("未支援 Optional 候選集合");
     expect("=");
@@ -466,7 +466,7 @@ static void collection_binding(void) {
     int mutable=take("var");
     if(!mutable) expect("const");
     Span n=name();
-    if(bool_name(n) || (contains(&locals,n) && (!collection_kind(n) || !nesting || local_index(n)>=scope_base[nesting-1].ints)))
+    if(!local_allowed(DECLARE_COLLECTION,n))
         error("重複容器名稱");
     expect(":");
     const char *start=cursor;
@@ -595,7 +595,7 @@ static int native_with(void) {
     }
     expect("]"); expect("as");
     Span alias=name();
-    if(contains(&locals,alias) || bool_name(alias)) error("重複元素名稱");
+    if(!local_allowed(DECLARE_UNIQUE,alias)) error("重複元素名稱");
     append(&selections,locals.items[id]);
     size_t bool_base=bool_consts.count;
     if(bool_value_kind(kind)) {

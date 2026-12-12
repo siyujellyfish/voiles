@@ -1,0 +1,29 @@
+import host
+
+fn main()->int{
+    if(host.local_fact("join") != 0){
+        if(host.local_fact("other_exits") != 0){
+            if(host.local_fact("current_exits") != 0){return 0}
+            return 1
+        }
+        if(host.local_fact("current_exits") != 0){return 2}
+        return 3
+    }
+    if(host.local_fact("pending") != 0){
+        if(host.local_fact("visible") != 0){return host.local_fact("pending_slot")}
+        return host.local_fact("pending_name")
+    }
+    if(host.local_fact("write_bool") != 0){return host.local_fact("mutable_bool")}
+    if(host.local_fact("bool_name") != 0){return 0}
+    if(host.local_fact("visible") == 0){return 1}
+    if(host.local_fact("container_binding") != 0){
+        if(host.local_fact("outer") == 0){return 0}
+        return host.local_fact("collection")
+    }
+    if(host.local_fact("integer") == 0 or host.local_fact("rust") != 0){return 0}
+    if(host.local_fact("outer") == 0){return 0}
+    if(host.local_fact("text") != 0 or host.local_fact("decimal") != 0){return 0}
+    if(host.local_fact("optional") != 0 or host.local_fact("collection") != 0){return 0}
+    if(host.local_fact("record") != 0 or host.local_fact("borrowed") != 0){return 0}
+    return 1
+}
