@@ -723,7 +723,7 @@ static inline void begin_function(void) {
         cursor=saved;
     }
     if(asynchronous) {
-        if(is(n,"main")) error("main 必須是同步入口");
+        check_await(WAIT_ENTRY,n);
         append(&async_functions,n);
     }
     if ((imported_count && contains(&imported_aliases,n)) || record_type(n) || contains(&functions,n)) error("重複函式");
@@ -744,7 +744,7 @@ static inline void begin_function(void) {
         if(shared_text.count) error("共享字串子集僅支援無參數函式");
         if(is(n,"main")) error("main 不接受參數");
         parameter=name(); expect(":");
-        if(asynchronous && !at("int")) error("直接等待引數需要 int");
+        if(asynchronous) check_await(WAIT_RAW_PARAMETER,peek_word());
         if(!rust && take("float")) { decimal_signature(n,parameter); return; }
         if(take("list")) {
             const char *saved=cursor;
@@ -763,7 +763,7 @@ static inline void begin_function(void) {
             if(rust || !record_type(param_type)) error("未支援的參數型別");
             append(&record_bindings,parameter); append(&binding_types,param_type);
         }
-        if(asynchronous && at(",")) error("直接等待限單一參數");
+        if(asynchronous) check_await(WAIT_TAIL,parameter);
         if(!rust && at(",")) { multi_signature(n,parameter,param_type); return; }
         append(&parameters,parameter);
         append(&parameter_types,param_type); expect(")");
@@ -773,18 +773,20 @@ static inline void begin_function(void) {
         append(&locals,reading_imported_entry && i<imported_text_count ? (Span){"",0} : shared_text.items[i]);
     expect("->"); seed_returns_bool=take("bool");
     if(seed_returns_bool) {
-        if(asynchronous) error("種子僅支援整數等待結果");
+        if(asynchronous) check_await(WAIT_RESULT,(Span){"bool",4});
         if(is(n,"main")) {
             if(single_source_io) { cursor=function_site; error("靜態錯誤: 首版入口 fn main() 必須標註 -> int"); }
             error("main 必須返回 int");
         }
         append(&seed_bool_functions,n);
     } else if(!rust && take("str")) {
-        if(is(n,"main") || asynchronous) error("需要整數入口");
+        if(asynchronous) check_await(WAIT_TEXT,(Span){"str",3});
+        if(is(n,"main")) error("需要整數入口");
         text_result=uses_text=1;
         append(&text_results,n);
     } else if(!rust && record_type(peek_word())) {
-        if(parameter.n || is(n,"main") || asynchronous) error("結構工廠需要無參數函式");
+        if(asynchronous) check_await(WAIT_FACTORY,peek_word());
+        if(parameter.n || is(n,"main")) error("結構工廠需要無參數函式");
         returned_record=record_type(name()); set_handler(0);
         append(&factories,n); append(&factory_types,returned_record->name);
     } else expect("int");

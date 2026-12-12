@@ -116,6 +116,8 @@ static void scan_scalar_signatures(void) {
     cursor=saved;
 }
 
+#include "await_rules.h"
+
 static void scalar_declaration(SeedSignature *sig,int asynchronous,const char *function_site) {
     if(is(sig->function,"main")) {
         if(public_cli && !single_source_io) {
@@ -131,21 +133,20 @@ static void scalar_declaration(SeedSignature *sig,int asynchronous,const char *f
         Span n=name();
         if(!same(n,sig->names.items[i])) error("形參名稱不符");
         expect(":");
+        if(asynchronous) check_await(WAIT_PARAMETER,sig->types.items[i]);
         if(is(sig->types.items[i],"bool")) {
-            if(asynchronous) error("直接等待引數需要 int");
             expect("bool");
             append(&bool_consts,n);
         } else {
             int kind=collection_type_kind(sig->types.items[i]);
             int mask=optional_signature_mask(sig->types.items[i]);
             if(mask) {
-                if(asynchronous || !take("Optional") || scan_optional_candidates()!=mask) error("Optional 形參不符或跨等待");
+                if(!take("Optional") || scan_optional_candidates()!=mask) error("Optional 形參不符或跨等待");
                 register_optional(n,mask); uses_nodes=uses_text=1;
             } else if(kind) {
-                if(asynchronous || scan_collection_type()!=kind) error("容器形參型別不符或跨等待");
+                if(scan_collection_type()!=kind) error("容器形參型別不符或跨等待");
                 register_collection(n,kind);
             } else if(is(sig->types.items[i],"float")) {
-                if(asynchronous) error("直接等待引數需要 int");
                 expect("float"); append(&decimal_locals,n); uses_decimal=1;
             } else expect("int");
             append(&locals,n);
@@ -153,22 +154,20 @@ static void scalar_declaration(SeedSignature *sig,int asynchronous,const char *f
     }
     (void)take(",");
     expect(")"); expect("->");
+    if(asynchronous) check_await(WAIT_RESULT,sig->result);
     seed_returns_bool=is(sig->result,"bool");
     if(seed_returns_bool) {
-        if(asynchronous) error("種子僅支援整數等待結果");
         expect("bool");
         append(&seed_bool_functions,sig->function);
     } else if(is(sig->result,"none")) {
-        if(asynchronous) error("直接等待結果需要 int");
         expect("none"); none_result=1;
     } else if(is(sig->result,"str")) {
-        if(asynchronous) error("直接等待結果需要 int");
         expect("str"); uses_text=text_result=1;
     } else if((optional_result=optional_signature_mask(sig->result))) {
-        if(asynchronous || !take("Optional") || scan_optional_candidates()!=optional_result) error("Optional 返回不符或跨等待");
+        if(!take("Optional") || scan_optional_candidates()!=optional_result) error("Optional 返回不符或跨等待");
         uses_nodes=uses_text=1;
     } else if((collection_result=collection_type_kind(sig->result))) {
-        if(asynchronous || scan_collection_type()!=collection_result) error("容器返回型別不符或跨等待");
+        if(scan_collection_type()!=collection_result) error("容器返回型別不符或跨等待");
         uses_nodes=uses_text=1;
     } else expect("int");
     fputs((collection_result || optional_result)?"static Node *v_":text_result?"static Text *v_":"static int64_t v_",out); write_span(sig->function);
