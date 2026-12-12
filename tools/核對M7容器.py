@@ -199,3 +199,28 @@ verify(cli, [(iteration + body + "\n}\nreturn 0 }", expected) for body, expected
     ("if(i == 0){ var b:list[int] = a.move()\nbreak }\nreturn len(a)", 0),
     ("if(i == 0){ var b:list[int] = a.move() }\nreturn len(a)", "reject"),
 ]])
+
+# 縮限不能取代持有權。布林與十進位的容器元素沿用同一套候選判定。
+verify(cli, [("fn main()->int{\n" + body + "\n}", expected) for body, expected in [
+    ("var x:Optional[int] = 42\nif(x != none){ var y:Optional[int] = x.move()\nreturn x }\nreturn 0", "reject"),
+    ('var x:Optional[str] = "*"\nif(x != none){ var y:Optional[str] = x.move()\nreturn x[0][0] }\nreturn 0', "reject"),
+    ("var x:Optional[int] = 42\nvar y:Optional[int] = x.move()\nconst flag:bool = x != none\nreturn 0", "reject"),
+    ("var x:Optional[bool] = false\nif(x != none){ if(x is bool){ return 42 } }\nreturn 0", 42),
+    ("var x:Optional[float] = 0.5\nif(x != none){ if(x is float){ return 42 } }\nreturn 0", 42),
+    ("var x:Optional[float] = 0.5\nif(x != none){ if(x is int){ return 42 } }\nreturn 0", "reject"),
+    ("var a:list[Optional[bool]] = [none]\na.append(false)\nwith a[1] as x { if(x != none){ return 42 } }\nreturn 0", 42),
+    ('var d:dict{str,Optional[bool]} = {"x":true}\nd.set("x",none)\nwith d["x"] as x { if(x == none){ return 42 } }\nreturn 0', 42),
+    ("var a:list[Optional[float]] = [0.5]\nwith a[0] as x { if(x != none){ if(x != 0.5){ return 1 } else { return 42 } } }\nreturn 0", 42),
+    ('var d:dict{str,Optional[float]} = {}\nd.set("x",0.5)\nwith d["x"] as x { if(x != none){ if(x is float){ return 42 } } }\nreturn 0', 42),
+    ("var a:list[Optional[bool]] = [1]\nreturn 0", "reject"),
+    ("var a:list[Optional[float]] = [true]\nreturn 0", "reject"),
+]])
+verify(cli, [("fn relay(x:Optional[bool])->Optional[bool]{ return x }\n"
+              "fn main()->int{ var y:Optional[bool] = relay(false)\nif(y != none){ return 42 }\nreturn 0 }", 42)])
+
+verify(cli, [(optional_owner + body + "\n}", expected) for body, expected in [
+    ("var flag:bool = source != none\nif(flag){ return source }\nreturn 0", 42),
+    ("var flag:bool = source == none\nflag = true\nif(flag){ return 42 }\nreturn 0", 42),
+    ("while(source != none){ source = none }\nif(source == none){ return 42 }\nreturn 0", 42),
+    ("source = none\nwhile(source == none){ source = 42 }\nif(source != none){ return source }\nreturn 0", 42),
+]])

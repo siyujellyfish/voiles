@@ -91,6 +91,8 @@ impl Builder<'_, '_> {
     fn readable(&self, name: &str) -> Option<&Binding> {
         let binding = self.binding(name)?;
         if self.uninitialized.contains(&binding.slot) { return None; }
+        if binding.ty.starts_with("Optional[") && !self.views.contains(&binding.slot)
+            && !self.containers.borrow().contains(&binding.slot) { return None; }
         if binding.ty != "str" { return Some(binding); }
         let source = self.text_aliases.get(&binding.slot).unwrap_or(binding);
         if !self.texts.borrow().contains(&source.slot) { return None; }
@@ -134,14 +136,14 @@ impl Builder<'_, '_> {
             TermKind::Scalar(ScalarLiteral::Integer(n)) => ("int", Number::Constant(integer_i64(n).ok()?)),
             TermKind::Scalar(ScalarLiteral::Boolean(b)) => ("bool", Number::Constant(i64::from(*b))),
             TermKind::OptionalCondition(name, OptionalPredicate::IsMissing(equal)) => {
-                let binding = self.binding(name)?;
-                if !binding.ty.starts_with("Optional[") || !(self.views.contains(&binding.slot) || self.containers.borrow().contains(&binding.slot)) { return None; }
+                let binding = self.readable(name)?;
+                if !binding.ty.starts_with("Optional[") { return None; }
                 let operator = if *equal { "==" } else { "!=" };
                 ("bool", Number::Logic(operator, Box::new(Number::Container(binding.slot.clone(), ContainerRead::Tag)),
                     Box::new(Number::Constant(0))))
             }
             TermKind::OptionalCondition(name, OptionalPredicate::Candidate(Some(candidate))) => {
-                let binding = self.binding(name)?;
+                let binding = self.readable(name)?;
                 if self.candidate_sites.get(&term.start)? != &binding.slot { return None; }
                 let candidates = binding.ty.strip_prefix("Optional[")?.strip_suffix(']')?;
                 if !candidates.split(',').any(|ty| ty == candidate) { return None; }

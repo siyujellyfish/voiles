@@ -208,7 +208,8 @@ static const char *flag_consumer;
 static int flag_present;
 static int optional_flag_binding(void) {
     const char *saved=cursor;
-    if(!take("const")) return 0;
+    int mutable=take("var");
+    if(!mutable && !take("const")) return 0;
     Span flag=name();
     if(!take(":") || !take("bool") || !take("=")) goto skip;
     Span value=peek_word();
@@ -218,9 +219,12 @@ static int optional_flag_binding(void) {
     if(!unequal && !take("==")) goto skip;
     if(!take("none")) goto skip;
     size_t slot=local_index(value);
-    if(node_moved(locals.items[slot])) error("Optional 已移交");
+    if(!readable_optional(value,0)) {
+        if(public_cli && !single_source_io) { cursor=saved; error("靜態錯誤: 區域純量初值型別不符"); }
+        error("Optional 已移交");
+    }
     if(bool_name(flag) || contains(&locals,flag)) error("重複名稱");
-    append(&bool_consts,flag);
+    append(mutable ? &bool_vars : &bool_consts,flag);
     fputs("_Bool b_",out); write_span(flag);
     fprintf(out,"=local_%zu->tag%sMISSING;\n",slot,unequal?"!=":"==");
     flag_consumer=NULL;
@@ -249,15 +253,15 @@ static Span optional_condition(int *present) {
     if(negate && !take("(")) goto no_match;
     Span n=peek_word();
     if(!optional_int_name(n)) goto no_match;
-    if(node_moved(locals.items[local_index(n)])) error("Optional 已移交");
+    if(!readable_optional(n,0)) { reject_condition_type(); error("Optional 已移交"); }
     cursor=n.p+n.n;
     if(!negate && take("is")) {
         if(!same(n,optional_present_proof)) { reject_condition_type(); error("is 需要直接非缺失證明"); }
-        int mask=optional_mask(n);
-        if(take("int") && (mask&1)) *present=2;
-        else if(take("bool") && (mask&2)) *present=3;
-        else if(take("str") && (mask&4)) *present=4;
-        else { reject_condition_type(); error("不在 Optional 候選集合"); }
+        int tag=take("int")?2:take("bool")?3:take("str")?4:take("float")?5:0;
+        if(!tag || !readable_optional(n,1<<(tag-2))) {
+            reject_condition_type(); error("不在 Optional 候選集合");
+        }
+        *present=tag;
         if(!at(")")) goto no_match;
         return locals.items[local_index(n)];
     }
@@ -327,7 +331,7 @@ static int flow_if(void) {
     int present=0;
     Span optional=optional_condition(&present);
     if(optional.n) {
-        if(present>=2) fprintf(out,"int done=0,part=local_%zu->tag==%s;\n",local_index(optional),present==2?"INTEGER":present==3?"BOOLEAN":"STRING");
+        if(present>=2) fprintf(out,"int done=0,part=local_%zu->tag==%s;\n",local_index(optional),present==2?"INTEGER":present==3?"BOOLEAN":present==4?"STRING":"DECIMAL");
         else fprintf(out,"int done=0,part=local_%zu->tag%sMISSING;\n",local_index(optional),present?"!=":"==");
     } else if(!decimal_optional_comparison(optional_present_proof)) boolean_expression();
     end_condition();
@@ -490,7 +494,14 @@ static void native_loop(void) {
     } else {
         expect("while"); expect("(");
         fputs("{ for(;;) {\n",out);
-        boolean_expression(); expect(")");
+        /* 迴圈條件每輪重新求值，不把非缺失證明帶入本體。 */
+        int present=0;
+        Span optional=optional_condition(&present);
+        if(optional.n) {
+            if(present>=2) error("迴圈條件缺少 Optional 候選證明");
+            fprintf(out,"int done=0,part=local_%zu->tag%sMISSING;\n",local_index(optional),present?"!=":"==");
+        } else boolean_expression();
+        expect(")");
         fputs("if(!(done || part)) break;\n",out);
     }
     fputs("seed_enter(s,depth);\n",out);

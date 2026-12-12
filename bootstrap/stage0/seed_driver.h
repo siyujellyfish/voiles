@@ -242,7 +242,7 @@ public_cli=getenv("VOILES_PUBLIC_CLI")!=NULL;
     for(size_t i=0;i<signature_count;i++) {
         free(signatures[i].names.items); free(signatures[i].types.items);
     }
-    for(int kind=BOOL_LIST;kind<=STR_OPTIONAL_ALL_DICT;kind++) free(scalar_collections[kind].items);
+    for(int kind=BOOL_LIST;kind<RECORD_LIST_BASE;kind++) free(scalar_collections[kind].items);
     free(optional_ints.items); free(optional_integer_values.items); free(optional_boolean_values.items); free(optional_strings.items); free(optional_decimals.items);
     free(integer_lists.items); free(text_dicts.items); free(nested_lists.items); free(nested_dicts.items); free(borrowed_nodes.items); free(node_changes.items); free(selections.items);
     free(single_globals.items); free(single_booleans.items); free(single_mutable.items); free(single_pending.items);
