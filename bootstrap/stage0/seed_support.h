@@ -192,6 +192,10 @@ static void restore_pending(Names state) {
 static void require_initialized(Span n) {
     if(contains(&uninitialized,n)) {
         if(single_source_io) { cursor=n.p; error("靜態錯誤: 變數在所有可達路徑完成初始化前不可讀取"); }
+        if(public_cli && return_site && return_site==last_emitted_site) {
+            cursor=return_site;
+            error("靜態錯誤: 回傳型別不符");
+        }
         error("讀取前必須初始化");
     }
 }
@@ -566,6 +570,7 @@ static inline void atom(void) {
     } else if(!rust && (is(n,"len") || is(n,"stdout")) && starts("(") && uses_text) {
         expect("(");
         Span value=name();
+        if(is(n,"len") && !contains(&locals,value)) reject_collection_return();
         if(is(n,"len") && collection_kind(value)) {
             fprintf(out,"((int64_t)local_%zu->size)",collection_slot(value,0));
             expect(")");

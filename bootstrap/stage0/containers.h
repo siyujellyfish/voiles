@@ -1,10 +1,10 @@
 /* Integer collections use the same owned nodes as the public C backend. */
 static Names integer_lists, text_dicts, nested_lists, nested_dicts, borrowed_nodes, selections;
 /* 1～4 保留既有整數及巢狀清單的種類；其餘是純量布林清單與字典。 */
-enum { BOOL_LIST=5, BOOL_BOOL_DICT, INT_INT_DICT, INT_BOOL_DICT, BOOL_INT_DICT, STR_BOOL_DICT, OPTIONAL_INT_LIST, STR_OPTIONAL_INT_DICT, OPTIONAL_UNION_LIST, STR_OPTIONAL_UNION_DICT, OPTIONAL_STRING_LIST, STR_OPTIONAL_STRING_DICT, OPTIONAL_INT_STRING_LIST, STR_OPTIONAL_INT_STRING_DICT, OPTIONAL_BOOL_STRING_LIST, STR_OPTIONAL_BOOL_STRING_DICT, OPTIONAL_ALL_LIST, STR_OPTIONAL_ALL_DICT };
-static Names scalar_collections[STR_OPTIONAL_ALL_DICT+1];
+enum { BOOL_LIST=5, BOOL_BOOL_DICT, INT_INT_DICT, INT_BOOL_DICT, BOOL_INT_DICT, STR_BOOL_DICT, OPTIONAL_INT_LIST, STR_OPTIONAL_INT_DICT, OPTIONAL_UNION_LIST, STR_OPTIONAL_UNION_DICT, OPTIONAL_STRING_LIST, STR_OPTIONAL_STRING_DICT, OPTIONAL_INT_STRING_LIST, STR_OPTIONAL_INT_STRING_DICT, OPTIONAL_BOOL_STRING_LIST, STR_OPTIONAL_BOOL_STRING_DICT, OPTIONAL_ALL_LIST, STR_OPTIONAL_ALL_DICT, OPTIONAL_BOOL_LIST, STR_OPTIONAL_BOOL_DICT, OPTIONAL_FLOAT_LIST, STR_OPTIONAL_FLOAT_DICT };
+static Names scalar_collections[STR_OPTIONAL_FLOAT_DICT+1];
 
-enum { RECORD_LIST_BASE=STR_OPTIONAL_ALL_DICT+1 };
+enum { RECORD_LIST_BASE=STR_OPTIONAL_FLOAT_DICT+1 };
 static Names record_list_owners, record_list_types;
 
 static int dict_kind(int kind) { return kind==2 || kind==4 || (kind>=BOOL_BOOL_DICT && kind<=STR_BOOL_DICT) || (kind>=OPTIONAL_INT_LIST && kind<RECORD_LIST_BASE && (kind-OPTIONAL_INT_LIST)%2==1); }
@@ -13,7 +13,8 @@ static int bool_key_kind(int kind) { return kind==BOOL_BOOL_DICT || kind==BOOL_I
 static int bool_value_kind(int kind) {
     return kind==BOOL_LIST || kind==BOOL_BOOL_DICT || kind==INT_BOOL_DICT || kind==STR_BOOL_DICT;
 }
-static const int element_masks[]={1,3,4,5,6,7};
+static const int element_masks[]={1,3,4,5,6,7,2,8};
+_Static_assert(sizeof element_masks/sizeof *element_masks*2==RECORD_LIST_BASE-OPTIONAL_INT_LIST,"Optional kinds");
 static int element_mask(int kind) {
     return kind>=OPTIONAL_INT_LIST && kind<RECORD_LIST_BASE ? element_masks[(kind-OPTIONAL_INT_LIST)/2] : 0;
 }
@@ -48,7 +49,7 @@ static int scan_optional_candidates(void) {
             if(!bit || (mask&bit)) goto fail;
             mask|=bit;
         } while(take(","));
-        if(take("]") && (mask==1 || mask==3 || mask==4 || mask==5 || mask==6 || mask==7 || mask==8)) return mask;
+        if(take("]") && mask>=1 && mask<=8) return mask;
     }
 fail:
     cursor=saved;
@@ -58,11 +59,13 @@ static const char *const collection_types[]={
     "", "list[int]", "dict{str,int}", "list[list[int]]", "dict{str,list[int]}",
     "list[bool]", "dict{bool,bool}", "dict{int,int}", "dict{int,bool}",
     "dict{bool,int}", "dict{str,bool}", "list[Optional[int]]", "dict{str,Optional[int]}", "list[Optional[int,bool]]", "dict{str,Optional[int,bool]}",
-    "list[Optional[str]]", "dict{str,Optional[str]}", "list[Optional[int,str]]", "dict{str,Optional[int,str]}", "list[Optional[bool,str]]", "dict{str,Optional[bool,str]}", "list[Optional[int,bool,str]]", "dict{str,Optional[int,bool,str]}"
+    "list[Optional[str]]", "dict{str,Optional[str]}", "list[Optional[int,str]]", "dict{str,Optional[int,str]}", "list[Optional[bool,str]]", "dict{str,Optional[bool,str]}", "list[Optional[int,bool,str]]", "dict{str,Optional[int,bool,str]}",
+    "list[Optional[bool]]", "dict{str,Optional[bool]}", "list[Optional[float]]", "dict{str,Optional[float]}"
 };
+_Static_assert(sizeof collection_types/sizeof *collection_types==RECORD_LIST_BASE,"collection types");
 static int collection_type_kind(Span type) {
     for(size_t i=0;i<record_count;i++) if(same(type,records[i].name)) return RECORD_LIST_BASE+(int)i;
-    for(int k=1;k<=STR_OPTIONAL_ALL_DICT;k++) if(is(type,collection_types[k])) return k;
+    for(int k=1;k<RECORD_LIST_BASE;k++) if(is(type,collection_types[k])) return k;
     return 0;
 }
 /* 前置簽章掃描不能吞掉掃描器專用 list[Record] ABI。 */
@@ -129,7 +132,7 @@ static int collection_kind(Span n) {
     if(declaration_in(&text_dicts,d)) return 2;
     if(declaration_in(&nested_lists,d)) return 3;
     if(declaration_in(&nested_dicts,d)) return 4;
-    for(int kind=BOOL_LIST;kind<=STR_OPTIONAL_ALL_DICT;kind++)
+    for(int kind=BOOL_LIST;kind<RECORD_LIST_BASE;kind++)
         if(declaration_in(&scalar_collections[kind],d)) return kind;
     return 0;
 }
@@ -166,7 +169,7 @@ static size_t collection_move_floor;
 #ifdef VOILES_BORROWS
 extern int64_t voiles_collection_entry(SeedMachine *);
 /* 數值與 collection_access.voil 的 access 約定相同。 */
-enum OptionalAccess { COPY_OPTIONAL=3, MOVE_DECLARATION, MOVE_ARGUMENT, MOVE_RETURN, RESTORE_OPTIONAL, JOIN_COLLECTION };
+enum OptionalAccess { COPY_OPTIONAL=3, MOVE_DECLARATION, MOVE_ARGUMENT, MOVE_RETURN, RESTORE_OPTIONAL, JOIN_COLLECTION, READ_OPTIONAL };
 typedef struct { Span name; size_t slot; int access, target; } CollectionAccess;
 
 static int64_t collection_fact(void *context,const char *op,const char *fact) {
@@ -177,6 +180,7 @@ static int64_t collection_fact(void *context,const char *op,const char *fact) {
         return 0;
     }
     if(strcmp(op,"collection_fact")) abort();
+    if(!strcmp(fact,"candidate")) return !query->target || (optional_mask(query->name)&query->target)!=0;
     if(!strcmp(fact,"all_changed")) return query->target;
     if(!strcmp(fact,"subset")) return !(optional_mask(query->name)&~query->target);
     if(!strcmp(fact,"exact")) return optional_mask(query->name)==query->target;
@@ -193,6 +197,17 @@ static int64_t collection_fact(void *context,const char *op,const char *fact) {
     abort();
 }
 #endif
+
+static int readable_optional(Span n,int candidate) {
+    size_t slot=local_index(n);
+#ifdef VOILES_BORROWS
+    CollectionAccess query={n,slot,READ_OPTIONAL,candidate};
+    SeedMachine machine={.context=&query,.host=collection_fact};
+    return voiles_collection_entry(&machine)==0;
+#else
+    return !node_moved(locals.items[slot]) && (!candidate || (optional_mask(n)&candidate));
+#endif
+}
 
 static void reject_collection_return(void) {
     if(public_cli && !single_source_io && return_site && last_emitted_site==return_site) {
@@ -413,7 +428,14 @@ static void collection_insert(size_t id,int kind,int literal) {
         expect(literal?":":",");
     }
     if(element_mask(kind)) {
-        optional_value_at(element_mask(kind),OPTIONAL_ITEM,literal ? last_emitted_site : NULL);
+        int mask=element_mask(kind);
+        if(literal && public_cli && !single_source_io) {
+            space();
+            int bit=at("true") || at("false") ? 2 : at("\"") ? 4 :
+                    digit(*cursor) ? (decimal_operand()?8:1) : 0;
+            if(bit && !(mask&bit)) error("靜態錯誤: 容器常值與宣告型別不符");
+        }
+        optional_value_at(mask,OPTIONAL_ITEM,literal ? last_emitted_site : NULL);
         if(dict_kind(kind)) fprintf(out,"set_key(local_%zu,0,take(&key),move_node(&candidate),SEED_SITE); }\n",id);
         else fprintf(out,"add_item(local_%zu,NULL,move_node(&candidate),SEED_SITE); }\n",id);
         return;
@@ -492,10 +514,9 @@ static void collection_binding(void) {
     size_t id=locals.count;
     fprintf(out,"AUTO_NODE local_%zu=",id);
     space();
-    const char *literal_site=cursor;
     if(take(dict?"{":"[")) {
         if(public_cli && !single_source_io && kind==1 && (at("true") || at("false"))) {
-            cursor=literal_site;
+            space();
             error("靜態錯誤: 容器常值與宣告型別不符");
         }
         fprintf(out,"node(%s,0,SEED_SITE);\n",dict?"DICT":"LIST");
@@ -533,6 +554,13 @@ static void collection_method(void) {
     if(kind>=RECORD_LIST_BASE) append_record(id,kind);
     else collection_insert(id,kind,0);
     expect(")");
+    if(public_cli && !single_source_io && (take("+") || take("-"))) {
+        const char *rhs=cursor;
+        native_sum(0);
+        while(cursor>rhs && (cursor[-1]==' ' || cursor[-1]=='\t' || cursor[-1]=='\r' || cursor[-1]=='\n')) --cursor;
+        while(*cursor==' ' || *cursor=='\t') ++cursor;
+        error("語法錯誤: 此語句需要完整的容器方法呼叫");
+    }
 }
 
 static int flow_block(void);

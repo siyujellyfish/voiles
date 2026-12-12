@@ -20,12 +20,13 @@ static SeedSignature *signature_of(Span n) {
 
 static void skip_block(void);
 static int optional_signature_mask(Span t) {
-    return is(t,"Optional[int]")?1:is(t,"Optional[int,bool]")?3:is(t,"Optional[str]")?4:is(t,"Optional[float]")?8:0;
+    return is(t,"Optional[bool]")?2:is(t,"Optional[int]")?1:is(t,"Optional[int,bool]")?3:is(t,"Optional[str]")?4:is(t,"Optional[float]")?8:0;
 }
 static Span scan_signature_type(void) {
     const char *saved=cursor;
     if(take("Optional")) {
         int mask=scan_optional_candidates();
+        if(mask==2) return (Span){"Optional[bool]",14};
         if(mask==4) return (Span){"Optional[str]",13};
         if(mask==8) return (Span){"Optional[float]",15};
         if(mask==1) return (Span){"Optional[int]",13};
@@ -255,6 +256,11 @@ static void multi_call(SeedSignature *sig) {
         int kind=collection_type_kind(sig->types.items[slot]);
         int mask=optional_signature_mask(sig->types.items[slot]);
         if(mask) {
+            if(public_cli && !single_source_io && !(mask&2) && (at("true") || at("false")) &&
+               return_site && return_site==last_emitted_site) {
+                cursor=return_site;
+                error("靜態錯誤: 需要已驗證的 int 返回值");
+            }
             fprintf(out,"AUTO_NODE arg_%zu=NULL; {\n",slot);
             optional_value(mask,OPTIONAL_ARGUMENT);
             fprintf(out,"arg_%zu=move_node(&candidate); }\n",slot);
