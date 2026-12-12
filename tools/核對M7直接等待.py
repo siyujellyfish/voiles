@@ -32,3 +32,16 @@ verify(Path(sys.argv[1]).resolve(strict=True), [
     (with_argument + "\nfn wrapper()->int{ return await job(41) }\n"
      + "fn main()->int{ var xs:list[int] = [1]\nwith xs[0] as x { return wrapper() + x }\n}","reject"),
 ])
+
+# 呼叫鏈的等待效果須與宣告順序無關，並依實際使用點判定借用。
+chain = ("fn outer()->int{ return inner() }\n"
+         "fn inner()->int{ return await leaf() }\n" + leaf)
+verify(Path(sys.argv[1]).resolve(strict=True), [
+    (program(chain, "outer()"), 42),
+    (chain + "\nfn main()->int{ var xs:list[int] = [1]\n"
+     "with xs[0] as x { return outer() + x }\n}", "reject"),
+    ('share s:str = "*"\n' + chain + '\nfn main()->int{ const alias:str = s.borrow()\n'
+     'const n:int = alias[0][0]\nreturn outer()\n}', 42),
+    ('share s:str = "*"\n' + chain + '\nfn main()->int{ const alias:str = s.borrow()\n'
+     'const n:int = outer()\nreturn alias[0][0]\n}', "reject"),
+])

@@ -31,6 +31,41 @@ static void skip_block(void) {
     } while(1);
 }
 
+/* 參考前端按整個函式選擇診斷。略過字串、註解和巢狀區塊，不發射程式碼。 */
+static void inspect_flow_body(void) {
+    const char *saved=cursor;
+    size_t depth=0;
+    for(;;) {
+        space();
+        if(!*cursor || (*cursor=='}' && !depth)) break;
+        if(*cursor=='{') { ++depth; ++cursor; continue; }
+        if(*cursor=='}') { --depth; ++cursor; continue; }
+        if(depth && *cursor!='"') { ++cursor; continue; }
+        if(at("if") || at("try") || at("with") || at("while") || at("for")) {
+            diagnostic.control_flow=1;
+            break;
+        }
+        if(take("var") || take("const")) {
+            Span n=peek_word();
+            if(n.n) cursor=n.p+n.n;
+            if(take(":") && (at("bool") || at("list") || at("dict") || at("Optional"))) {
+                diagnostic.typed_local=1;
+                break;
+            }
+        } else if(*cursor=='"') {
+            ++cursor;
+            while(*cursor && *cursor!='"') {
+                if(*cursor=='\\' && cursor[1]) ++cursor;
+                ++cursor;
+            }
+            if(*cursor) ++cursor;
+        } else if(first(*cursor)) {
+            while(word(*cursor)) ++cursor;
+        } else ++cursor;
+    }
+    cursor=saved;
+}
+
 static int has_continuation(void) {
     const char *saved=cursor;
     skip_block();
@@ -64,6 +99,7 @@ static void declare_delayed(void) {
         append(&locals,n); append(&mutable_slots,n);
     }
     append(&uninitialized,n);
+    append(&delayed_names,n); append(&delayed_sites,(Span){last_emitted_site,0});
 }
 
 /* A name stays pending if either reachable successor needs initialization. */
@@ -101,12 +137,22 @@ static int at_native_statement(void) {
 static void native_assignment(void) {
     Span n=name();
     size_t id=local_index(n);
+    if(local_record_type(locals.items[id]).n) diagnostic.role=VALUE_MEMBER;
+    if(text_name(n) && at("[")) diagnostic.role=VALUE_REPLACE;
     if(!writable_slot(id)) {
         if(single_source_io) { cursor=n.p; error("靜態錯誤: const 宣告不可再次賦值"); }
         if(public_cli && (optional_int_name(n) || declaration_in(&borrowed_nodes,locals.items[id]))) {
             cursor=n.p;
             error("靜態錯誤: 缺少可寫區域純量");
         }
+        if(diagnostic.role==VALUE_MEMBER) value_failure("賦值需要可變名稱");
+        if(diagnostic.role==VALUE_REPLACE) {
+            if(owner_slot(id)!=id && !flow_diagnostic(diagnostic))
+                statement_error(diagnostic,"靜態錯誤: 唯讀借用不可寫入");
+            value_failure("賦值需要可變名稱");
+        }
+        statement_error(diagnostic,flow_diagnostic(diagnostic) ?
+            "靜態錯誤: 缺少可寫區域純量" : "靜態錯誤: const 不可重賦值");
         error("賦值需要可變名稱");
     }
     SeedRecord *record=record_type(local_record_type(locals.items[id]));
@@ -131,7 +177,10 @@ static void native_assignment(void) {
             fprintf(out,"; AUTO_TEXT replaced=replace_text(&local_%zu,position,rhs,SEED_SITE); (void)replaced; }\n",id);
         } else {
             expect("=");
-            if(owner_slot(id)!=id) error("不可重綁字串借用");
+            if(owner_slot(id)!=id) {
+                statement_error(diagnostic,"靜態錯誤: 缺少可寫區域純量");
+                error("不可重綁字串借用");
+            }
             invalidate_borrows(id);
             fputs("{ AUTO_TEXT rhs=",out);
             text_expression();
@@ -175,6 +224,7 @@ static int native_try(void) {
     int body_returns=collection_scope_block(locals.count);
     Names normal=copy_pending(); restore_pending(entry);
     set_handler(outer);
+    diagnostic.role=VALUE_OTHER;
     expect("except");
     Span kind=name();
     if(!is(kind,"TypeConversationError") && !is(kind,"EvaluationError")) {
@@ -486,7 +536,9 @@ static void native_loop(void) {
         if(contains(&locals,index) || bool_name(index)) error("重複索引名稱");
         expect("in");
         fputs("{ int64_t first,limit; {\n",out);
+        diagnostic.role=VALUE_LOWER;
         native_sum(0); expect("..");
+        diagnostic.role=VALUE_UPPER;
         fputs("first=operand_0; } {\n",out);
         native_sum(0);
         fprintf(out,"limit=operand_0; } for(int64_t local_%zu=first;local_%zu<limit;++local_%zu){\n",base,base,base);
@@ -524,9 +576,10 @@ static void native_simple_body(void) {
     if(standard_call_ahead()==STANDARD_INT) {
         emit_standard(name()); fputs(";\n",out); return;
     }
+    if(at_bool_binding() || at_collection_binding() || at_optional_binding()) diagnostic.typed_local=1;
     if(optional_flag_binding()) return;
     if(at("match")) native_match();
-    else if(at_none_call()) { emit_none_call(); fputs(";\n",out); }
+    else if(at_none_call()) { diagnostic.role=VALUE_EFFECT; emit_none_call(); fputs(";\n",out); }
     else if(delayed_declaration()) declare_delayed();
     else if(at("with")) native_with();
     else if(at_optional_binding()) optional_binding();

@@ -1,6 +1,8 @@
 static Names text_locals, moved_text;
 static int uses_text;
 static Names shared_text, aliases, owners, invalid_aliases;
+static size_t *last_alias_read;
+static size_t parsed_calls;
 typedef enum { OWNER_EDIT, DIRECT_AWAIT } InvalidationReason;
 typedef struct { const char *site; InvalidationReason reason; } Invalidation;
 static Invalidation *invalidations;
@@ -27,7 +29,7 @@ static void report_expired_alias(size_t index,const char *reason) {
 static int writable_slot(size_t index);
 static unsigned loop_depth;
 static int loop_continues[192];
-static Names multi_parameters, text_results, parameters, consuming, read_calls, named_arguments;
+static Names multi_parameters, text_results, parameters, consuming, named_arguments;
 static int text_result;
 static inline void scalar_call(Span target,int boolean);
 static unsigned result_depth;
@@ -97,7 +99,7 @@ static int visit_borrows(size_t owner,enum BorrowMode mode) {
 static void invalidate_borrows(size_t id) { (void)visit_borrows(id,INVALIDATE); }
 
 static void transfer_text(size_t id) {
-    if(owner_slot(id)!=id || id<shared_text.count) error("不可移交借用或共享字串");
+    if(owner_slot(id)!=id || id<shared_text.count) value_failure("不可移交借用或共享字串");
     if(declaration_in(&parameters,locals.items[id]) || declaration_in(&multi_parameters,locals.items[id]))
         append(&consuming,functions.items[functions.count-1]);
     invalidate_borrows(id);
@@ -127,11 +129,16 @@ static size_t text_id(Span n) {
     size_t id=imported_text_slot(n);
     if(id!=SIZE_MAX) return id;
     id=local_index(n);
-    if(!text_name(n)) error("需要字串");
+    if(!text_name(n)) {
+        if(diagnostic.role==VALUE_REPLACE) statement_error(diagnostic,"靜態錯誤: 替換值需要字串");
+        value_failure("需要字串");
+    }
     for(size_t i=0;i<moved_text.count;i++)
-        if(moved_text.items[i].p==locals.items[id].p) error("字串已移交");
+        if(moved_text.items[i].p==locals.items[id].p) value_failure("字串已移交");
     for(size_t i=0;i<invalid_aliases.count;i++)
         if(invalid_aliases.items[i].p==locals.items[id].p) report_expired_alias(i,"借用已失效");
+    for(size_t i=0;i<aliases.count;i++)
+        if(aliases.items[i].p==locals.items[id].p) last_alias_read[i]=parsed_calls;
     return owner_slot(id);
 }
 
@@ -220,7 +227,7 @@ static void text_literal(int formatted) {
         if(formatted && (c=='{' || c=='}')) {
             if(*cursor==c) ++cursor;
             else if(c=='{') { interpolation(); continue; }
-            else error("未配對的右大括號");
+            else value_failure("未配對的右大括號");
         } else if(c=='\\') {
             const char *escapes="nrt0\\\"";
             const char *match=*cursor ? strchr(escapes,*cursor) : NULL;
@@ -242,7 +249,7 @@ static void text_expression(void) {
     else {
         Span origin=name();
         if(at("(")) {
-            if(!contains(&text_results,origin)) error("需要已宣告的字串函式");
+            if(!contains(&text_results,origin)) value_failure("需要已宣告的字串函式");
             scalar_call(origin,0);
         } else {
             size_t id=text_id(origin);
@@ -276,6 +283,7 @@ static int at_borrow(void) {
 }
 
 static void text_binding(void) {
+    diagnostic.role=VALUE_TEXT;
     int mutable=take("var");
     if(!mutable) expect("const");
     Span n=name();
@@ -294,7 +302,7 @@ static void text_binding(void) {
     } else if(at("\"") || at("f") || at("t")) {
         int formatted=take("f");
         if(!formatted && take("t")) {
-            if(mutable) error("模板結果需要 const");
+            if(mutable) value_failure("模板結果需要 const");
             formatted=1;
         }
         text_literal(formatted);
@@ -311,7 +319,14 @@ static void text_binding(void) {
             }
             error("字串借用衝突");
         }
+        size_t old_capacity=aliases.capacity;
         append(&aliases,n);
+        if(old_capacity!=aliases.capacity) {
+            size_t *next=realloc(last_alias_read,aliases.capacity*sizeof *next);
+            if(!next) error("記憶體不足");
+            last_alias_read=next;
+        }
+        last_alias_read[aliases.count-1]=0;
         append(&owners,locals.items[id]);
         fputs("NULL",out);
     } else text_expression();

@@ -12,6 +12,9 @@ def main(body):
 cli = Path(sys.argv[1]).resolve(strict=True)
 verify(cli, [(main(body), expected) for body, expected in [
     ("var n:int\nn = 42\nreturn n", 42),
+    ("var n:int = 7\nif(true){ var n:int = 42\nreturn n }\nreturn n", 42),
+    ("var n:int\nif(true){ var n:int = 1\nn = 42 }\nreturn n", "reject"),
+    ("var n:int\nif(true){ var n:int = 42\nreturn n }\nreturn 0", 42),
     ("var n:int\nif(true){ n = 42 } else { n = 0 }\nreturn n", 42),
     ("var n:int\nif(false){ return 7 } else { n = 42 }\nreturn n", 42),
     ("var n:int\nif(true){ n = 42 }\nreturn n", "reject"),
@@ -121,6 +124,7 @@ counter = "share i:int = 40\nfn next()->int{ return i+=1 }"
 verify(cli, [
     ("import counter\n" + main("const first:int = counter.next()\nreturn counter.i + counter.next() - first"),42),
     ("import counter\n" + main("match(counter.next()){ case 0{ return 0 } case 41{ return counter.i + 1 } case _{ return 0 } }"),42),
+    ("import i from counter as number\n" + main("return number + 2"),42),
     ("import i from counter as number\n" + main("return number+=1"),"reject"),
 ], {"counter.voil": counter})
 

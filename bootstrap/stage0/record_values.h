@@ -21,7 +21,7 @@ static void default_value(Span type) {
 
 static void emit_record_move(size_t id,SeedRecord *record) {
     Span n=locals.items[id];
-    if(!record || record_type(local_record_type(n))!=record) error("移交的結構型別不符");
+    if(!record || record_type(local_record_type(n))!=record) value_failure("移交的結構型別不符");
     if(declaration_in(&borrowed_nodes,n)) error("不可移交借用元素");
     require_live_record(n); require_complete(n);
     append(&moved_records,n);
@@ -30,6 +30,15 @@ static void emit_record_move(size_t id,SeedRecord *record) {
 
 static void field_value(SeedRecord *r,size_t id,size_t slot) {
     Span type=r->types.items[slot];
+    const char *previous=diagnostic.field_error;
+    if(diagnostic.role==VALUE_MEMBER)
+        diagnostic.field_error=is(type,"str") ? "靜態錯誤: 需要獨立字串欄位值" :
+            is(type,"float") ? "靜態錯誤: 需要 decimal64 欄位值" :
+            is(type,"bool") ? "靜態錯誤: 需要 bool 欄位值" : "靜態錯誤: 需要 int 欄位值";
+    if(diagnostic.role==VALUE_RECORD)
+        diagnostic.field_error=is(type,"str") ? "靜態錯誤: 需要獨立字串建構值" :
+            is(type,"float") ? "靜態錯誤: 需要 decimal64 建構值" :
+            is(type,"bool") ? "靜態錯誤: 需要布林建構值" : "靜態錯誤: 需要整數建構值";
     if(is(type,"str")) {
         fprintf(out,"store(&local_%zu.f%zu,",id,slot);
         text_expression(); fputs(");\n",out);
@@ -44,6 +53,7 @@ static void field_value(SeedRecord *r,size_t id,size_t slot) {
         native_sum(0);
         fprintf(out,"local_%zu.f%zu=operand_0; }\n",id,slot);
     }
+    diagnostic.field_error=previous;
 }
 
 static void field_default(SeedRecord *r,size_t id,size_t slot) {
@@ -54,15 +64,16 @@ static void field_default(SeedRecord *r,size_t id,size_t slot) {
 }
 
 static void record_write(size_t id) {
+    diagnostic.role=VALUE_MEMBER;
     Span n=locals.items[id];
     require_live_record(n);
     SeedRecord *r=record_type(local_record_type(n));
     expect(".");
     Span field=name();
     size_t slot=field_index(r,field);
-    if(contains(&r->constants,field)) error("不可寫入 const 欄位");
+    if(contains(&r->constants,field)) value_failure("不可寫入 const 欄位");
     Names *pending=pending_fields(n);
-    if(pending && pending->count && !contains(pending,field)) error("請先初始化剩餘欄位");
+    if(pending && pending->count && !contains(pending,field)) value_failure("請先初始化剩餘欄位");
     expect("=");
     field_value(r,id,slot);
     if(pending && pending->count) {
@@ -75,6 +86,7 @@ static void record_write(size_t id) {
 }
 
 static void record_binding(void) {
+    diagnostic.role=VALUE_RECORD;
     int mutable=take("var");
     if(!mutable) expect("const");
     Span n=name(); expect(":");
@@ -126,14 +138,14 @@ static void record_binding(void) {
         fprintf(out,"local_%zu=SEED_CHECK(v_",id); write_span(init); fputs("(s,depth+1));\n",out);
     } else {
         size_t from=local_index(init);
-        if(record_type(local_record_type(locals.items[from]))!=r) error("結構型別不符");
+        if(record_type(local_record_type(locals.items[from]))!=r) value_failure("結構型別不符");
         require_live_record(locals.items[from]); require_complete(locals.items[from]);
         fprintf(out,"local_%zu=",id);
         if(take(".")) {
             expect("move"); expect("("); expect(")");
             emit_record_move(from,r);
         } else {
-            if(r->owns_text) error("字串結構需要顯式移交");
+            if(r->owns_text) value_failure("字串結構需要顯式移交");
             fprintf(out,"local_%zu",from);
         }
         fputs(";\n",out);

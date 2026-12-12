@@ -26,7 +26,7 @@ static Names *pending_fields(Span owner) {
 }
 static void require_complete(Span owner) {
     Names *pending=pending_fields(owner);
-    if(pending && pending->count) error("結構仍有未初始化欄位");
+    if(pending && pending->count) value_failure("結構仍有未初始化欄位");
 }
 static SeedRecord *factory(Span fn);
 
@@ -43,14 +43,14 @@ static Span local_record_type(Span declaration) {
 static size_t local_index(Span n) {
     for(size_t i=locals.count;i>0;i--) if(same(locals.items[i-1],n)) return i-1;
     if(single_source_io) { cursor=n.p; error("靜態錯誤: 找不到已宣告且可讀取的具名變數"); }
-    error("未知或未初始化的區域名稱"); return 0;
+    value_failure("未知或未初始化的區域名稱"); return 0;
 }
 static void require_live_record(Span declaration) {
     for(size_t i=0;i<moved_records.count;i++)
-        if(moved_records.items[i].p==declaration.p) error("結構已移交");
+        if(moved_records.items[i].p==declaration.p) value_failure("結構已移交");
 }
 static size_t field_index(const SeedRecord *record,Span n) {
-    if(reading_imported_entry && (size_t)(record-records)<imported_records && n.n && n.p[0]=='_') error("私有結構欄位");
+    if(reading_imported_entry && (size_t)(record-records)<imported_records && n.n && n.p[0]=='_') value_failure("私有結構欄位");
     for(size_t i=0;i<record->fields.count;i++) if(same(record->fields.items[i],n)) return i;
     error("未知結構欄位"); return 0;
 }
@@ -67,6 +67,7 @@ static void seed_record(void) {
     expect("{");
     while(!take("}")) {
         if(starts("fn")) { record_method(r); continue; }
+        space(); const char *field_site=cursor;
         int immutable=take("const");
         if(!immutable) expect("var");
         Span f=name();
@@ -81,6 +82,10 @@ static void seed_record(void) {
         if(take("=")) {
             space(); value.p=cursor;
             default_value(type);
+            if(public_cli && !single_source_io && is(type,"int") && at(".")) {
+                cursor=field_site;
+                error("靜態錯誤: 結構欄位型別或預設值缺少有效證明");
+            }
             value.n=(size_t)(cursor-value.p);
         } else if(immutable) error("const 欄位需要預設值");
         append(&r->defaults,value);

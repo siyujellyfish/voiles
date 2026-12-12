@@ -7,7 +7,7 @@ static void read_shared_integers(void) {
         expect("share"); Span n=name(); expect(":");
         if(!take("int")) { cursor=saved; break; }
         if(contains(&shared_ints,n)) error("重複共享整數");
-        expect("="); int64_t value=case_integer();
+        expect("="); int64_t value=case_integer(1);
         fputs("static int64_t shared_",out); write_span(n);
         if(value==INT64_MIN) fputs("=INT64_MIN;\n",out);
         else fprintf(out,"=INT64_C(%" PRId64 ");\n",value);
@@ -194,7 +194,7 @@ static int parse_imported_entry(void) {
             error("具名匯入需要整數、布林或字串函式模組");
         for(size_t i=0;i<imported_symbols.count;i++)
             if(!contains(&functions,imported_symbols.items[i]) && !record_type(imported_symbols.items[i]) &&
-               !contains(&shared_text,imported_symbols.items[i])) error("未知模組成員");
+               !contains(&shared_text,imported_symbols.items[i]) && !contains(&shared_ints,imported_symbols.items[i])) error("未知模組成員");
         for(size_t i=0;i<calls.count;i++)
             if(!contains(&functions,calls.items[i])) error("模組內有未知呼叫");
         for(size_t i=0;i<seed_bool_calls.count;i++)

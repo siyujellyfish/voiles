@@ -82,20 +82,21 @@ static size_t resolve_method(SeedRecord *r,Span n) {
         if(same(r->name,m.record) && same(n,m.name) &&
            (at(")") ? !m.type.n : is(m.type,boolean?"bool":"int"))) return i;
     }
-    error("未知方法簽章"); return 0;
+    value_failure("未知方法簽章"); return 0;
 }
 
 static void method_call(SeedRecord *r,size_t id,Span n,int boolean) {
     size_t i=resolve_method(r,n);
     Method m=methods[i];
-    if(m.boolean!=boolean || (m.writes && !writable_slot(id))) error("方法回傳型別或可變性不符");
+    if(m.boolean!=boolean || (m.writes && !writable_slot(id))) value_failure("方法回傳型別或可變性不符");
     fprintf(out,"SEED_CHECK(method_%zu(&local_%zu",i,id);
     if(m.type.n) {
         fputs(",",out);
         if(is(m.type,"bool")) emit_bool_value();
         else { space(); if(digit(*cursor)) integer_literal(); else local_value(name()); }
     }
-    expect(")"); fputs("))",out);
+    if(!take(")")) value_failure(")");
+    fputs("))",out);
 }
 
 static int record_operand(const char *type) {
