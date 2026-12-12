@@ -36,6 +36,7 @@ static char *load(const char *path) {
     data[size]=0; return data;
 }
 #include "module_entry.h"
+#include "signatures.h"
 
 /* Export the same named two-field ABI used by the later numeric kernel. */
 static void digit_exports(void) {
@@ -113,32 +114,7 @@ public_cli=getenv("VOILES_PUBLIC_CLI")!=NULL;
         if(!digits) scan_scalar_signatures();
         parse_program();
     }
-    verify_calls();
-    for(size_t i=0;i<seed_bool_calls.count;i++)
-        if(!contains(&seed_bool_functions,seed_bool_calls.items[i])) error("呼叫需要 bool 返回函式");
-    for(size_t i=0;i<calls.count;i++)
-        if(contains(&seed_bool_functions,calls.items[i])) error("呼叫需要 int 返回函式");
-    free(seed_bool_calls.items); free(seed_bool_functions.items);
-    for(size_t i=0;i<unary_calls.count;i++) {
-        size_t j=0;
-        while(j<unary_functions.count && !same(unary_functions.items[j],unary_calls.items[i])) ++j;
-        if(j==unary_functions.count) error("實參數量不符");
-        if(!rust && named_arguments.items[i].n && !same(named_arguments.items[i],parameters.items[j]))
-            error("未知具名參數");
-        Span expected=parameter_types.items[j], actual=argument_types.items[i];
-        if(expected.n!=actual.n || (expected.n && !same(expected,actual))) error("實參型別不符");
-    }
-    for(size_t i=0;i<calls.count;i++) if(contains(&decimal_functions,calls.items[i])) error("需要 float 呼叫位置");
-    for(size_t i=0;i<nullary_calls.count;i++)
-        if(contains(&unary_functions,nullary_calls.items[i]) || signature_of(nullary_calls.items[i])) error("實參數量不符");
-    int module=list_functions.count && !contains(&functions,(Span){"main",4});
-    if(!module && !contains(&functions,(Span){"main",4})) {
-        if(single_source_io) { fprintf(stderr,"%s: 靜態錯誤: 首版單檔來源缺少合法的 fn main()\n",file); return 1; }
-        error("缺少 main");
-    }
-    for(size_t i=0;i<list_functions.count;i++) if(contains(&calls,list_functions.items[i])) error("清單函式不可當作整數呼叫");
-    for(size_t i=0;i<calls.count;i++)
-        if(!contains(&functions,calls.items[i])) error("呼叫未宣告函式");
+    int module=verify_program_calls();
     if(digits) {
         if(host_imported) error("數字核心不可依賴 host");
         digit_exports();

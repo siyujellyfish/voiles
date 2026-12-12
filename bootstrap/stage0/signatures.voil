@@ -1,0 +1,35 @@
+import host
+
+fn main()->int{
+    while(host.next_signature("boolean") != 0){
+        if(host.signature_fact("bool_result") == 0){return 1}
+    }
+    while(host.next_signature("scalar") != 0){
+        if(host.signature_fact("bool_result") != 0){return 2}
+    }
+    while(host.next_signature("unary") != 0){
+        if(host.signature_fact("has_parameter") == 0){return 3}
+        if(host.signature_fact("rust") == 0 and host.signature_fact("named") != 0){
+            if(host.signature_fact("same_name") == 0){return 4}
+        }
+        if(host.signature_fact("same_type") == 0){return 5}
+    }
+    while(host.next_signature("scalar") != 0){
+        if(host.signature_fact("decimal_result") != 0){return 6}
+    }
+    while(host.next_signature("nullary") != 0){
+        if(host.signature_fact("has_parameter") != 0 or host.signature_fact("has_signature") != 0){return 3}
+    }
+    var module:int = 0
+    if(host.signature_fact("main") == 0){
+        if(host.signature_fact("lists") == 0){return 7}
+        module = 1
+    }
+    while(host.next_signature("scalar") != 0){
+        if(host.signature_fact("list_result") != 0){return 8}
+    }
+    while(host.next_signature("scalar") != 0){
+        if(host.signature_fact("declared") == 0){return 9}
+    }
+    return 0 - module
+}
