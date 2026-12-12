@@ -1,0 +1,13 @@
+import host
+
+fn main()->int{
+    if(host.optional_take("none") != 0){return 1}
+    if(host.initializer_fact("call") != 0){return 2}
+    if(host.initializer_fact("local") != 0){return 3}
+    const mask:int = host.initializer_fact("mask")
+    if(mask // 4 % 2 != 0 and host.initializer_fact("literal") != 0){return 4}
+    if(mask // 8 % 2 != 0 and host.initializer_fact("decimal") != 0){return 5}
+    if(mask // 2 % 2 != 0 and host.initializer_fact("boolean") != 0){return 6}
+    if(mask % 2 != 0){return 7}
+    return 0
+}

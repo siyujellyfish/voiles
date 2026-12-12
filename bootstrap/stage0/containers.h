@@ -104,6 +104,37 @@ static int collection_type_kind(Span type) {
     for(int k=1;k<RECORD_LIST_BASE;k++) if(is(type,collection_types[k])) return k;
     return 0;
 }
+/* key=0 表示清單。兩個解析入口共用種類編號，保留各自的錯誤位置。 */
+#ifdef VOILES_CONTAINER_TYPES
+#include "seed_runtime.h"
+extern int64_t voiles_container_types_entry(SeedMachine *);
+typedef struct { int key, nested, optional, boolean; } ContainerType;
+static int64_t container_host(void *context,const char *op,const char *key) {
+    ContainerType *t=context;
+    if(strcmp(op,"container_fact")) abort();
+    if(!strcmp(key,"key")) return t->key;
+    if(!strcmp(key,"nested")) return t->nested;
+    if(!strcmp(key,"optional")) return t->optional;
+    if(!strcmp(key,"boolean")) return t->boolean;
+    if(!strcmp(key,"optional_kind")) return optional_collection_kind(t->optional,t->key!=0);
+    abort();
+}
+static int container_type(int key,int nested,int optional,int boolean) {
+    ContainerType t={key,nested,optional,boolean};
+    SeedMachine machine={.context=&t,.host=container_host};
+    return (int)voiles_container_types_entry(&machine);
+}
+#else
+static int container_type(int key,int nested,int optional,int boolean) {
+    if(nested) return boolean || key>1 ? 0 : (key?4:3);
+    if(optional) return key>1 ? 0 : optional_collection_kind(optional,key!=0);
+    if(!key) return boolean?BOOL_LIST:1;
+    if(key==1) return boolean?STR_BOOL_DICT:2;
+    if(key==2) return boolean?INT_BOOL_DICT:INT_INT_DICT;
+    return boolean?BOOL_BOOL_DICT:BOOL_INT_DICT;
+}
+#endif
+
 /* 前置簽章掃描不能吞掉掃描器專用 list[Record] ABI。 */
 static int scan_collection_type(void) {
     const char *saved=cursor;
@@ -135,15 +166,15 @@ static int scan_collection_type(void) {
     if(optional) {
         if(nested || (dict && key!=1)) goto fail;
         optional=scan_optional_candidates();
-        if(!optional_collection_kind(optional,dict)) goto fail;
+        if(!optional) goto fail;
     } else {
         boolean=take("bool");
         if(!boolean && !take("int")) goto fail;
     }
-    if(nested && (boolean || (dict && key!=1) || !take("]"))) goto fail;
+    int kind=container_type(key,nested,optional,boolean);
+    if(!kind || (nested && !take("]"))) goto fail;
     if(!take(dict?"}":"]")) goto fail;
-    return optional?optional_collection_kind(optional,dict):nested?(dict?4:3):!dict?(boolean?BOOL_LIST:1):
-           key==1?(boolean?STR_BOOL_DICT:2):key==2?(boolean?INT_BOOL_DICT:INT_INT_DICT):(boolean?BOOL_BOOL_DICT:BOOL_INT_DICT);
+    return kind;
 fail:
     cursor=saved;
     return 0;
@@ -350,11 +381,44 @@ static void collection_key(int kind) {
 static int at_optional_call(void);
 static void optional_call(int mask);
 enum OptionalUse { OPTIONAL_ITEM, OPTIONAL_DECLARATION, OPTIONAL_ARGUMENT, OPTIONAL_RETURN };
+enum InitializerKind { INIT_INVALID, INIT_MISSING, INIT_CALL, INIT_LOCAL,
+                       INIT_TEXT, INIT_DECIMAL, INIT_BOOL, INIT_INT };
+#ifdef VOILES_INITIALIZERS
+#include "seed_runtime.h"
+extern int64_t voiles_initializers_entry(SeedMachine *);
+static int64_t initializer_host(void *context,const char *op,const char *key) {
+    if(!strcmp(op,"optional_take")) return take(key);
+    if(strcmp(op,"initializer_fact")) abort();
+    if(!strcmp(key,"call")) return at_optional_call();
+    if(!strcmp(key,"local")) return optional_int_name(peek_word());
+    if(!strcmp(key,"mask")) return *(int *)context;
+    if(!strcmp(key,"literal")) return at("\"");
+    if(!strcmp(key,"decimal")) return decimal_operand();
+    if(!strcmp(key,"boolean")) return at("true") || at("false") || bool_name(peek_word());
+    abort();
+}
+static int initializer_kind(int mask) {
+    SeedMachine machine={.context=&mask,.host=initializer_host};
+    return (int)voiles_initializers_entry(&machine);
+}
+#else
+static int initializer_kind(int mask) {
+    if(take("none")) return INIT_MISSING;
+    if(at_optional_call()) return INIT_CALL;
+    if(optional_int_name(peek_word())) return INIT_LOCAL;
+    if((mask&4) && at("\"")) return INIT_TEXT;
+    if((mask&8) && decimal_operand()) return INIT_DECIMAL;
+    if((mask&2) && (at("true") || at("false") || bool_name(peek_word()))) return INIT_BOOL;
+    return (mask&1)?INIT_INT:INIT_INVALID;
+}
+#endif
+
 static void optional_value_at(int mask,enum OptionalUse use,const char *declaration) {
-    if(take("none")) fputs("AUTO_NODE candidate=node(MISSING,0,SEED_SITE);\n",out);
-    else if(at_optional_call()) {
+    int kind=initializer_kind(mask);
+    if(kind==INIT_MISSING) fputs("AUTO_NODE candidate=node(MISSING,0,SEED_SITE);\n",out);
+    else if(kind==INIT_CALL) {
         fputs("AUTO_NODE candidate=",out); optional_call(mask); fputs(";\n",out);
-    } else if(optional_int_name(peek_word())) {
+    } else if(kind==INIT_LOCAL) {
         Span n=name();
         size_t slot=local_index(n);
         int moving=at(".");
@@ -398,15 +462,15 @@ static void optional_value_at(int mask,enum OptionalUse use,const char *declarat
             return;
         }
         fprintf(out,"AUTO_NODE candidate=keep(local_%zu);\n",slot);
-    } else if((mask&4) && at("\"")) {
+    } else if(kind==INIT_TEXT) {
         fputs("AUTO_NODE candidate=text_node(",out); text_literal(0); fputs(",SEED_SITE);\n",out);
-    } else if((mask&8) && decimal_operand()) {
+    } else if(kind==INIT_DECIMAL) {
         fputs("AUTO_NODE candidate=node(DECIMAL,",out); decimal_expression(); fputs(",SEED_SITE);\n",out);
-    } else if((mask&2) && (at("true") || at("false") || bool_name(peek_word()))) {
+    } else if(kind==INIT_BOOL) {
         fputs("int64_t value=",out); emit_bool_value(); fputs(";\n",out);
         fputs("AUTO_NODE candidate=node(BOOLEAN,value,SEED_SITE);\n",out);
     } else {
-        if(!(mask&1)) error("Optional 候選型別不符");
+        if(kind!=INIT_INT) error("Optional 候選型別不符");
         native_sum(0);
         fputs("AUTO_NODE candidate=node(INTEGER,operand_0,SEED_SITE);\n",out);
     }
@@ -536,20 +600,16 @@ static void collection_binding(void) {
     if(optional) {
         if(nested || (dict && key_type!=1)) error("Optional 容器型別尚未移植");
         optional=scan_optional_candidates();
-        if(!optional_collection_kind(optional,dict)) error("未支援 Optional 容器候選集合");
+        if(!optional) error("未支援 Optional 容器候選集合");
     } else {
         boolean=take("bool");
         if(!boolean) expect("int");
     }
-    if(nested) {
-        if(boolean || (dict && key_type!=1)) error("巢狀容器型別尚未移植");
-        expect("]");
-    }
+    int kind=container_type(key_type,nested,optional,boolean);
+    if(!kind && optional) error("未支援 Optional 容器候選集合");
+    if(!kind) error("巢狀容器型別尚未移植");
+    if(nested) expect("]");
     expect(dict?"}":"]");
-    int kind=optional?optional_collection_kind(optional,dict):nested?(dict?4:3):!dict?(boolean?BOOL_LIST:1):
-             key_type==1?(boolean?STR_BOOL_DICT:2):
-             key_type==2?(boolean?INT_BOOL_DICT:INT_INT_DICT):
-                         (boolean?BOOL_BOOL_DICT:BOOL_INT_DICT);
     expect("=");
     uses_nodes=uses_text=1;
     size_t id=locals.count;
@@ -615,27 +675,18 @@ static int collection_scope_block(size_t floor) {
 
 #include "ownership.h"
 
-static int native_with(void) {
-    statement_site();
-    expect("with");
-    Span n=name();
-    size_t id=collection_slot(n,0), base=locals.count;
-    expect("[");
-    fputs("{\n",out);
-    int kind=collection_kind(n);
-    if(dict_kind(kind)) {
-        collection_key(kind);
-        fprintf(out,"AUTO_NODE selected=SEED_CHECK(select_key(local_%zu,%s,%s,SEED_SITE));\n",id,
-                text_key_kind(kind)?"0":"key",text_key_kind(kind)?"key":"NULL");
-    } else {
-        native_sum(0);
-        fprintf(out,"AUTO_NODE selected=SEED_CHECK(select_index(local_%zu,operand_0,SEED_SITE));\n",id);
-    }
-    expect("]"); expect("as");
-    Span alias=name();
-    if(!local_allowed(DECLARE_UNIQUE,alias)) error("重複元素名稱");
-    append(&selections,locals.items[id]);
-    size_t bool_base=bool_consts.count;
+typedef struct {
+    size_t id, base, bool_base;
+    int kind;
+    Span alias;
+} SelectionFrame;
+
+static void bind_selection(SelectionFrame *f) {
+    int kind=f->kind;
+    Span alias=f->alias;
+    size_t base=f->base;
+    append(&selections,locals.items[f->id]);
+    f->bool_base=bool_consts.count;
     int selected=ownership_rule((OwnershipQuery){.kind=kind});
     if(selected==SELECT_BOOL) {
         append(&bool_consts,alias);
@@ -660,10 +711,64 @@ static int native_with(void) {
             fprintf(out,"int64_t local_%zu=scalar(selected,SEED_SITE);\n",base);
         } else abort();
     }
-    int terminal=collection_scope_block(base);
-    locals.count=base;
-    bool_consts.count=bool_base;
-    --selections.count;
-    fputs("}\n",out);
+}
+
+static int selection_action(SelectionFrame *f,const char *key) {
+    int kind=f->kind;
+    if(!strcmp(key,"dictionary")) return dict_kind(kind);
+    if(!strcmp(key,"key")) {
+        collection_key(kind);
+        fprintf(out,"AUTO_NODE selected=SEED_CHECK(select_key(local_%zu,%s,%s,SEED_SITE));\n",f->id,
+                text_key_kind(kind)?"0":"key",text_key_kind(kind)?"key":"NULL");
+    } else if(!strcmp(key,"index")) {
+        native_sum(0);
+        fprintf(out,"AUTO_NODE selected=SEED_CHECK(select_index(local_%zu,operand_0,SEED_SITE));\n",f->id);
+    } else if(!strcmp(key,"alias")) {
+        expect("]"); expect("as");
+        f->alias=name();
+        return local_allowed(DECLARE_UNIQUE,f->alias);
+    } else if(!strcmp(key,"bind")) bind_selection(f);
+    else if(!strcmp(key,"body")) return collection_scope_block(f->base);
+    else if(!strcmp(key,"leave")) {
+        locals.count=f->base;
+        bool_consts.count=f->bool_base;
+        --selections.count;
+        fputs("}\n",out);
+    } else abort();
+    return 0;
+}
+
+#ifdef VOILES_SELECTION
+#include "seed_runtime.h"
+extern int64_t voiles_selection_entry(SeedMachine *);
+static int64_t selection_host(void *context,const char *op,const char *key) {
+    if(strcmp(op,"selection_action")) abort();
+    return selection_action(context,key);
+}
+static int parse_selection(SelectionFrame *f) {
+    SeedMachine machine={.context=f,.host=selection_host};
+    return (int)voiles_selection_entry(&machine);
+}
+#else
+static int parse_selection(SelectionFrame *f) {
+    selection_action(f,dict_kind(f->kind)?"key":"index");
+    if(!selection_action(f,"alias")) return -1;
+    selection_action(f,"bind");
+    int terminal=selection_action(f,"body");
+    selection_action(f,"leave");
+    return terminal;
+}
+#endif
+
+static int native_with(void) {
+    statement_site();
+    expect("with");
+    Span n=name();
+    SelectionFrame frame={.id=collection_slot(n,0),.base=locals.count};
+    expect("[");
+    fputs("{\n",out);
+    frame.kind=collection_kind(n);
+    int terminal=parse_selection(&frame);
+    if(terminal<0) error("重複元素名稱");
     return terminal;
 }

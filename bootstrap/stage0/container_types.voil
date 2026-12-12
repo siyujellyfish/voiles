@@ -1,0 +1,28 @@
+import host
+
+fn main()->int{
+    const key:int = host.container_fact("key")
+    const boolean:int = host.container_fact("boolean")
+    if(host.container_fact("nested") != 0){
+        if(key > 1 or boolean != 0){return 0}
+        return 3 + key
+    }
+    if(host.container_fact("optional") != 0){
+        if(key > 1){return 0}
+        return host.container_fact("optional_kind")
+    }
+    if(key == 0){
+        if(boolean != 0){return 5}
+        return 1
+    }
+    if(key == 1){
+        if(boolean != 0){return 10}
+        return 2
+    }
+    if(key == 2){return 7 + boolean}
+    if(key == 3){
+        if(boolean != 0){return 6}
+        return 9
+    }
+    return 0
+}

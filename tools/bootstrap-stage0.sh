@@ -58,6 +58,9 @@ cmp "$work/1/voiles" "$work/2/voiles"
 "$previous" emit-c "$src/method_body.voil" > "$work/method_body.c"
 "$previous" emit-c "$src/loops.voil" > "$work/loops.c"
 "$previous" emit-c "$src/branches.voil" > "$work/branches.c"
+"$previous" emit-c "$src/container_types.voil" > "$work/container_types.c"
+"$previous" emit-c "$src/initializers.voil" > "$work/initializers.c"
+"$previous" emit-c "$src/selection.voil" > "$work/selection.c"
 "$previous" emit-c "$src/conditions.voil" > "$work/conditions.c"
 "$previous" emit-c "$src/patterns.voil" > "$work/patterns.c"
 "$previous" emit-c "$src/call_checks.voil" > "$work/call_checks.c"
@@ -91,11 +94,14 @@ link_compiler() {
         cc -std=c11 -O2 -Wall -Wextra -Werror -Dvoiles_seed_entry=voiles_method_body_entry -I"$src" -c method_body.c -o method_body.o &&
         cc -std=c11 -O2 -Wall -Wextra -Werror -Dvoiles_seed_entry=voiles_loops_entry -I"$src" -c loops.c -o loops.o &&
         cc -std=c11 -O2 -Wall -Wextra -Werror -Dvoiles_seed_entry=voiles_branches_entry -I"$src" -c branches.c -o branches.o &&
+        cc -std=c11 -O2 -Wall -Wextra -Werror -Dvoiles_seed_entry=voiles_container_types_entry -I"$src" -c container_types.c -o container_types.o &&
+        cc -std=c11 -O2 -Wall -Wextra -Werror -Dvoiles_seed_entry=voiles_initializers_entry -I"$src" -c initializers.c -o initializers.o &&
+        cc -std=c11 -O2 -Wall -Wextra -Werror -Dvoiles_seed_entry=voiles_selection_entry -I"$src" -c selection.c -o selection.o &&
         cc -std=c11 -O2 -Wall -Wextra -Werror -Dvoiles_seed_entry=voiles_conditions_entry -I"$src" -c conditions.c -o conditions.o &&
         cc -std=c11 -O2 -Wall -Wextra -Werror -Dvoiles_seed_entry=voiles_patterns_entry -I"$src" -c patterns.c -o patterns.o &&
         cc -std=c11 -O2 -Wall -Wextra -Werror -Dvoiles_seed_entry=voiles_call_checks_entry -I"$src" -c call_checks.c -o call_checks.o &&
         cc -std=c11 -O2 -Wall -Wextra -Werror -Dvoiles_seed_entry=voiles_diagnostic_entry -I"$src" -c diagnostic.c -o diagnostic.o &&
-        cc -std=c11 -O2 -Wall -Wextra -Werror -DVOILES_SIGNATURES -DVOILES_LOCAL_RULES -DVOILES_OPERATORS -DVOILES_STATEMENTS -DVOILES_FLOW -DVOILES_RECORD_RULES -DVOILES_OWNERSHIP -DVOILES_DECIMAL_LITERAL -DVOILES_INTERPOLATION -DVOILES_OPTIONAL_RULES -DVOILES_MODULE_RULES -DVOILES_HANDLERS -DVOILES_AWAIT_RULES -DVOILES_METHOD_LOOKUP -DVOILES_IMPORTS -DVOILES_METHOD_BODY -DVOILES_LOOPS -DVOILES_BRANCHES -DVOILES_CONDITIONS -DVOILES_PATTERNS -DVOILES_CALL_CHECKS -DVOILES_DIAGNOSTIC -DVOILES_BINDINGS -DVOILES_SINGLE_EXPR -DVOILES_BORROWS -DVOILES_SOURCE_POSITION -DVOILES_SEED_DIGITS "-DVOILES_VERSION=\"$version\"" -I"$src" compiler.c digits.c position.o utf8.o text_borrows.o collection_access.o signatures.o local_rules.o operators.o statements.o flow.o record_rules.o ownership.o decimal_literal.o interpolation.o optional_rules.o module_rules.o handlers.o await_rules.o method_lookup.o imports.o method_body.o loops.o branches.o conditions.o patterns.o call_checks.o diagnostic.o bindings.o single_expr.o "$src/position_host.c" "$src/compiler_host.c" -o compiler)
+        cc -std=c11 -O2 -Wall -Wextra -Werror -DVOILES_SIGNATURES -DVOILES_LOCAL_RULES -DVOILES_OPERATORS -DVOILES_STATEMENTS -DVOILES_FLOW -DVOILES_RECORD_RULES -DVOILES_OWNERSHIP -DVOILES_DECIMAL_LITERAL -DVOILES_INTERPOLATION -DVOILES_OPTIONAL_RULES -DVOILES_MODULE_RULES -DVOILES_HANDLERS -DVOILES_AWAIT_RULES -DVOILES_METHOD_LOOKUP -DVOILES_IMPORTS -DVOILES_METHOD_BODY -DVOILES_LOOPS -DVOILES_BRANCHES -DVOILES_CONTAINER_TYPES -DVOILES_INITIALIZERS -DVOILES_SELECTION -DVOILES_CONDITIONS -DVOILES_PATTERNS -DVOILES_CALL_CHECKS -DVOILES_DIAGNOSTIC -DVOILES_BINDINGS -DVOILES_SINGLE_EXPR -DVOILES_BORROWS -DVOILES_SOURCE_POSITION -DVOILES_SEED_DIGITS "-DVOILES_VERSION=\"$version\"" -I"$src" compiler.c digits.c position.o utf8.o text_borrows.o collection_access.o signatures.o local_rules.o operators.o statements.o flow.o record_rules.o ownership.o decimal_literal.o interpolation.o optional_rules.o module_rules.o handlers.o await_rules.o method_lookup.o imports.o method_body.o loops.o branches.o container_types.o initializers.o selection.o conditions.o patterns.o call_checks.o diagnostic.o bindings.o single_expr.o "$src/position_host.c" "$src/compiler_host.c" -o compiler)
 }
 cp "$work/2/parser.c" "$work/parser.c"
 link_compiler "$work"
@@ -134,6 +140,9 @@ rebuild imports "$src/imports.voil" emit-c
 rebuild method_body "$src/method_body.voil" emit-c
 rebuild loops "$src/loops.voil" emit-c
 rebuild branches "$src/branches.voil" emit-c
+rebuild container_types "$src/container_types.voil" emit-c
+rebuild initializers "$src/initializers.voil" emit-c
+rebuild selection "$src/selection.voil" emit-c
 rebuild conditions "$src/conditions.voil" emit-c
 rebuild patterns "$src/patterns.voil" emit-c
 rebuild call_checks "$src/call_checks.voil" emit-c
@@ -158,6 +167,9 @@ cmp "$work/imports.c" "$work/rebuilt/imports.c"
 cmp "$work/method_body.c" "$work/rebuilt/method_body.c"
 cmp "$work/loops.c" "$work/rebuilt/loops.c"
 cmp "$work/branches.c" "$work/rebuilt/branches.c"
+cmp "$work/container_types.c" "$work/rebuilt/container_types.c"
+cmp "$work/initializers.c" "$work/rebuilt/initializers.c"
+cmp "$work/selection.c" "$work/rebuilt/selection.c"
 cmp "$work/conditions.c" "$work/rebuilt/conditions.c"
 cmp "$work/patterns.c" "$work/rebuilt/patterns.c"
 cmp "$work/call_checks.c" "$work/rebuilt/call_checks.c"
