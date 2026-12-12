@@ -843,7 +843,7 @@ static inline void begin_body(void) {
     condition_site=NULL;
     if(nesting==192) error("種子解析巢狀過深");
     entry_pending[nesting]=copy_pending();
-    scope_base[nesting].node_moves=moved_nodes.count;
+    scope_base[nesting].node_moves=node_changes.count;
     scope_base[nesting].moves=moved_records.count;
     scope_base[nesting].text_moves=moved_text.count;
     scope_base[nesting].expired=invalid_aliases.count;
@@ -862,7 +862,7 @@ static inline void end_body(void) {
     if(!nesting) error("種子區塊邊界錯誤");
     --nesting; restore_pending(entry_pending[nesting]); locals.count=scope_base[nesting].ints; bool_vars.count=scope_base[nesting].vars;
     bool_consts.count=scope_base[nesting].constants; moved_records.count=scope_base[nesting].moves;
-    moved_nodes.count=scope_base[nesting].node_moves;
+    node_changes.count=scope_base[nesting].node_moves;
     moved_text.count=scope_base[nesting].text_moves;
     if(!loop_depth) invalid_aliases.count=scope_base[nesting].expired;
     if(!implicit_body[nesting]) expect("}");

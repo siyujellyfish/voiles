@@ -110,6 +110,7 @@ static void native_assignment(void) {
         expect("=");
         fputs("{\n",out);
         optional_node(optional_mask(n));
+        restore_optional(id);
         fprintf(out,"put_node(&local_%zu,move_node(&candidate)); }\n",id);
     } else if(record) {
         record_write(id);
@@ -213,7 +214,7 @@ static int optional_flag_binding(void) {
     if(!unequal && !take("==")) goto skip;
     if(!take("none")) goto skip;
     size_t slot=local_index(value);
-    if(declaration_in(&moved_nodes,locals.items[slot])) error("Optional 已移交");
+    if(node_moved(locals.items[slot])) error("Optional 已移交");
     if(bool_name(flag) || contains(&locals,flag)) error("重複名稱");
     append(&bool_consts,flag);
     fputs("_Bool b_",out); write_span(flag);
@@ -244,7 +245,7 @@ static Span optional_condition(int *present) {
     if(negate && !take("(")) goto no_match;
     Span n=peek_word();
     if(!optional_int_name(n)) goto no_match;
-    if(declaration_in(&moved_nodes,locals.items[local_index(n)])) error("Optional 已移交");
+    if(node_moved(locals.items[local_index(n)])) error("Optional 已移交");
     cursor=n.p+n.n;
     if(!negate && take("is")) {
         if(!same(n,optional_present_proof)) { reject_condition_type(); error("is 需要直接非缺失證明"); }
@@ -410,15 +411,19 @@ static int flow_block(void) {
     if(moved_text.count!=previous_moves || moved_records.count!=scope_base[nesting-1].moves)
         error("迴圈不允許跨迭代移交");
     size_t expired=invalid_aliases.count;
-    size_t moves=moved_nodes.count;
+    size_t moves=node_changes.count;
     Names remaining={0};
     Names entry=entry_pending[nesting-1];
     for(size_t i=0;i<entry.count;i++)
         if(contains(&uninitialized,entry.items[i])) append(&remaining,entry.items[i]);
     end_body(); restore_pending(remaining);
     if(!exits || loop_depth) {
-        for(size_t i=moved_nodes.count;i<moves;i++)
-            if(declaration_in(&locals,moved_nodes.items[i])) error("容器移交後仍有可達路徑");
+        for(size_t i=node_changes.count;i<moves;i++) {
+            NodeChange change=node_changes.items[i];
+            if(change.moved && declaration_in(&locals,change.binding) &&
+               !node_moved(change.binding) && node_moved_at(change.binding,moves))
+                error("容器移交後仍有可達路徑");
+        }
     }
     invalid_aliases.count=expired;
     return exits;

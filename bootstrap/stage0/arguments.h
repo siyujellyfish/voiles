@@ -263,7 +263,9 @@ static void multi_call(SeedSignature *sig) {
             size_t id=collection_slot(n,2);
             if(collection_kind(n)!=kind) error("容器實參型別不符");
             expect("."); expect("move"); expect("("); expect(")");
-            append(&moved_nodes,locals.items[id]);
+#ifndef VOILES_BORROWS
+            record_node_state(locals.items[id],1);
+#endif
             /* 先核對並求完全部引數，再真正移交所有權。 */
             fprintf(out,"Node **arg_%zu=&local_%zu;\n",slot,id);
         } else if(is(sig->types.items[slot],"float")) {
