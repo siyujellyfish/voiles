@@ -148,6 +148,71 @@ static void entry_main(Span module) {
     if(!at_end()) error("入口後有多餘宣告");
 }
 
+#ifdef VOILES_MODULE_RULES
+#include "seed_runtime.h"
+extern int64_t voiles_module_rules_entry(SeedMachine *);
+typedef struct { Span symbol, alias; size_t next; } ModuleQuery;
+
+static int64_t module_host(void *context,const char *op,const char *key) {
+    ModuleQuery *q=context;
+    if(!strcmp(op,"module_next")) {
+        const Names *table;
+        if(!strcmp(key,"symbol")) table=&imported_symbols;
+        else if(!strcmp(key,"call")) table=&calls;
+        else if(!strcmp(key,"bool_call")) table=&seed_bool_calls;
+        else abort();
+        if(q->next==table->count) { q->next=0; return 0; }
+        q->symbol=table->items[q->next++];
+        return 1;
+    }
+    if(strcmp(op,"module_fact")) abort();
+    if(!strcmp(key,"alias")) return q->alias.n!=0;
+    if(!strcmp(key,"private")) return q->symbol.p[0]=='_';
+    if(!strcmp(key,"main_alias")) return is(q->alias,"main");
+    if(!strcmp(key,"duplicate")) return contains(&imported_aliases,q->alias);
+    if(!strcmp(key,"has_main")) return contains(&functions,(Span){"main",4});
+    if(!strcmp(key,"named")) return imported_symbols.count!=0;
+    if(!strcmp(key,"list_functions")) return list_functions.count!=0;
+    if(!strcmp(key,"decimal_functions")) return decimal_functions.count!=0;
+    if(!strcmp(key,"function")) return contains(&functions,q->symbol);
+    if(!strcmp(key,"record")) return record_type(q->symbol)!=NULL;
+    if(!strcmp(key,"text")) return contains(&shared_text,q->symbol);
+    if(!strcmp(key,"integer")) return contains(&shared_ints,q->symbol);
+    abort();
+}
+static int module_rule(Span symbol,Span alias) {
+    ModuleQuery q={.symbol=symbol,.alias=alias};
+    SeedMachine machine={.host=module_host,.context=&q};
+    return (int)voiles_module_rules_entry(&machine);
+}
+#else
+static int module_rule(Span symbol,Span alias) {
+    if(alias.n) return symbol.p[0]=='_' || is(alias,"main") || contains(&imported_aliases,alias);
+    if(contains(&functions,(Span){"main",4})) return 2;
+    if(!imported_symbols.count) return 0;
+    if(list_functions.count || decimal_functions.count) return 3;
+    for(size_t i=0;i<imported_symbols.count;i++) {
+        Span n=imported_symbols.items[i];
+        if(!contains(&functions,n) && !record_type(n) &&
+           !contains(&shared_text,n) && !contains(&shared_ints,n)) return 4;
+    }
+    for(size_t i=0;i<calls.count;i++) if(!contains(&functions,calls.items[i])) return 5;
+    for(size_t i=0;i<seed_bool_calls.count;i++) if(!contains(&functions,seed_bool_calls.items[i])) return 6;
+    return 0;
+}
+#endif
+
+static void check_module(Span symbol,Span alias) {
+    static const char *const messages[]={
+        NULL, "無效或重複的匯入名稱", "匯入模組不可包含 main",
+        "具名匯入需要整數、布林或字串函式模組", "未知模組成員",
+        "模組內有未知呼叫", "模組內有未知布林呼叫"
+    };
+    int result=module_rule(symbol,alias);
+    if(result<0 || result>=(int)(sizeof messages/sizeof *messages)) abort();
+    if(result) error(messages[result]);
+}
+
 static int parse_imported_entry(void) {
     space();
     const char *saved=cursor;
@@ -158,8 +223,7 @@ static int parse_imported_entry(void) {
         module=name();
         for(;;) {
             Span alias=take("as") ? name() : symbol;
-            if(symbol.p[0]=='_' || is(alias,"main") || contains(&imported_aliases,alias))
-                error("無效或重複的匯入名稱");
+            check_module(symbol,alias);
             append(&imported_symbols,symbol);
             append(&imported_aliases,alias);
             if(!take("import")) break;
@@ -188,20 +252,8 @@ static int parse_imported_entry(void) {
     imported_records=record_count;
     scan_scalar_signatures();
     parse_program();
-    if(contains(&functions,(Span){"main",4})) error("匯入模組不可包含 main");
-    if(imported_symbols.count) {
-        if(list_functions.count || decimal_functions.count)
-            error("具名匯入需要整數、布林或字串函式模組");
-        for(size_t i=0;i<imported_symbols.count;i++)
-            if(!contains(&functions,imported_symbols.items[i]) && !record_type(imported_symbols.items[i]) &&
-               !contains(&shared_text,imported_symbols.items[i]) && !contains(&shared_ints,imported_symbols.items[i])) error("未知模組成員");
-        for(size_t i=0;i<calls.count;i++)
-            if(!contains(&functions,calls.items[i])) error("模組內有未知呼叫");
-        for(size_t i=0;i<seed_bool_calls.count;i++)
-            if(!contains(&functions,seed_bool_calls.items[i])) error("模組內有未知布林呼叫");
-        imported_count=functions.count;
-
-    }
+    check_module((Span){0},(Span){0});
+    if(imported_symbols.count) imported_count=functions.count;
     file=entry_file;
     source=entry_source;
     cursor=body;

@@ -1,5 +1,4 @@
-/* Decimal literals keep one guard digit and a sticky bit. The final rounding
-   is shared with the public native backend, including the subnormal range. */
+/* 後代由 decimal_literal.voil 完成常值捨入，初代沿用原生後端。 */
 static const char *decimal_start;
 static void decimal_overflow(void) {
     if(public_cli && !single_source_io) {
@@ -39,13 +38,53 @@ static int decimal_operand(void) {
     return found;
 }
 
+#ifdef VOILES_DECIMAL_LITERAL
+#include "seed_runtime.h"
+extern int64_t voiles_decimal_literal_entry(SeedMachine *);
+/* point 是第一個非零位相對小數點的位置。尾端不足一位時以 0 補齊。 */
+typedef struct { const char *next, *end; int64_t point; } DecimalInput;
+static int64_t decimal_fact(void *context,const char *op,const char *key) {
+    DecimalInput *input=context;
+    if(strcmp(op,"decimal_fact")) abort();
+    if(!strcmp(key,"point")) return input->point;
+    if(!strcmp(key,"zero")) return input->next==input->end;
+    if(!strcmp(key,"digit")) {
+        if(input->next<input->end && *input->next=='.') ++input->next;
+        return input->next<input->end ? *input->next++-'0' : 0;
+    }
+    if(!strcmp(key,"sticky")) {
+        for(const char *p=input->next;p<input->end;p++) if(*p!='0' && *p!='.') return 1;
+        return 0;
+    }
+    abort();
+}
+#endif
+
 static int64_t decimal_literal_value(void) {
-    DecimalMagnitude coeff=0;
-    int significant=0, sticky=0, exponent=0;
     space();
     decimal_start=cursor;
     if(!digit(*cursor)) error("需要十進位常值");
     if(*cursor=='0' && digit(cursor[1])) error("十進位常值不可含多餘前導零");
+#ifdef VOILES_DECIMAL_LITERAL
+    /* 初代保留 17 位，額外位數超出 385 時即在該位之後報錯。 */
+    while(digit(*cursor)) {
+        ++cursor;
+        if(cursor-decimal_start>17+385) decimal_overflow();
+    }
+    const char *point=cursor;
+    if(*cursor!='.' || !digit(cursor[1])) value_failure("float 需要小數部分");
+    ++cursor;
+    while(digit(*cursor)) ++cursor;
+    const char *first=decimal_start;
+    while(first<cursor && (*first=='0' || *first=='.')) ++first;
+    DecimalInput input={first,cursor,point-first+(first>point)};
+    SeedMachine machine={.context=&input,.host=decimal_fact};
+    int64_t result=voiles_decimal_literal_entry(&machine);
+    if(result<0) decimal_overflow();
+    return result;
+#else
+    DecimalMagnitude coeff=0;
+    int significant=0, sticky=0, exponent=0;
     for(int fraction=0;fraction<=1;fraction++) {
         if(fraction && (*cursor!='.' || !digit(cursor[1]))) value_failure("float 需要小數部分");
         if(fraction) ++cursor;
@@ -63,6 +102,7 @@ static int64_t decimal_literal_value(void) {
         }
     }
     return decimal_round(coeff,exponent,sticky,0,"");
+#endif
 }
 
 static void decimal_literal(void) {

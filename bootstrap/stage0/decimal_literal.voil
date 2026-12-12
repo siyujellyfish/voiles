@@ -1,0 +1,27 @@
+import host
+
+fn main()->int{
+    if(host.decimal_fact("zero") != 0){return 0}
+    const point:int = host.decimal_fact("point")
+    if(point > 385){return -1}
+    if(point < -398){return 0}
+    var exponent:int = point - 16
+    if(exponent < -398){exponent = -398}
+    var count:int = point - exponent
+    var coefficient:int = 0
+    while(count > 0){
+        coefficient = coefficient * 10 + host.decimal_fact("digit")
+        count = count - 1
+    }
+    const guard:int = host.decimal_fact("digit")
+    if(guard > 5 or (guard == 5 and (coefficient % 2 != 0 or host.decimal_fact("sticky") != 0))){
+        coefficient = coefficient + 1
+    }
+    if(coefficient == 0){return 0}
+    if(coefficient == 10000000000000000){
+        coefficient = 1000000000000000
+        exponent = exponent + 1
+    }
+    if(exponent > 369){return -1}
+    return (exponent + 398) * 10000000000000000 + coefficient
+}

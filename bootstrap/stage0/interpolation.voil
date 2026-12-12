@@ -1,0 +1,33 @@
+import host
+
+fn precision()->int{
+    if(host.format_take(":") == 0){return -1}
+    var status:int = host.expect(".")
+    var digit:int = host.format_digit()
+    if(digit < 0){return -2}
+    var places:int = 0
+    while(digit >= 0){
+        places = places * 10 + digit
+        if(places > 16){return -3}
+        digit = host.format_digit()
+    }
+    return places + status + host.expect("f")
+}
+
+fn main()->int{
+    if(host.format_kind("text") != 0){
+        var status:int = host.format_value("text")
+        if(host.format_take(":") != 0){status = status + host.expect("s")}
+        return status
+    }
+    if(host.format_kind("boolean") != 0){return host.format_value("boolean")}
+    if(host.format_kind("decimal") != 0){
+        return host.format_value("decimal") + precision()
+    }
+    var result:int = host.format_value("integer")
+    if(host.format_take(":") != 0){
+        if(host.format_take("x") != 0){return 1}
+        result = result + host.expect("d")
+    }
+    return result
+}

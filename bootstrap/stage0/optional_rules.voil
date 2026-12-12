@@ -1,0 +1,39 @@
+import host
+
+fn candidate()->int{
+    if(host.optional_take("int") != 0){return 1}
+    if(host.optional_take("bool") != 0){return 2}
+    if(host.optional_take("str") != 0){return 4}
+    if(host.optional_take("float") != 0){return 8}
+    return 0
+}
+
+fn candidates()->int{
+    if(host.optional_take("[") == 0){return 0}
+    var mask:int = 0
+    var more:int = 1
+    while(more != 0){
+        const bit:int = candidate()
+        if(bit == 0){return 0}
+        if(mask // bit % 2 != 0){return 0}
+        mask = mask + bit
+        more = host.optional_take(",")
+    }
+    if(host.optional_take("]") == 0 or mask > 8){return 0}
+    return mask
+}
+
+fn main()->int{
+    if(host.optional_fact("scan") != 0){return candidates()}
+    const tag:int = host.optional_fact("test")
+    if(host.optional_fact("alternative") != 0){
+        if(tag != 0){return 0}
+    }else{
+        if(tag == 2){return 1}
+        if(tag == 4){return 4}
+        if(tag != 1){return 0}
+    }
+    const mask:int = host.optional_fact("mask")
+    if(mask == 1 or mask == 4 or mask == 8){return mask}
+    return 0
+}
