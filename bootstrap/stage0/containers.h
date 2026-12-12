@@ -193,6 +193,13 @@ static int64_t collection_fact(void *context,const char *op,const char *fact) {
 }
 #endif
 
+static void reject_collection_return(void) {
+    if(public_cli && !single_source_io && return_site && last_emitted_site==return_site) {
+        cursor=last_emitted_site;
+        error("靜態錯誤: 回傳型別不符");
+    }
+}
+
 static size_t checked_collection_slot(Span n,int write,const char *declaration) {
     size_t id=local_index(n);
 #ifdef VOILES_BORROWS
@@ -210,7 +217,10 @@ static size_t checked_collection_slot(Span n,int write,const char *declaration) 
         else if(write==2 && id<collection_move_floor) result=4;
     }
 #endif
-    if(result==1) error("容器不存在或已移交");
+    if(result==1) {
+        reject_collection_return();
+        error("容器不存在或已移交");
+    }
     if((result==2 || result==3) && write==1 && public_cli && !single_source_io) {
         cursor=n.p;
         error("靜態錯誤: 容器操作的權限或參數型別不符");
@@ -402,7 +412,7 @@ static void collection_insert(size_t id,int kind,int literal) {
         expect(literal?":":",");
     }
     if(element_mask(kind)) {
-        optional_node(element_mask(kind));
+        optional_value_at(element_mask(kind),OPTIONAL_ITEM,literal ? last_emitted_site : NULL);
         if(dict_kind(kind)) fprintf(out,"set_key(local_%zu,0,take(&key),move_node(&candidate),SEED_SITE); }\n",id);
         else fprintf(out,"add_item(local_%zu,NULL,move_node(&candidate),SEED_SITE); }\n",id);
         return;
@@ -507,6 +517,12 @@ static void collection_method(void) {
     int kind=collection_kind(n);
     if(nested_kind(kind)) error("巢狀容器只支援唯讀選取");
     expect("."); expect(dict_kind(kind)?"set":"append"); expect("(");
+    if(public_cli && !single_source_io && (at("true") || at("false")) &&
+       ((dict_kind(kind) && !bool_key_kind(kind)) || (!dict_kind(kind) &&
+         !bool_value_kind(kind) && !(element_mask(kind)&2)))) {
+        cursor=n.p;
+        error("靜態錯誤: 容器操作的權限或參數型別不符");
+    }
     if(kind>=RECORD_LIST_BASE) append_record(id,kind);
     else collection_insert(id,kind,0);
     expect(")");

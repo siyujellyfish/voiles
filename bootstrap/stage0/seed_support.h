@@ -353,7 +353,11 @@ static void standard_text_argument(void);
 static void method_call(SeedRecord *,size_t,Span,int);
 static inline void local_value(Span n) {
     require_initialized(n);
-    if(optional_int_name(n)) { reject_condition_type(); error("Optional 需要有效缺失比較縮限"); }
+    if(optional_int_name(n)) {
+        reject_condition_type();
+        reject_collection_return();
+        error("Optional 需要有效缺失比較縮限");
+    }
     if(collection_kind(n)) {
         if(collection_kind(n)!=1) error("需要整數清單");
         size_t id=collection_slot(n,1);

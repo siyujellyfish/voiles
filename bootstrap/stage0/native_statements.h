@@ -377,6 +377,7 @@ static int flow_block(void) {
             else { loop_continues[loop_depth-1]=1; expect("continue"); fputs("continue;\n",out); }
             break;
         }
+        if(at("return")) return_site=last_emitted_site;
         if(at("return") && returned_record) {
             expect("return"); term("result"); end_return(); exits=1; break;
         }

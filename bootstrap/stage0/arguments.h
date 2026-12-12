@@ -261,7 +261,10 @@ static void multi_call(SeedSignature *sig) {
         } else if(kind) {
             Span n=name();
             size_t id=collection_slot(n,2);
-            if(collection_kind(n)!=kind) error("容器實參型別不符");
+            if(collection_kind(n)!=kind || !at(".")) {
+                reject_collection_return();
+                error("容器實參型別不符");
+            }
             expect("."); expect("move"); expect("("); expect(")");
 #ifndef VOILES_BORROWS
             record_node_state(locals.items[id],1);
