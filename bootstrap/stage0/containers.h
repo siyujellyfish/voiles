@@ -336,47 +336,6 @@ static void node_move_at(Span n,int kind,const char *declaration) {
 
 static void node_move(Span n,int kind) { node_move_at(n,kind,NULL); }
 
-/* 巢狀容器只接受已核准的兩層 int 清單；內層元素由外層持有。 */
-static void nested_insert(size_t id,int dict) {
-    fputs("{\n",out);
-    if(dict) {
-        fputs("AUTO_TEXT key=",out);
-        if(at("\"")) text_literal(0);
-        else fprintf(out,"retain(local_%zu)",text_id(name()));
-        expect(":"); fputs(";\n",out);
-    }
-    expect("[");
-    fputs("AUTO_NODE child=node(LIST,0,SEED_SITE);\n",out);
-    if(!take("]")) {
-        do {
-            fputs("{\n",out);
-            native_sum(0);
-            fputs("add_item(child,NULL,node(INTEGER,operand_0,SEED_SITE),SEED_SITE); }\n",out);
-        } while(take(","));
-        expect("]");
-    }
-    if(dict) fprintf(out,"set_key(local_%zu,0,take(&key),move_node(&child),SEED_SITE); }\n",id);
-    else fprintf(out,"add_item(local_%zu,NULL,move_node(&child),SEED_SITE); }\n",id);
-}
-
-/* 所有鍵在值之前求值，先完成暫存再寫入容器。 */
-static void collection_key(int kind) {
-    if(text_key_kind(kind)) {
-        fputs("AUTO_TEXT key=",out);
-        if(at("\"")) text_literal(0);
-        else fprintf(out,"retain(local_%zu)",text_id(name()));
-        fputs(";\n",out);
-    } else {
-        fputs("int64_t key; {\n",out);
-        if(bool_key_kind(kind)) {
-            boolean_expression();
-            fputs("key=done || part; }\n",out);
-        } else {
-            native_sum(0);
-            fputs("key=operand_0; }\n",out);
-        }
-    }
-}
 /* 初值先求值，再建立或提交節點；none 使用獨立標籤。 */
 static int at_optional_call(void);
 static void optional_call(int mask);
@@ -521,13 +480,36 @@ static void optional_binding(void) {
     if(mutable) append(&mutable_slots,n);
 }
 
-static void collection_insert(size_t id,int kind,int literal) {
-    fputs("{\n",out);
-    if(dict_kind(kind)) {
-        collection_key(kind);
-        expect(literal?":":",");
-    }
-    if(element_mask(kind)) {
+typedef struct { size_t id; int kind, literal, lookup; } ItemFrame;
+
+static int item_step(ItemFrame *f,const char *key) {
+    int kind=f->kind;
+    size_t id=f->id;
+    if(!strcmp(key,"literal_key") || !strcmp(key,"local_key")) {
+        fputs("AUTO_TEXT key=",out);
+        if(!strcmp(key,"literal_key")) text_literal(0);
+        else fprintf(out,"retain(local_%zu)",text_id(name()));
+        fputs(";\n",out);
+    } else if(!strcmp(key,"boolean_key") || !strcmp(key,"integer_key")) {
+        fputs("int64_t key; {\n",out);
+        if(!strcmp(key,"boolean_key")) {
+            boolean_expression();
+            fputs("key=done || part; }\n",out);
+        } else {
+            native_sum(0);
+            fputs("key=operand_0; }\n",out);
+        }
+    } else if(!strcmp(key,"child")) {
+        fputs("AUTO_NODE child=node(LIST,0,SEED_SITE);\n",out);
+    } else if(!strcmp(key,"number")) {
+        fputs("{\n",out);
+        native_sum(0);
+        fputs("add_item(child,NULL,node(INTEGER,operand_0,SEED_SITE),SEED_SITE); }\n",out);
+    } else if(!strcmp(key,"save_child")) {
+        if(dict_kind(kind)) fprintf(out,"set_key(local_%zu,0,take(&key),move_node(&child),SEED_SITE); }\n",id);
+        else fprintf(out,"add_item(local_%zu,NULL,move_node(&child),SEED_SITE); }\n",id);
+    } else if(!strcmp(key,"candidate")) {
+        int literal=f->literal;
         int mask=element_mask(kind);
         if(literal && public_cli && !single_source_io) {
             space();
@@ -538,15 +520,71 @@ static void collection_insert(size_t id,int kind,int literal) {
         optional_value_at(mask,OPTIONAL_ITEM,literal ? last_emitted_site : NULL);
         if(dict_kind(kind)) fprintf(out,"set_key(local_%zu,0,take(&key),move_node(&candidate),SEED_SITE); }\n",id);
         else fprintf(out,"add_item(local_%zu,NULL,move_node(&candidate),SEED_SITE); }\n",id);
-        return;
+    } else if(!strcmp(key,"integer") || !strcmp(key,"boolean")) {
+        int boolean=!strcmp(key,"boolean");
+        if(boolean) boolean_expression(); else native_sum(0);
+        const char *tag=boolean?"BOOLEAN":"INTEGER", *value=boolean?"done || part":"operand_0";
+        if(dict_kind(kind))
+            fprintf(out,"set_key(local_%zu,%s,%s,node(%s,%s,SEED_SITE),SEED_SITE); }\n",id,
+                    text_key_kind(kind)?"0":"key",text_key_kind(kind)?"take(&key)":"NULL",tag,value);
+        else fprintf(out,"add_item(local_%zu,NULL,node(%s,%s,SEED_SITE),SEED_SITE); }\n",id,tag,value);
+    } else abort();
+    return 0;
+}
+
+#ifdef VOILES_COLLECTION_ITEMS
+#include "seed_runtime.h"
+extern int64_t voiles_collection_items_entry(SeedMachine *);
+static int64_t item_host(void *context,const char *op,const char *key) {
+    ItemFrame *f=context;
+    if(!strcmp(op,"expect")) { expect(key); return 0; }
+    if(!strcmp(op,"collection_take")) return take(key);
+    if(strcmp(op,"item_step")) abort();
+    if(!strcmp(key,"lookup")) return f->lookup;
+    if(!strcmp(key,"dict")) return dict_kind(f->kind);
+    if(!strcmp(key,"literal")) return f->literal;
+    if(!strcmp(key,"nested")) return nested_kind(f->kind);
+    if(!strcmp(key,"optional")) return element_mask(f->kind);
+    if(!strcmp(key,"bool_value")) return bool_value_kind(f->kind);
+    if(!strcmp(key,"text_key")) return text_key_kind(f->kind);
+    if(!strcmp(key,"bool_key")) return bool_key_kind(f->kind);
+    if(!strcmp(key,"quoted")) return at("\"");
+    return item_step(f,key);
+}
+static void parse_item(ItemFrame *f) {
+    SeedMachine machine={.context=f,.host=item_host};
+    voiles_collection_items_entry(&machine);
+}
+#else
+static void parse_item(ItemFrame *f) {
+    int k=f->kind;
+    if(dict_kind(k)) {
+        if(text_key_kind(k)) item_step(f,at("\"")?"literal_key":"local_key");
+        else item_step(f,bool_key_kind(k)?"boolean_key":"integer_key");
+        if(f->lookup) return;
+        expect(f->literal?":":",");
     }
-    int boolean=bool_value_kind(kind);
-    if(boolean) boolean_expression(); else native_sum(0);
-    const char *tag=boolean?"BOOLEAN":"INTEGER", *value=boolean?"done || part":"operand_0";
-    if(dict_kind(kind))
-        fprintf(out,"set_key(local_%zu,%s,%s,node(%s,%s,SEED_SITE),SEED_SITE); }\n",id,
-                text_key_kind(kind)?"0":"key",text_key_kind(kind)?"take(&key)":"NULL",tag,value);
-    else fprintf(out,"add_item(local_%zu,NULL,node(%s,%s,SEED_SITE),SEED_SITE); }\n",id,tag,value);
+    if(nested_kind(k)) {
+        expect("[");
+        item_step(f,"child");
+        if(!take("]")) {
+            do { item_step(f,"number"); } while(take(","));
+            expect("]");
+        }
+        item_step(f,"save_child");
+    } else item_step(f,element_mask(k)?"candidate":bool_value_kind(k)?"boolean":"integer");
+}
+#endif
+
+static void collection_key(int kind) {
+    ItemFrame f={.kind=kind,.lookup=1};
+    parse_item(&f);
+}
+
+static void collection_insert(size_t id,int kind,int literal) {
+    fputs("{\n",out);
+    ItemFrame f={.id=id,.kind=kind,.literal=literal};
+    parse_item(&f);
 }
 
 static int at_collection_binding(void) {
@@ -559,6 +597,70 @@ static int at_collection_binding(void) {
     cursor=saved;
     return found;
 }
+
+static void append_record(size_t id,int kind);
+
+#ifdef VOILES_COLLECTION_SYNTAX
+#include "seed_runtime.h"
+extern int64_t voiles_collection_syntax_entry(SeedMachine *);
+enum CollectionPhase { COLLECTION_TYPE, COLLECTION_INIT, COLLECTION_METHOD };
+typedef struct {
+    enum CollectionPhase phase;
+    int kind, nested, optional, boolean;
+    size_t id;
+    const char *declaration;
+} CollectionSyntax;
+
+static int64_t collection_syntax_host(void *context,const char *op,const char *key) {
+    CollectionSyntax *f=context;
+    int k=f->kind;
+    if(!strcmp(op,"collection_take")) return take(key);
+    if(!strcmp(op,"at")) return at(key);
+    if(!strcmp(op,"expect")) { expect(key); return 0; }
+    if(strcmp(op,"collection_step")) abort();
+    if(!strcmp(key,"type")) return f->phase==COLLECTION_TYPE;
+    if(!strcmp(key,"method")) return f->phase==COLLECTION_METHOD;
+    if(!strcmp(key,"candidates")) {
+        f->optional=scan_optional_candidates();
+        return f->optional;
+    }
+    if(!strcmp(key,"boolean")) { f->boolean=1; return 0; }
+    if(!strcmp(key,"nested")) { f->nested=1; return 0; }
+    if(!strcmp(key,"dictionary")) return dict_kind(k);
+    if(!strcmp(key,"is_nested")) return nested_kind(k);
+    if(!strcmp(key,"record")) return k>=RECORD_LIST_BASE;
+    if(!strcmp(key,"bytes")) return k==1 && standard_call_ahead()==STANDARD_BYTES;
+    if(!strcmp(key,"call")) return at_collection_call();
+    if(!strcmp(key,"public")) return public_cli && !single_source_io;
+    if(!strcmp(key,"bool_key")) return bool_key_kind(k);
+    if(!strcmp(key,"bool_value")) return bool_value_kind(k) || (element_mask(k)&2);
+    if(!strcmp(key,"open")) {
+        if(public_cli && !single_source_io && k==1 && (at("true") || at("false"))) {
+            space();
+            error("靜態錯誤: 容器常值與宣告型別不符");
+        }
+        fprintf(out,"node(%s,0,SEED_SITE);\n",dict_kind(k)?"DICT":"LIST");
+        return 0;
+    }
+    if(!strcmp(key,"item")) { collection_insert(f->id,k,1); return 0; }
+    if(!strcmp(key,"insert")) { collection_insert(f->id,k,0); return 0; }
+    if(!strcmp(key,"append_record")) {
+        diagnostic.role=VALUE_APPEND;
+        append_record(f->id,k);
+        return 0;
+    }
+    if(!strcmp(key,"read")) emit_standard(name());
+    else if(!strcmp(key,"invoke")) collection_call(k);
+    else if(!strcmp(key,"move")) node_move_at(name(),k,f->declaration);
+    else abort();
+    fputs(";\n",out);
+    return 0;
+}
+static int parse_collection_syntax(CollectionSyntax *f) {
+    SeedMachine machine={.context=f,.host=collection_syntax_host};
+    return (int)voiles_collection_syntax_entry(&machine);
+}
+#endif
 
 static void collection_binding(void) {
     space();
@@ -576,6 +678,24 @@ static void collection_binding(void) {
         cursor=declaration;
         error("靜態錯誤: 容器需要具型別常值或有效的整筆移動來源");
     }
+#ifdef VOILES_COLLECTION_SYNTAX
+    int kind=record_kind;
+    if(kind<RECORD_LIST_BASE) {
+        cursor=start;
+        CollectionSyntax type={.phase=COLLECTION_TYPE};
+        int key=parse_collection_syntax(&type);
+        if(key==-1) error("Optional 容器型別尚未移植");
+        if(key==-2) error("未支援 Optional 容器候選集合");
+        if(key==-3) error("巢狀容器型別尚未移植");
+        kind=container_type(key,type.nested,type.optional,type.boolean);
+        if(!kind) error("未支援 Optional 容器候選集合");
+        uses_nodes=uses_text=1;
+    }
+    expect("=");
+    fprintf(out,"AUTO_NODE local_%zu=",locals.count);
+    CollectionSyntax init={.phase=COLLECTION_INIT,.kind=kind,.id=locals.count,.declaration=declaration};
+    parse_collection_syntax(&init);
+#else
     if(record_kind>=RECORD_LIST_BASE) {
         expect("="); fprintf(out,"AUTO_NODE local_%zu=",locals.count);
         if(take("[")) { expect("]"); fputs("node(LIST,0,SEED_SITE)",out); }
@@ -623,8 +743,7 @@ static void collection_binding(void) {
         fprintf(out,"node(%s,0,SEED_SITE);\n",dict?"DICT":"LIST");
         if(!take(dict?"}":"]")) {
             do {
-                if(nested) nested_insert(id,dict);
-                else collection_insert(id,kind,1);
+                collection_insert(id,kind,1);
             } while(take(","));
             expect(dict?"}":"]");
         }
@@ -634,16 +753,25 @@ static void collection_binding(void) {
         else node_move_at(name(),kind,declaration);
         fputs(";\n",out);
     }
+#endif
     append(&locals,n);
     register_collection(n,kind);
     if(mutable) append(&mutable_slots,n);
 }
 
-static void append_record(size_t id,int kind);
 static void collection_method(void) {
     Span n=name();
     size_t id=collection_slot(n,1);
     int kind=collection_kind(n);
+#ifdef VOILES_COLLECTION_SYNTAX
+    CollectionSyntax method={.phase=COLLECTION_METHOD,.kind=kind,.id=id};
+    int result=parse_collection_syntax(&method);
+    if(result==-3) error("巢狀容器只支援唯讀選取");
+    if(result==-4) {
+        cursor=n.p;
+        error("靜態錯誤: 容器操作的權限或參數型別不符");
+    }
+#else
     if(nested_kind(kind)) error("巢狀容器只支援唯讀選取");
     expect("."); expect(dict_kind(kind)?"set":"append"); expect("(");
     if(public_cli && !single_source_io && (at("true") || at("false")) &&
@@ -655,6 +783,7 @@ static void collection_method(void) {
     if(kind>=RECORD_LIST_BASE) { diagnostic.role=VALUE_APPEND; append_record(id,kind); }
     else collection_insert(id,kind,0);
     expect(")");
+#endif
     if(public_cli && !single_source_io && (take("+") || take("-"))) {
         const char *rhs=cursor;
         native_sum(0);

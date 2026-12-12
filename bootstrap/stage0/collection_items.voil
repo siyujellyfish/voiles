@@ -1,0 +1,41 @@
+import host
+
+fn parse_key()->int{
+    if(host.item_step("text_key") != 0){
+        if(host.item_step("quoted") != 0){return host.item_step("literal_key")}
+        return host.item_step("local_key")
+    }
+    if(host.item_step("bool_key") != 0){return host.item_step("boolean_key")}
+    return host.item_step("integer_key")
+}
+
+fn child()->int{
+    var status:int = host.expect("[")
+    status = status + host.item_step("child")
+    if(host.collection_take("]") == 0){
+        var more:int = 1
+        while(more != 0){
+            status = status + host.item_step("number")
+            more = host.collection_take(",")
+        }
+        status = status + host.expect("]")
+    }
+    return status + host.item_step("save_child")
+}
+
+fn main()->int{
+    if(host.item_step("lookup") != 0){return parse_key()}
+    var status:int = 0
+    if(host.item_step("dict") != 0){
+        status = parse_key()
+        if(host.item_step("literal") != 0){
+            status = status + host.expect(":")
+        }else{
+            status = status + host.expect(",")
+        }
+    }
+    if(host.item_step("nested") != 0){return status + child()}
+    if(host.item_step("optional") != 0){return status + host.item_step("candidate")}
+    if(host.item_step("bool_value") != 0){return status + host.item_step("boolean")}
+    return status + host.item_step("integer")
+}

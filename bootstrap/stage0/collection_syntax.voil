@@ -1,0 +1,99 @@
+import host
+
+fn key_type()->int{
+    if(host.collection_take("dict") != 0){
+        var status:int = host.expect("{")
+        if(host.collection_take("str") != 0){return 1}
+        if(host.collection_take("int") != 0){return 2}
+        return 3 + status + host.expect("bool")
+    }
+    const start:int = host.expect("list")
+    return start + host.expect("[")
+}
+
+fn declaration()->int{
+    const key:int = key_type()
+    var status:int = 0
+    if(key != 0){status = host.expect(",")}
+    const nested:int = host.collection_take("list")
+    if(nested != 0){status = status + host.expect("[")}
+    if(host.collection_take("Optional") != 0){
+        if(nested != 0 or key > 1){return -1}
+        if(host.collection_step("candidates") == 0){return -2}
+    }else if(host.collection_take("bool") != 0){
+        if(nested != 0){return -3}
+        status = status + host.collection_step("boolean")
+    }else{
+        status = status + host.expect("int")
+    }
+    if(nested != 0){
+        if(key > 1){return -3}
+        status = status + host.collection_step("nested")
+        status = status + host.expect("]")
+    }
+    if(key == 0){
+        status = status + host.expect("]")
+    }else{
+        status = status + host.expect("}")
+    }
+    return key + status
+}
+
+fn elements()->int{
+    var status:int = host.collection_step("open")
+    const dictionary:int = host.collection_step("dictionary")
+    if(dictionary != 0){
+        if(host.collection_take("}") != 0){return status}
+    }else if(host.collection_take("]") != 0){return status}
+    var more:int = 1
+    while(more != 0){
+        status = status + host.collection_step("item")
+        more = host.collection_take(",")
+    }
+    if(dictionary != 0){return status + host.expect("}")}
+    return status + host.expect("]")
+}
+
+fn initialize()->int{
+    if(host.collection_step("dictionary") != 0){
+        if(host.collection_take("{") != 0){return elements()}
+    }else if(host.collection_take("[") != 0){
+        if(host.collection_step("record") != 0){
+            const end:int = host.expect("]")
+            return end + host.collection_step("open")
+        }
+        return elements()
+    }
+    if(host.collection_step("bytes") != 0){return host.collection_step("read")}
+    if(host.collection_step("call") != 0){return host.collection_step("invoke")}
+    return host.collection_step("move")
+}
+
+fn method()->int{
+    if(host.collection_step("is_nested") != 0){return -3}
+    var status:int = host.expect(".")
+    const dictionary:int = host.collection_step("dictionary")
+    if(dictionary != 0){
+        status = status + host.expect("set")
+    }else{
+        status = status + host.expect("append")
+    }
+    status = status + host.expect("(")
+    if(host.collection_step("public") != 0 and (host.at("true") != 0 or host.at("false") != 0)){
+        if(dictionary != 0){
+            if(host.collection_step("bool_key") == 0){return -4}
+        }else if(host.collection_step("bool_value") == 0){return -4}
+    }
+    if(host.collection_step("record") != 0){
+        status = status + host.collection_step("append_record")
+    }else{
+        status = status + host.collection_step("insert")
+    }
+    return status + host.expect(")")
+}
+
+fn main()->int{
+    if(host.collection_step("type") != 0){return declaration()}
+    if(host.collection_step("method") != 0){return method()}
+    return initialize()
+}
