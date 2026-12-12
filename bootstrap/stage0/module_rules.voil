@@ -1,0 +1,24 @@
+import host
+
+fn main()->int{
+    if(host.module_fact("alias") != 0){
+        if(host.module_fact("private") != 0 or host.module_fact("main_alias") != 0){return 1}
+        if(host.module_fact("duplicate") != 0){return 1}
+        return 0
+    }
+    if(host.module_fact("has_main") != 0){return 2}
+    if(host.module_fact("named") == 0){return 0}
+    if(host.module_fact("list_functions") != 0 or host.module_fact("decimal_functions") != 0){return 3}
+    while(host.module_next("symbol") != 0){
+        if(host.module_fact("function") == 0 and host.module_fact("record") == 0){
+            if(host.module_fact("text") == 0 and host.module_fact("integer") == 0){return 4}
+        }
+    }
+    while(host.module_next("call") != 0){
+        if(host.module_fact("function") == 0){return 5}
+    }
+    while(host.module_next("bool_call") != 0){
+        if(host.module_fact("function") == 0){return 6}
+    }
+    return 0
+}

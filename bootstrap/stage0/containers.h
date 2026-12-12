@@ -40,8 +40,43 @@ static void register_optional(Span n,int mask) {
     if(mask&8) append(&optional_decimals,n);
 }
 
+/* 候選位元依序為 int、bool、str、float。0 表示探測失敗或沒有直接回傳證明。 */
+#ifdef VOILES_OPTIONAL_RULES
+#include "seed_runtime.h"
+extern int64_t voiles_optional_rules_entry(SeedMachine *);
+typedef struct { int scan, test, alternative, mask; } OptionalQuery;
+static int64_t optional_host(void *context,const char *op,const char *key) {
+    OptionalQuery *q=context;
+    if(!strcmp(op,"optional_take") && q->scan) return take(key);
+    if(strcmp(op,"optional_fact")) abort();
+    if(!strcmp(key,"scan")) return q->scan;
+    if(!strcmp(key,"test")) return q->test;
+    if(!strcmp(key,"alternative")) return q->alternative;
+    if(!strcmp(key,"mask")) return q->mask;
+    abort();
+}
+static int optional_rule(OptionalQuery q) {
+    SeedMachine machine={.host=optional_host,.context=&q};
+    return (int)voiles_optional_rules_entry(&machine);
+}
+#endif
+static int return_candidate(int test,int alternative,int mask) {
+#ifdef VOILES_OPTIONAL_RULES
+    return optional_rule((OptionalQuery){.test=test,.alternative=alternative,.mask=mask});
+#else
+    if(!alternative && test==2) return 1;
+    if(!alternative && test==4) return 4;
+    if(test!=(alternative ? 0 : 1)) return 0;
+    return mask==1 || mask==4 || mask==8 ? mask : 0;
+#endif
+}
+
 static int scan_optional_candidates(void) {
     const char *saved=cursor;
+#ifdef VOILES_OPTIONAL_RULES
+    int mask=optional_rule((OptionalQuery){.scan=1});
+    if(mask) return mask;
+#else
     int mask=0;
     if(take("[")) {
         do {
@@ -52,6 +87,7 @@ static int scan_optional_candidates(void) {
         if(take("]") && mask>=1 && mask<=8) return mask;
     }
 fail:
+#endif
     cursor=saved;
     return 0;
 }

@@ -207,40 +207,93 @@ static int at_text_binding(void) {
 
 static void native_sum(unsigned depth);
 
-static void interpolation(void) {
-    Span n=peek_word();
-    if(text_name(n)) {
+enum FormatKind { FORMAT_TEXT, FORMAT_BOOLEAN, FORMAT_DECIMAL, FORMAT_INTEGER };
+
+static void format_value(enum FormatKind kind) {
+    if(kind==FORMAT_TEXT) {
         size_t id=text_id(name());
-        if(take(":")) expect("s");
         fprintf(out,"append(&buf,local_%zu->data,local_%zu->size,SEED_SITE);\n",id,id);
-    } else if(bool_name(n)) {
+    } else if(kind==FORMAT_BOOLEAN) {
         fputs("if(",out); emit_bool_value();
         fputs(") append(&buf,\"true\",4,SEED_SITE); else append(&buf,\"false\",5,SEED_SITE);\n",out);
-    } else if(decimal_operand()) {
+    } else if(kind==FORMAT_DECIMAL) {
         fputs("format_decimal(&buf,",out);
         decimal_expression();
-        int places=-1;
-        if(take(":")) {
-            expect(".");
-            if(!digit(*cursor)) error("缺少小數位數");
-            places=0;
-            while(digit(*cursor)) {
-                places=places*10+(*cursor++-'0');
-                if(places>16) error("小數位數超出範圍");
-            }
-            expect("f");
-        }
-        fprintf(out,",%d,SEED_SITE);\n",places);
     } else {
         fputs("{\n",out);
         native_sum(0);
-        int hex=0;
-        if(take(":")) {
-            hex=take("x");
-            if(!hex) expect("d");
-        }
-        fprintf(out,"format_int(&buf,operand_0,%d,SEED_SITE); }\n",hex);
     }
+}
+
+#ifdef VOILES_INTERPOLATION
+#include "seed_runtime.h"
+extern int64_t voiles_interpolation_entry(SeedMachine *);
+static int64_t format_host(void *context,const char *op,const char *arg) {
+    enum FormatKind *kind=context;
+    if(!strcmp(op,"format_kind")) {
+        if(!strcmp(arg,"text")) return text_name(peek_word());
+        if(!strcmp(arg,"boolean")) return bool_name(peek_word());
+        if(!strcmp(arg,"decimal")) return decimal_operand();
+        abort();
+    }
+    if(!strcmp(op,"format_value")) {
+        if(!strcmp(arg,"text")) *kind=FORMAT_TEXT;
+        else if(!strcmp(arg,"boolean")) *kind=FORMAT_BOOLEAN;
+        else if(!strcmp(arg,"decimal")) *kind=FORMAT_DECIMAL;
+        else if(!strcmp(arg,"integer")) *kind=FORMAT_INTEGER;
+        else abort();
+        format_value(*kind);
+        return 0;
+    }
+    if(!strcmp(op,"format_take")) return take(arg);
+    if(!strcmp(op,"expect")) {
+        expect(arg);
+        /* 精度的前導零保留最後一位，避免長串零耗盡迴圈預算。 */
+        if(!strcmp(arg,".")) while(*cursor=='0' && cursor[1]=='0') ++cursor;
+        return 0;
+    }
+    if(!strcmp(op,"format_digit")) {
+        return digit(*cursor) ? *cursor++-'0' : -1;
+    }
+    abort();
+}
+#endif
+
+static void interpolation(void) {
+    enum FormatKind kind=FORMAT_INTEGER;
+#ifdef VOILES_INTERPOLATION
+    SeedMachine machine={.context=&kind,.host=format_host};
+    int spec=(int)voiles_interpolation_entry(&machine);
+    if(spec==-2) error("缺少小數位數");
+    if(spec==-3) error("小數位數超出範圍");
+#else
+    Span n=peek_word();
+    if(text_name(n)) kind=FORMAT_TEXT;
+    else if(bool_name(n)) kind=FORMAT_BOOLEAN;
+    else if(decimal_operand()) kind=FORMAT_DECIMAL;
+    format_value(kind);
+    int spec=0;
+    if(kind==FORMAT_TEXT && take(":")) expect("s");
+    if(kind==FORMAT_DECIMAL) {
+        spec=-1;
+        if(take(":")) {
+            expect(".");
+            if(!digit(*cursor)) error("缺少小數位數");
+            spec=0;
+            while(digit(*cursor)) {
+                spec=spec*10+(*cursor++-'0');
+                if(spec>16) error("小數位數超出範圍");
+            }
+            expect("f");
+        }
+    }
+    if(kind==FORMAT_INTEGER && take(":")) {
+        spec=take("x");
+        if(!spec) expect("d");
+    }
+#endif
+    if(kind==FORMAT_DECIMAL) fprintf(out,",%d,SEED_SITE);\n",spec);
+    if(kind==FORMAT_INTEGER) fprintf(out,"format_int(&buf,operand_0,%d,SEED_SITE); }\n",spec);
     expect("}");
 }
 

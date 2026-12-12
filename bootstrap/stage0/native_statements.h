@@ -369,6 +369,14 @@ static void join_collection(Span binding,int all_changed) {
 #endif
 }
 
+static void prove_optional_return(Span n,int test,int alternative) {
+    int candidate=return_candidate(test,alternative,optional_mask(n));
+    if(candidate) {
+        optional_return_proof=n;
+        optional_return_type=candidate;
+    }
+}
+
 static int flow_if(void) {
     statement_site(); condition_site=last_emitted_site;
     if_condition_start();
@@ -383,10 +391,7 @@ static int flow_if(void) {
     fputs("if(done || part){\n",out);
     optional_present_proof=(Span){0};
     if(optional.n && present==1) optional_present_proof=optional;
-    if(optional.n && (present==2 || present==4 || (present==1 && (optional_mask(optional)==1 || optional_mask(optional)==4 || optional_mask(optional)==8)))) {
-        optional_return_proof=optional;
-        optional_return_type=present==2?1:present==4?4:optional_mask(optional);
-    }
+    if(optional.n) prove_optional_return(optional,present,0);
     Names entry=copy_pending();
     Names yes={0},no={0};
     int then_exits=flow_branch(&yes), else_exits=0;
@@ -395,8 +400,7 @@ static int flow_if(void) {
         fputs("} else {\n",out);
         if(optional.n && !present) {
             optional_present_proof=optional;
-            int mask=optional_mask(optional);
-            if(mask==1 || mask==4 || mask==8) { optional_return_proof=optional; optional_return_type=mask; }
+            prove_optional_return(optional,present,1);
         }
         if(at("if")) {
             if(present>=2) optional_present_proof=optional;
