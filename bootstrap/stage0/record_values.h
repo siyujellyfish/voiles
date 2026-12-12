@@ -19,10 +19,11 @@ static void default_value(Span type) {
     expect("\"");
 }
 
+#include "record_rules.h"
+
 static void emit_record_move(size_t id,SeedRecord *record) {
     Span n=locals.items[id];
-    if(!record || record_type(local_record_type(n))!=record) value_failure("移交的結構型別不符");
-    if(declaration_in(&borrowed_nodes,n)) error("不可移交借用元素");
+    check_record((RecordQuery){.op=MOVE_RECORD,.type=record,.id=id});
     require_live_record(n); require_complete(n);
     append(&moved_records,n);
     fprintf(out,"move_%zu(&local_%zu)",(size_t)(record-records),id);
@@ -71,9 +72,8 @@ static void record_write(size_t id) {
     expect(".");
     Span field=name();
     size_t slot=field_index(r,field);
-    if(contains(&r->constants,field)) value_failure("不可寫入 const 欄位");
     Names *pending=pending_fields(n);
-    if(pending && pending->count && !contains(pending,field)) value_failure("請先初始化剩餘欄位");
+    check_record((RecordQuery){.op=WRITE_FIELD,.type=r,.field=field,.pending=pending});
     expect("=");
     field_value(r,id,slot);
     if(pending && pending->count) {
@@ -119,15 +119,10 @@ static void record_binding(void) {
             expect(")");
         }
         Names pending={0};
-        for(size_t j=0;j<r->fields.count;j++) {
-            if(contains(&supplied,r->fields.items[j])) continue;
-            Span value=r->defaults.items[j];
-            if(!value.n) { append(&pending,r->fields.items[j]); continue; }
-            field_default(r,id,j);
-        }
+        check_record((RecordQuery){.op=CONSTRUCT_RECORD,.type=r,.id=id,.mutable=mutable,
+                                   .supplied=&supplied,.pending=&pending});
         free(supplied.items);
         if(pending.count) {
-            if(!mutable) error("不可變結構需要完整初始化");
             Partial *next=realloc(partials,(partial_count+1)*sizeof *next);
             if(!next) error("記憶體不足");
             partials=next;
@@ -174,12 +169,8 @@ static void append_record(size_t id,int kind) {
         } while(take(",") && !at(")"));
         expect(")");
     }
-    const char *saved=cursor;
-    for(size_t i=0;i<r->fields.count;i++) if(!contains(&supplied,r->fields.items[i])) {
-        if(!r->defaults.items[i].n) error("清單元素需要完整初始化");
-        field_default(r,temp,i);
-    }
-    cursor=saved; free(supplied.items);
+    check_record((RecordQuery){.op=CONSTRUCT_RECORD,.type=r,.id=temp,.element=1,.supplied=&supplied});
+    free(supplied.items);
     fputs("AUTO_NODE item=node(RECORD,0,SEED_SITE);\n",out);
     for(size_t i=0;i<r->fields.count;i++) {
         const char *tag=is(r->types.items[i],"bool")?"BOOLEAN":is(r->types.items[i],"float")?"DECIMAL":"INTEGER";

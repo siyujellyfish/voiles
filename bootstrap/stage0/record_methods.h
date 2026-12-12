@@ -88,7 +88,8 @@ static size_t resolve_method(SeedRecord *r,Span n) {
 static void method_call(SeedRecord *r,size_t id,Span n,int boolean) {
     size_t i=resolve_method(r,n);
     Method m=methods[i];
-    if(m.boolean!=boolean || (m.writes && !writable_slot(id))) value_failure("方法回傳型別或可變性不符");
+    check_record((RecordQuery){.op=CALL_METHOD,.same_result=m.boolean==boolean,
+                               .writes=m.writes,.mutable=writable_slot(id)});
     fprintf(out,"SEED_CHECK(method_%zu(&local_%zu",i,id);
     if(m.type.n) {
         fputs(",",out);
