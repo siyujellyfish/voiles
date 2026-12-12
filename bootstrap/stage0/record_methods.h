@@ -40,16 +40,44 @@ static size_t find_method(Method key) {
 }
 #endif
 
-static void method_operand(SeedRecord *r,Method m,int boolean) {
-    if(take("self")) {
-        expect(".");
+typedef struct {
+    SeedRecord *record;
+    Method *method;
+    size_t target;
+    int boolean;
+} MethodBody;
+
+static int body_action(MethodBody *b,const char *key) {
+    SeedRecord *r=b->record;
+    Method *m=b->method;
+    if(!strcmp(key,"target")) {
+        statement_site(); expect("self"); expect(".");
+        Span field=name();
+        b->target=field_index(r,field);
+        if(contains(&r->constants,field)) error("不可修改常數欄位");
+        Span type=r->types.items[b->target];
+        if(!is(type,"int") && !is(type,"bool")) error("方法欄位型別不支援");
+        m->writes=1;
+        expect("=");
+        b->boolean=is(type,"bool");
+        return b->boolean;
+    }
+    if(!strcmp(key,"return")) {
+        statement_site(); expect("return");
+        b->boolean=m->boolean;
+        return b->boolean;
+    }
+    if(!strcmp(key,"digit")) return digit(*cursor);
+    if(!strcmp(key,"begin")) { fputs("{ int64_t value=",out); space(); }
+    else if(!strcmp(key,"field")) {
+        expect("self"); expect(".");
         size_t slot=field_index(r,name());
-        if(!is(r->types.items[slot],boolean?"bool":"int")) error("方法欄位型別不符");
+        if(!is(r->types.items[slot],b->boolean?"bool":"int")) error("方法欄位型別不符");
         fprintf(out,"self->f%zu",slot);
-    } else if(boolean && (at("true") || at("false"))) emit_bool_value();
-    else if(!boolean && digit(*cursor)) integer_literal();
-    else {
-        if(!m.parameter.n || !same(name(),m.parameter) || !is(m.type,boolean?"bool":"int")) {
+    } else if(!strcmp(key,"literal_bool")) emit_bool_value();
+    else if(!strcmp(key,"literal_int")) integer_literal();
+    else if(!strcmp(key,"argument")) {
+        if(!m->parameter.n || !same(name(),m->parameter) || !is(m->type,b->boolean?"bool":"int")) {
             if(public_cli && !single_source_io) {
                 cursor=method_site;
                 error("靜態錯誤: 方法簽章重複，或方法本體的型別與簽章不符");
@@ -57,21 +85,57 @@ static void method_operand(SeedRecord *r,Method m,int boolean) {
             error("方法引數型別不符");
         }
         fputs("arg",out);
-    }
+    } else if(!strcmp(key,"subtract") || !strcmp(key,"add")) {
+        int sub=!strcmp(key,"subtract");
+        expect(sub?"-":"+");
+        space();
+        fprintf(out,"; value=seed_%s(value,",sub?"sub":"add");
+    } else if(!strcmp(key,"close")) fputs(")",out);
+    else if(!strcmp(key,"end")) fputs("; ",out);
+    else if(!strcmp(key,"store")) fprintf(out,"self->f%zu=value; }\n",b->target);
+    else abort();
+    return 0;
 }
 
-static void method_expression(SeedRecord *r,Method m,int boolean) {
-    fputs("{ int64_t value=",out);
-    method_operand(r,m,boolean);
-    while(!boolean && (at("+") || at("-"))) {
-        int sub=take("-");
-        if(!sub) expect("+");
-        fprintf(out,"; value=seed_%s(value,",sub?"sub":"add");
-        method_operand(r,m,0);
-        fputs(")",out);
-    }
-    fputs("; ",out);
+#ifdef VOILES_METHOD_BODY
+#include "seed_runtime.h"
+extern int64_t voiles_method_body_entry(SeedMachine *);
+static int64_t body_host(void *context,const char *op,const char *key) {
+    if(!strcmp(op,"at")) return at(key);
+    if(!strcmp(op,"body_action")) return body_action(context,key);
+    abort();
 }
+static void parse_method_body(MethodBody *b) {
+    SeedMachine machine={.context=b,.host=body_host};
+    if(voiles_method_body_entry(&machine)) abort();
+}
+#else
+static void method_operand(MethodBody *b) {
+    if(at("self")) body_action(b,"field");
+    else if(b->boolean && (at("true") || at("false"))) body_action(b,"literal_bool");
+    else if(!b->boolean && digit(*cursor)) body_action(b,"literal_int");
+    else body_action(b,"argument");
+}
+static void method_expression(MethodBody *b) {
+    body_action(b,"begin");
+    method_operand(b);
+    while(!b->boolean && (at("+") || at("-"))) {
+        body_action(b,at("-")?"subtract":"add");
+        method_operand(b);
+        body_action(b,"close");
+    }
+    body_action(b,"end");
+}
+static void parse_method_body(MethodBody *b) {
+    while(at("self")) {
+        body_action(b,"target");
+        method_expression(b);
+        body_action(b,"store");
+    }
+    body_action(b,"return");
+    method_expression(b);
+}
+#endif
 
 static void record_method(SeedRecord *r) {
     space(); method_site=cursor;
@@ -89,18 +153,8 @@ static void record_method(SeedRecord *r) {
     expect("{");
     fprintf(out,"static int64_t method_%zu(SeedRecord%zu *self%s){ (void)self;\n",
             method_count,(size_t)(r-records),m.type.n?",int64_t arg":"");
-    while(at("self")) {
-        statement_site(); expect("self");
-        expect("."); Span field=name(); size_t slot=field_index(r,field);
-        if(contains(&r->constants,field)) error("不可修改常數欄位");
-        Span type=r->types.items[slot];
-        if(!is(type,"int") && !is(type,"bool")) error("方法欄位型別不支援");
-        m.writes=1;
-        expect("=");
-        method_expression(r,m,is(type,"bool"));
-        fprintf(out,"self->f%zu=value; }\n",slot);
-    }
-    statement_site(); expect("return"); method_expression(r,m,m.boolean);
+    MethodBody body={.record=r,.method=&m};
+    parse_method_body(&body);
     fputs("return value; } }\n",out);
     expect("}");
     Method *next=realloc(methods,(method_count+1)*sizeof *next);

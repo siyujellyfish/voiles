@@ -1,0 +1,37 @@
+import host
+
+fn operand(flag:int)->int{
+    if(host.at("self") != 0){return host.body_action("field")}
+    if(flag != 0){
+        if(host.at("true") != 0 or host.at("false") != 0){return host.body_action("literal_bool")}
+    }else if(host.body_action("digit") != 0){return host.body_action("literal_int")}
+    return host.body_action("argument")
+}
+
+fn expression(flag:int)->int{
+    var status:int = host.body_action("begin")
+    status = status + operand(flag)
+    if(flag == 0){
+        while(host.at("+") != 0 or host.at("-") != 0){
+            if(host.at("-") != 0){
+                status = status + host.body_action("subtract")
+            }else{
+                status = status + host.body_action("add")
+            }
+            status = status + operand(0)
+            status = status + host.body_action("close")
+        }
+    }
+    return status + host.body_action("end")
+}
+
+fn main()->int{
+    var status:int = 0
+    while(host.at("self") != 0){
+        const flag:int = host.body_action("target")
+        status = status + expression(flag)
+        status = status + host.body_action("store")
+    }
+    const result:int = host.body_action("return")
+    return status + expression(result)
+}

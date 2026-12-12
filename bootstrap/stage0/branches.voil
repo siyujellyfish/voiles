@@ -1,0 +1,37 @@
+import host
+
+fn join(left:int,right:int)->int{
+    var status:int = host.branch_action("merge")
+    while(host.branch_action("next_yes") != 0){
+        if(right != 0 or host.branch_action("in_no") != 0){
+            status = status + host.branch_action("all")
+        }else{
+            status = status + host.branch_action("some")
+        }
+    }
+    while(host.branch_action("next_no") != 0){
+        if(host.branch_action("in_yes") == 0){
+            if(left != 0){
+                status = status + host.branch_action("all")
+            }else{
+                status = status + host.branch_action("some")
+            }
+        }
+    }
+    return status
+}
+
+fn main()->int{
+    const left:int = host.branch_action("then")
+    var right:int = 0
+    if(host.branch_action("else") != 0){
+        if(host.at("if") != 0){
+            right = host.branch_action("chain")
+        }else{
+            right = host.branch_action("block")
+        }
+    }
+    const status:int = join(left,right)
+    if(left != 0 and right != 0){return 1}
+    return status
+}

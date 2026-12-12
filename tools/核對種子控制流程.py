@@ -84,3 +84,47 @@ with tempfile.TemporaryDirectory() as directory:
     verify(main('return f()', 'import f from lib\nimport h'), None)
     lib.write_text('import nested\nfn f()->int{return 42}\n', encoding='utf-8')
     verify(main('return f()', 'import f from lib'), None)
+
+    # 方法的欄位寫入與回傳各自決定運算元型別，整數運算由左至右。
+    counter = '''struct Counter{
+var n:int = 40
+var ok:bool = false
+fn adjust(k:int)->int{self.n = self.n - 3 + k
+self.ok = true
+return self.n + 1 - 1}
+fn ready()->bool{return self.ok}
+}
+'''
+    init = 'var c:Counter=Counter()\n'
+    verify(main(init + 'var n:int=c.adjust(5)\nif(c.ready()){return n}else{return 0}', counter))
+    call = init + 'return c.adjust(5)'
+    verify(main(call, counter.replace('self.n - 3 + k', '  50 - 5 - 3')))
+    verify(main(call, counter.replace('self.n - 3 + k', 'self.ok')), None, '方法欄位型別不符')
+    verify(main(call, counter.replace('self.ok = true', 'self.ok = k')), None, '方法引數型別不符')
+    verify(main(call, counter.replace('var n:int', 'const n:int')), None, '不可修改常數欄位')
+    verify(main(call, counter.replace('return self.ok', 'return self.ok + 1')), None)
+    verify(main(call.replace('var c:', 'const c:'), counter), None, '方法回傳型別或可變性不符')
+
+    verify(main('var n:int=0\nfor i in 1..4{for j in 0..2{n=n+i+5}}\nreturn n'))
+    verify(main('var n:int=0\nfor i in 0..4{if(i==1){continue}\nn=n+14}\nreturn n'))
+    verify(main('var n:int=42\nfor i in 0..0{n=i}\nreturn n'))
+    verify(main('for i in 0..1{}\nreturn i'), None)
+    verify(main('var i:int=0\nfor i in 0..1{}\nreturn i'), None, '重複索引名稱')
+    verify(main('var n:int\nwhile(false){n=42}\nreturn n'), None, '讀取前必須初始化')
+    verify(main('var x:Optional[int]=none\nwhile(x==none){x=42}\nif(x!=none){return x}\nreturn 0'))
+    loop = ('var owner:str="20"\nconst a:str=owner.borrow()\nvar n:int=0\n'
+            'while(n<2){var before:int=a.to_int()\nowner="42"\nn=n+1\nEXIT}\nreturn owner.to_int()')
+    verify(main(loop.replace('EXIT', 'break')))
+    for exit_kind in ('continue', ''):
+        verify(main(loop.replace('EXIT', exit_kind)), None, '迴圈下一次迭代會讀到失效的借用')
+
+    moved = 'var x:Optional[int]=1\nvar old:Optional[int]=x.move()\n'
+    read = '\nif(x!=none){return x}\nreturn 0'
+    for branch, expected in [
+        ('if(false){x=1}else if(true){x=42}else{x=2}', 42),
+        ('if(true){x=42}else{return 0}', 42),
+        ('if(false){return 0}else{x=42}', 42),
+        ('if(false){x=1}else if(true){x=42}', None),
+        ('if(true){x=42}else{x=2\nvar lost:Optional[int]=x.move()}', None),
+    ]:
+        verify(main(moved + branch + read), expected)
