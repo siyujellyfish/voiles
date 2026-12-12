@@ -94,13 +94,14 @@ skip:
 
 static void scan_scalar_signatures(void) {
     source_function_names.count=0;
-    if(rust || tokens || at("import")) return;
+    if(rust || at("import")) return;
     const char *saved=cursor;
     for(;;) {
         space();
         if(!*cursor) break;
         if(take("fn")) { (void)scan_scalar_header(); continue; }
         if(*cursor=='{') { skip_block(); continue; }
+        if(tokens) { cursor=source+current_token()->end; continue; }
         if(*cursor=='"') {
             ++cursor;
             while(*cursor && *cursor!='"') {

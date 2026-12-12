@@ -115,6 +115,24 @@ rebuild() {
     "$work/lexer" "$input" --compact > "$work/$unit.tokens"
     "$work/compiler" "$mode" "$input" --tokens "$work/$unit.tokens" > "$work/rebuilt/$unit.c"
 }
+# 簽章預掃描必須跨過完整記號，字串內部的插值與跳脫不另切記號。
+cat > "$work/typed.voil" <<'VOIL'
+fn main()->int{
+    var i:int=42
+    const message:str=f"answer={i}"
+    var data:dict{str,int}={"a":42}
+    var label:Optional[str]="a\"b"
+    var value:Optional[int]=answer()
+    with data["a"] as n {
+        if(value!=none){return value}
+        return n
+    }
+}
+fn answer()->Optional[int]{return 42}
+VOIL
+"$work/compiler" emit-c "$work/typed.voil" > "$work/typed.c"
+rebuild typed "$work/typed.voil" emit-c
+cmp "$work/typed.c" "$work/rebuilt/typed.c"
 rebuild parser "$src/parser.voil" emit-c
 rebuild compiler "$root/bootstrap/compiler.voil" emit-c
 rebuild digits "$root/bootstrap/digits.voil" emit-digits-c

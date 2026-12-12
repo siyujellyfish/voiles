@@ -298,6 +298,14 @@ static void interpolation(void) {
 }
 
 static void text_literal(int formatted) {
+    /* 精簡記號包含整段字串。只在已驗證的跨度內按位元組處理跳脫和插值。 */
+    SeedToken *outer=tokens;
+    const char *end=NULL;
+    if(outer && current_token()->kind==4) {
+        space();
+        end=source+current_token()->end;
+        tokens=NULL;
+    }
     expect("\"");
     fputs("({ Builder buf __attribute__((cleanup(drop_builder)))={0};\n",out);
     while(*cursor && *cursor!='"') {
@@ -317,6 +325,8 @@ static void text_literal(int formatted) {
         fprintf(out,"append(&buf,\"\\%03o\",1,SEED_SITE);\n",c);
     }
     expect("\"");
+    if(end && cursor!=end) error("字串記號跨度不符");
+    tokens=outer;
     fputs("finish(&buf,SEED_SITE); })",out);
 }
 
