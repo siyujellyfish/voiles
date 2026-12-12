@@ -490,7 +490,13 @@ static void collection_binding(void) {
     uses_nodes=uses_text=1;
     size_t id=locals.count;
     fprintf(out,"AUTO_NODE local_%zu=",id);
+    space();
+    const char *literal_site=cursor;
     if(take(dict?"{":"[")) {
+        if(public_cli && !single_source_io && kind==1 && (at("true") || at("false"))) {
+            cursor=literal_site;
+            error("靜態錯誤: 容器常值與宣告型別不符");
+        }
         fprintf(out,"node(%s,0,SEED_SITE);\n",dict?"DICT":"LIST");
         if(!take(dict?"}":"]")) {
             do {
@@ -579,7 +585,10 @@ static int native_with(void) {
             append(&integer_lists,alias);
             append(&borrowed_nodes,alias);
             fprintf(out,"Node *local_%zu=selected;\n",base);
-        } else fprintf(out,"int64_t local_%zu=scalar(selected,SEED_SITE);\n",base);
+        } else {
+            append(&borrowed_nodes,alias);
+            fprintf(out,"int64_t local_%zu=scalar(selected,SEED_SITE);\n",base);
+        }
     }
     int terminal=collection_scope_block(base);
     locals.count=base;

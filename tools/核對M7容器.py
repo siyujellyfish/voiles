@@ -168,3 +168,9 @@ verify(cli, [(moved_optional + body + "\n}", expected) for body, expected in [
 
 verify(cli, [(optional_owner + "if(true){ var saved:Optional[int] = source.move()\n"
               "source = 7 }\nif(source != none){ return source }\nreturn 0 }", 7)])
+
+verify(cli, [(branch_owner + body + " }", expected) for body, expected in [
+    ("if(true){ var b:list[int] = a.move() }\nreturn 42", 42),
+    ("if(false){ var b:list[int] = a.move() } else { return len(a) }\nreturn 42", 1),
+    ("if(false){ var b:list[int] = a.move() }\nreturn len(a)", "reject"),
+]])
