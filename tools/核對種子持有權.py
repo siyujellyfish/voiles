@@ -78,6 +78,34 @@ for kind, empty in [('list[list[bool]]', '[]'), ('dict{int,list[int]}', '{}'),
     cases.append((f'var xs:{kind}={empty}\nreturn 42', False))
 
 
+cases.extend([
+    ('var a:list[int]=[1,2,3]\na.append(40+2)\nreturn a.pop()', True),
+    ('var a:list[bool]=[false,true]\na.append(true)\nwith a[2] as v {if(v){return 42}else{return 0}}', True),
+    ('var a:list[Optional[int]]=[none,1]\na.append(42)\nwith a[2] as x {if(x!=none){return x}}\nreturn 0', True),
+    ('var a:list[list[int]]=[[],[0,42]]\nwith a[1] as row {with row[1] as x {return x}}', True),
+    ('var d:dict{str,list[int]}={"a":[],"b":[1,42]}\nwith d["b"] as row {with row[1] as x {return x}}', True),
+    ('var a:list[int]=[42]\nvar b:list[int]=a.move()\nreturn b.pop()', True),
+    ('var a:list[int]=make()\nreturn a.pop()', True,
+     'fn make()->list[int]{var x:list[int]=[42]\nreturn x.move()}\n'),
+    ('var a:list[int]=[1,]\nreturn 0', False),
+    ('var a:list[int]=[1 2]\nreturn 0', False),
+    ('var a:list[list[int]]=[[1,]]\nreturn 0', False),
+    ('var a:list[list[int]]=[]\na.append([1])\nreturn 0', False),
+    ('var a:list[int]=[]\na.set(1,2)\nreturn 0', False),
+    ('var d:dict{str,int}={}\nd.append(1)\nreturn 0', False),
+    ('var d:dict{str,int}={"x",1}\nreturn 0', False),
+    ('var d:dict{str,int}={}\nd.set("x":1)\nreturn 0', False),
+    ('var a:list[Cell]=[Cell(n=42)]\nreturn 0', False),
+])
+for key, expr in [('str', '"x"'), ('int', '1+1'), ('bool', 'true')]:
+    for element, first, second, result in [
+        ('int', '0', '42', 'return x'),
+        ('bool', 'false', 'true', 'if(x){return 42}else{return 0}'),
+    ]:
+        cases.append((f'var d:dict{{{key},{element}}}={{{expr}:{first}}}\n'
+                      f'd.set({expr},{second})\nwith d[{expr}] as x {{{result}}}', True))
+
+
 def invoke(compiler, mode, path):
     result = subprocess.run([compiler, mode, path], capture_output=True, encoding='utf-8', timeout=20)
     return result.returncode, result.stdout, result.stderr
