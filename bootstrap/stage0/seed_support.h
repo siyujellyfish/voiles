@@ -264,18 +264,52 @@ static inline Span peek_word(void) {
 static inline int bool_name(Span n) {
     return contains(&bool_vars,n) || contains(&bool_consts,n);
 }
-static inline int at_bool_binding(void) {
-    const char *saved=cursor;
-    int found;
-    if(take("var") || take("const")) {
+/* 低三位表示宣告型別，第 4 位表示沒有初值的 var。探測不提交游標。 */
+enum { DECL_OTHER, DECL_INT, DECL_BOOL, DECL_FLOAT, DECL_TEXT, DECL_OPTIONAL,
+       DECL_CONTAINER, DECL_TYPE_MASK=7, DECL_DELAYED=8 };
+#ifdef VOILES_DECLARATION_PROBE
+#include "seed_runtime.h"
+extern int64_t voiles_declaration_probe_entry(SeedMachine *);
+static int64_t declaration_probe_host(void *context,const char *op,const char *key) {
+    (void)context;
+    if(!strcmp(op,"decl_take")) return take(key);
+    if(!strcmp(op,"at")) return starts(key);
+    if(strcmp(op,"decl_probe")) abort();
+    if(!strcmp(key,"bool_name")) return bool_name(peek_word());
+    if(!strcmp(key,"name")) { (void)name(); return 1; }
+    abort();
+}
+static int probe_declaration(void) {
+    SeedMachine machine={.host=declaration_probe_host};
+    return (int)voiles_declaration_probe_entry(&machine);
+}
+#else
+static int probe_declaration(void) {
+    int mutable=take("var");
+    if(!mutable && !take("const")) {
+        if(!bool_name(peek_word())) return DECL_OTHER;
         (void)name();
-        found=take(":") && starts("bool");
-    } else {
-        found=bool_name(peek_word());
-        if(found) { (void)name(); found=starts("=") && !starts("=="); }
+        return starts("=") && !starts("==") ? DECL_BOOL : DECL_OTHER;
     }
+    (void)name();
+    if(!take(":")) return DECL_OTHER;
+    int kind=take("int") ? DECL_INT : take("bool") ? DECL_BOOL : take("float") ? DECL_FLOAT : DECL_OTHER;
+    if(kind) return kind | (mutable && !starts("=") ? DECL_DELAYED : 0);
+    if(starts("str")) return DECL_TEXT;
+    if(starts("Optional")) return DECL_OPTIONAL;
+    if(starts("list") || starts("dict")) return DECL_CONTAINER;
+    return DECL_OTHER;
+}
+#endif
+
+static int declaration_probe(void) {
+    const char *saved=cursor;
+    int result=probe_declaration();
     cursor=saved;
-    return found;
+    return result;
+}
+static inline int at_bool_binding(void) {
+    return (declaration_probe()&DECL_TYPE_MASK)==DECL_BOOL;
 }
 static inline void emit_bool_value(void) {
     if(take("true")) fputs(rust ? "true" : "1",out);
@@ -289,7 +323,47 @@ static inline void emit_bool_value(void) {
 }
 static inline void boolean_expression(void);
 
+#ifdef VOILES_LOCAL_HEADERS
+#include "seed_runtime.h"
+extern int64_t voiles_local_headers_entry(SeedMachine *);
+static int scan_optional_candidates(void);
+typedef struct { int kind, mask; Span n; } LocalHeader;
+static int64_t header_host(void *context,const char *op,const char *key) {
+    LocalHeader *h=context;
+    if(!strcmp(op,"decl_take")) return take(key);
+    if(!strcmp(op,"expect")) { expect(key); return 0; }
+    if(strcmp(op,"header_step")) abort();
+    if(!strcmp(key,"bool")) return h->kind==DECL_BOOL;
+    if(!strcmp(key,"delayed")) return h->kind==DECL_DELAYED;
+    if(!strcmp(key,"optional")) return h->kind==DECL_OPTIONAL;
+    if(!strcmp(key,"candidates")) {
+        h->mask=scan_optional_candidates();
+        return h->mask;
+    }
+    if(!strcmp(key,"name")) { h->n=name(); return 0; }
+    if(!strcmp(key,"write")) { h->n=name(); return local_allowed(WRITE_BOOL,h->n); }
+    if(!strcmp(key,"unique")) return local_allowed(DECLARE_UNIQUE,h->n);
+    abort();
+}
+static int local_header(LocalHeader *h) {
+    SeedMachine machine={.context=h,.host=header_host};
+    int result=(int)voiles_local_headers_entry(&machine);
+    if(result==-1) error("const");
+    if(result==-2) error("需要可變 bool");
+    if(result==-3) error(h->kind==DECL_OPTIONAL?"重複 Optional 名稱":"重複區域名稱");
+    if(result==-4) error("未支援 Optional 候選集合");
+    return result;
+}
+#endif
+
 static inline void bool_binding(void) {
+#ifdef VOILES_LOCAL_HEADERS
+    LocalHeader h={.kind=DECL_BOOL};
+    int mode=local_header(&h);
+    int mutable=mode==2, declaration=mode!=0;
+    Span n=h.n;
+    if(declaration) fputs(rust ? (mutable ? "let mut " : "let ") : "_Bool ",out);
+#else
     int mutable=take("var");
     int declaration=mutable || take("const");
     Span n=name();
@@ -298,6 +372,7 @@ static inline void bool_binding(void) {
         expect(":"); expect("bool");
         fputs(rust ? (mutable ? "let mut " : "let ") : "_Bool ",out);
     } else if(!local_allowed(WRITE_BOOL,n)) error("需要可變 bool");
+#endif
     expect("=");
     if(rust || declaration) { fputs(rust ? "v_" : "b_",out); write_span(n); }
     fputs(rust ? " = " : (declaration ? "; {\n" : "{\n"),out);
@@ -655,9 +730,69 @@ static void set_handler(unsigned);
 static int single_outer_return;
 static Names single_globals, single_booleans, single_mutable, single_pending;
 
+#ifdef VOILES_SINGLE_DECLARATIONS
+#include "seed_runtime.h"
+extern int64_t voiles_single_declarations_entry(SeedMachine *);
+typedef struct { int local; Span binding; const char *after_type, *value; } SingleDeclaration;
+static int64_t single_decl_host(void *context,const char *op,const char *key) {
+    SingleDeclaration *d=context;
+    if(!strcmp(op,"decl_take")) return take(key);
+    if(!strcmp(op,"at")) return at(key);
+    if(strcmp(op,"single_decl")) abort();
+    if(!strcmp(key,"name")) {
+        d->binding=name();
+        return d->local || (!contains(&single_globals,d->binding) && !contains(&functions,d->binding));
+    }
+    if(!strcmp(key,"local")) return d->local;
+    if(!strcmp(key,"initialize")) {
+        d->after_type=cursor;
+        if(!take("=")) return 0;
+        space(); d->value=cursor;
+        return 1;
+    }
+    if(!strcmp(key,"pending")) {
+        cursor=d->after_type;
+        append(&single_pending,d->binding);
+        return 0;
+    }
+    if(!strcmp(key,"number")) {
+        if(!digit(*cursor)) return 0;
+        (void)unsigned_literal();
+        return 1;
+    }
+    if(!strcmp(key,"reference")) {
+        Span n=name();
+        if(!contains(&single_globals,n) || contains(&single_pending,n)) return 0;
+        return contains(&single_booleans,n)?2:1;
+    }
+    abort();
+}
+static int single_declaration(SingleDeclaration *d) {
+    SeedMachine machine={.context=d,.host=single_decl_host};
+    int mode=(int)voiles_single_declarations_entry(&machine);
+    if(mode==-1) error("const");
+    if(mode==-2) error("重複頂層名稱");
+    if(mode==-3) error(d->local?"語法錯誤: 一般變數宣告必須標註型別":":");
+    if(mode==-4) error("語法錯誤: 首版僅接受明確的 int 或 bool 型別");
+    if(mode==-5) {
+        if(d->local) cursor+=strspn(cursor," \t");
+        error("語法錯誤: const 宣告時必須立即初始化");
+    }
+    if(mode==-6) { cursor=d->value; error("靜態錯誤: 找不到已宣告且可讀取的具名變數"); }
+    if(mode==-7) { cursor=d->value; error("靜態錯誤: 宣告初值與標註型別不一致"); }
+    return mode;
+}
+#endif
+
 static inline void single_global(void) {
     space();
     if(!single_source_io) error("種子模組頂層需要函式或結構");
+#ifdef VOILES_SINGLE_DECLARATIONS
+    SingleDeclaration d={0};
+    int mode=single_declaration(&d);
+    Span binding=d.binding;
+    int mutable=mode>2, boolean=mode==2 || mode==4;
+#else
     int mutable=take("var");
     if(!mutable) expect("const");
     Span binding=name();
@@ -678,6 +813,7 @@ static inline void single_global(void) {
         if(rhs!=boolean) { cursor=value; error("靜態錯誤: 宣告初值與標註型別不一致"); }
     } else if(!mutable) error("語法錯誤: const 宣告時必須立即初始化");
     else { cursor=after_type; append(&single_pending,binding); }
+#endif
     append(&single_globals,binding);
     if(mutable) append(&single_mutable,binding);
     if(boolean) append(&single_booleans,binding);
@@ -701,6 +837,10 @@ static void load_single_globals(void) {
 static inline void single_decl_type(void) {
     if(!single_source_io || (!at("var") && !at("const"))) return;
     const char *saved=cursor;
+#ifdef VOILES_SINGLE_DECLARATIONS
+    SingleDeclaration d={.local=1};
+    single_declaration(&d);
+#else
     int mutable=take("var");
     if(!mutable) expect("const");
     (void)name(); space();
@@ -709,6 +849,7 @@ static inline void single_decl_type(void) {
     if(!take("int") && !take("bool")) error("語法錯誤: 首版僅接受明確的 int 或 bool 型別");
     const char *after_type=cursor;
     if(!mutable && !at("=")) { cursor=after_type+strspn(after_type," \t"); error("語法錯誤: const 宣告時必須立即初始化"); }
+#endif
     cursor=saved;
 }
 static inline void begin_function(void) {

@@ -31,6 +31,10 @@ static void body(void) {
 }
 static void parse_program(void) {
     if(at("import")) import_host();
-    while(!at_end()) { if(at("struct")) { seed_record(); continue; } begin_function(); body(); close_block(); }
+    while(!at_end()) {
+        if(at("var") || at("const")) { single_global(); continue; }
+        if(at("struct")) { seed_record(); continue; }
+        begin_function(); body(); close_block();
+    }
 }
 #include "seed_driver.h"

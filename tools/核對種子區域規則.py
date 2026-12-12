@@ -31,10 +31,10 @@ cases = [
     ('var x:int\nif(true){x=42}\nreturn x', False),
     ('var x:int\nif(true){return 42}\nreturn x', False),
 ]
-def verify(path, body, valid):
+def verify(path, body, valid, mode='check'):
     results = []
     for compiler in sys.argv[1:]:
-        run = subprocess.run([compiler, 'check', path], capture_output=True, encoding='utf-8', timeout=10)
+        run = subprocess.run([compiler, mode, path], capture_output=True, encoding='utf-8', timeout=10)
         if run.returncode != int(not valid) or run.stdout or bool(run.stderr) == valid:
             raise AssertionError((body, run))
         results.append(run.stderr)
@@ -61,3 +61,39 @@ with tempfile.TemporaryDirectory() as directory:
         ]:
             path.write_text(prefix + body + '\nreturn a[0][0]\n}\n', encoding='utf-8')
             verify(path, prefix + body, valid)
+
+    for body, valid in [
+        ('var x:float\nx=4.2\nvar y:float=x\nreturn 42', True),
+        ('var x:float\nvar y:float=x\nreturn 42', False),
+        ('const x:float=4.2\nx=0.0\nreturn 42', False),
+        ('var x:float=4.2\nvar x:float=0.0\nreturn 42', False),
+        ('var b:bool\nif(true){b=true}else{b=false}\nif(b){return 42}else{return 0}', True),
+        ('var b:bool\nif(true){b=true}\nif(b){return 42}else{return 0}', False),
+        ('var b:bool=true\nb=false\nreturn 42', True),
+        ('var b:bool=true\nb==false\nreturn 42', False),
+        ('var x:Optional[int]=42\nvar x:Optional[int]=none\nreturn 0', False),
+        ('const x:Optional[int]=42\nconst b:bool=x!=none\nif(b){return x}\nreturn 0', True),
+        ('var x:Optional[int]=42\nvar b:bool=x==none\nif(not b){return x}\nreturn 0', True),
+        ('var x:Optional[int]=42\nvar b:bool=x!=none\nb=false\nif(b){return x}\nreturn 0', False),
+        ('var x:Optional[int]=42\nvar y:Optional[int]=x.move()\nconst b:bool=x!=none\nreturn 0', False),
+        ('var x:Optional[int]=42\nvar b:bool=true\nvar b:bool=x!=none\nreturn 0', False),
+        ('var x:Optional[int]=42\nconst b:bool=x!=none\nif(not false){return 42}\nreturn 0', True),
+    ]:
+        path.write_text('fn main()->int{\n' + body + '\n}\n', encoding='utf-8')
+        verify(path, body, valid)
+
+    for declarations, valid in [
+        ('var a:int=42\nconst b:int=a', True),
+        ('const a:bool=true\nvar b:bool=a', True),
+        ('var a:int\nconst b:int=a', False),
+        ('var a:int=1\nconst a:bool=false', False),
+        ('var a:int=false', False),
+        ('const b:bool=42', False),
+        ('var b:int=missing', False),
+        ('const a:int', False),
+        ('var a:float=1.0', False),
+        ('var a:int=1 var b:int=2', False),
+        ('var a:int=1 # comment\nvar b:int=a', True),
+    ]:
+        path.write_text(declarations + '\nfn main()->int{\nreturn 42\n}\n', encoding='utf-8')
+        verify(path, declarations, valid, 'check-single')
