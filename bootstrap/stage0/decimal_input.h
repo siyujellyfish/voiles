@@ -169,25 +169,24 @@ static void decimal_expression(void) {
 }
 
 static int at_decimal_binding(void) {
-    if(rust) return 0;
-    const char *saved=cursor;
-    int found=0;
-    if(take("var") || take("const")) {
-        (void)name();
-        found=take(":") && at("float");
-    }
-    cursor=saved;
-    return found;
+    return !rust && declaration_probe()==DECL_FLOAT;
 }
 
 static void decimal_binding(void) {
     diagnostic.role=VALUE_DECIMAL;
+#ifdef VOILES_LOCAL_HEADERS
+    LocalHeader h={.kind=DECL_FLOAT};
+    int mutable=local_header(&h)==2;
+    Span n=h.n;
+    if(mutable) append(&mutable_slots,n);
+#else
     int mutable=take("var");
     if(!mutable) expect("const");
     Span n=name();
     if(mutable) append(&mutable_slots,n);
     if(!local_allowed(DECLARE_UNIQUE,n)) error("重複區域名稱");
     expect(":"); expect("float"); expect("=");
+#endif
     fprintf(out,"int64_t local_%zu=",locals.count);
     decimal_expression();
     fputs(";\n",out);

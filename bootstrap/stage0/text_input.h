@@ -194,15 +194,7 @@ static void text_byte_slot(size_t id) {
 static void text_byte(Span n) { text_byte_slot(text_id(n)); }
 
 static int at_text_binding(void) {
-    if(rust) return 0;
-    const char *saved=cursor;
-    int found=0;
-    if(take("var") || take("const")) {
-        (void)name();
-        found=take(":") && at("str");
-    }
-    cursor=saved;
-    return found;
+    return !rust && declaration_probe()==DECL_TEXT;
 }
 
 static void native_sum(unsigned depth);

@@ -1,0 +1,15 @@
+import host
+
+fn main()->int{
+    const mutable:int = host.decl_take("var")
+    if(mutable == 0 and host.decl_take("const") == 0){return 0}
+    if(host.flag_step("name") == 0 or host.decl_take(":") == 0){return 0}
+    if(host.decl_take("bool") == 0 or host.decl_take("=") == 0){return 0}
+    if(host.flag_step("source") == 0){return 0}
+    const unequal:int = host.decl_take("!=")
+    if(unequal == 0 and host.decl_take("==") == 0){return 0}
+    if(host.decl_take("none") == 0){return 0}
+    if(host.flag_step("readable") == 0){return -1}
+    if(host.flag_step("unique") == 0){return -2}
+    return 1 + mutable + 2 * unequal
+}

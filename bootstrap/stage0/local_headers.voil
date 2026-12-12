@@ -1,0 +1,33 @@
+import host
+
+fn delayed()->int{
+    if(host.decl_take("bool") != 0){return 2}
+    if(host.decl_take("float") != 0){return 3}
+    return 1 + host.expect("int")
+}
+
+fn main()->int{
+    const mutable:int = host.decl_take("var")
+    const boolean:int = host.header_step("bool")
+    if(mutable == 0 and host.decl_take("const") == 0){
+        if(boolean == 0){return -1}
+        if(host.header_step("write") == 0){return -2}
+        return 0
+    }
+    var status:int = host.header_step("name")
+    if(host.header_step("delayed") != 0){
+        status = status + host.expect(":")
+        if(host.header_step("unique") == 0){return -3}
+        return status + delayed()
+    }
+    if(host.header_step("unique") == 0){return -3}
+    status = status + host.expect(":")
+    if(boolean != 0){return status + host.expect("bool") + 1 + mutable}
+    if(host.header_step("optional") != 0){
+        status = status + host.expect("Optional")
+        if(host.header_step("candidates") == 0){return -4}
+    }else{
+        status = status + host.expect("float")
+    }
+    return status + host.expect("=") + 1 + mutable
+}

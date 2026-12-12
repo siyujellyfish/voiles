@@ -1,0 +1,30 @@
+import host
+
+fn initial()->int{
+    if(host.decl_take("true") != 0 or host.decl_take("false") != 0){return 2}
+    if(host.single_decl("number") != 0){return 1}
+    return host.single_decl("reference")
+}
+
+fn main()->int{
+    const mutable:int = host.decl_take("var")
+    if(mutable == 0 and host.decl_take("const") == 0){return -1}
+    if(host.single_decl("name") == 0){return -2}
+    if(host.decl_take(":") == 0){return -3}
+    var kind:int = 1
+    if(host.decl_take("bool") != 0){
+        kind = 2
+    }else if(host.decl_take("int") == 0){return -4}
+    if(host.single_decl("local") != 0){
+        if(mutable == 0 and host.at("=") == 0){return -5}
+        return 0
+    }
+    if(host.single_decl("initialize") == 0){
+        if(mutable == 0){return -5}
+        return host.single_decl("pending") + kind + 2
+    }
+    const actual:int = initial()
+    if(actual == 0){return -6}
+    if(actual != kind){return -7}
+    return kind + 2 * mutable
+}

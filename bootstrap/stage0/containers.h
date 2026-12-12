@@ -449,17 +449,18 @@ static void restore_optional(size_t slot) {
 static void optional_node(int mask) { optional_value(mask,OPTIONAL_ITEM); }
 
 static int at_optional_binding(void) {
-    if(rust || host_imported) return 0;
-    const char *saved=cursor;
-    int found=0;
-    if(take("var") || take("const")) { (void)name(); found=take(":") && at("Optional"); }
-    cursor=saved;
-    return found;
+    return !rust && !host_imported && declaration_probe()==DECL_OPTIONAL;
 }
 
 static void optional_binding(void) {
     space();
     const char *declaration=cursor;
+#ifdef VOILES_LOCAL_HEADERS
+    LocalHeader h={.kind=DECL_OPTIONAL};
+    int mutable=local_header(&h)==2;
+    Span n=h.n;
+    int mask=h.mask;
+#else
     int mutable=take("var");
     if(!mutable) expect("const");
     Span n=name();
@@ -467,6 +468,7 @@ static void optional_binding(void) {
     expect(":"); expect("Optional"); int mask=scan_optional_candidates();
     if(!mask) error("未支援 Optional 候選集合");
     expect("=");
+#endif
     uses_nodes=uses_text=1;
     size_t id=locals.count;
     fprintf(out,"AUTO_NODE local_%zu=NULL; {\n",id);
@@ -588,14 +590,7 @@ static void collection_insert(size_t id,int kind,int literal) {
 }
 
 static int at_collection_binding(void) {
-    const char *saved=cursor;
-    int found=0;
-    if(take("var") || take("const")) {
-        (void)name();
-        found=take(":") && (at("list") || at("dict"));
-    }
-    cursor=saved;
-    return found;
+    return declaration_probe()==DECL_CONTAINER;
 }
 
 static void append_record(size_t id,int kind);

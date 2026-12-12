@@ -77,24 +77,28 @@ static int has_continuation(void) {
 }
 
 static int delayed_declaration(void) {
-    const char *saved=cursor;
-    int found=0;
-    if(take("var")) {
-        (void)name();
-        found=take(":") && (take("int") || take("bool") || take("float")) && !at("=");
-    }
-    cursor=saved;
-    return found;
+    return at("var") && (declaration_probe()&DECL_DELAYED);
 }
 
 static void declare_delayed(void) {
+#ifdef VOILES_LOCAL_HEADERS
+    LocalHeader h={.kind=DECL_DELAYED};
+    int kind=local_header(&h);
+    Span n=h.n;
+    if(kind==DECL_BOOL) {
+#else
     expect("var"); Span n=name(); expect(":");
     if(!local_allowed(DECLARE_UNIQUE,n)) error("重複區域名稱");
     if(take("bool")) {
+#endif
         append(&bool_vars,n);
         fputs("_Bool b_",out); write_span(n); fputs(";\n",out);
     } else {
+#ifdef VOILES_LOCAL_HEADERS
+        if(kind==DECL_FLOAT) { append(&decimal_locals,n); uses_decimal=1; }
+#else
         if(take("float")) { append(&decimal_locals,n); uses_decimal=1; } else expect("int");
+#endif
         fprintf(out,"int64_t local_%zu;\n",locals.count);
         append(&locals,n); append(&mutable_slots,n);
     }
@@ -307,8 +311,38 @@ static int optional_return_type;
 static Span flag_name, flag_value;
 static const char *flag_consumer;
 static int flag_present;
+#ifdef VOILES_FLAG_BINDING
+#include "seed_runtime.h"
+extern int64_t voiles_flag_binding_entry(SeedMachine *);
+typedef struct { Span flag, value; } FlagBinding;
+static int64_t flag_host(void *context,const char *op,const char *key) {
+    FlagBinding *b=context;
+    if(!strcmp(op,"decl_take")) return take(key);
+    if(strcmp(op,"flag_step")) abort();
+    if(!strcmp(key,"name")) { b->flag=name(); return 1; }
+    if(!strcmp(key,"source")) {
+        if(!optional_int_name(peek_word())) return 0;
+        b->value=name();
+        return 1;
+    }
+    if(!strcmp(key,"readable")) return readable_optional(b->value,0);
+    if(!strcmp(key,"unique")) return local_allowed(DECLARE_UNIQUE,b->flag);
+    abort();
+}
+#endif
 static int optional_flag_binding(void) {
     const char *saved=cursor;
+#ifdef VOILES_FLAG_BINDING
+    FlagBinding b={0};
+    SeedMachine machine={.context=&b,.host=flag_host};
+    int mode=(int)voiles_flag_binding_entry(&machine);
+    if(!mode) goto skip;
+    if(mode==-2) error("重複名稱");
+    Span flag=b.flag;
+    int mutable=mode==2 || mode==4, unequal=mode>=3;
+    size_t slot=local_index(b.value);
+    if(mode==-1) {
+#else
     int mutable=take("var");
     if(!mutable && !take("const")) return 0;
     Span flag=name();
@@ -321,10 +355,13 @@ static int optional_flag_binding(void) {
     if(!take("none")) goto skip;
     size_t slot=local_index(value);
     if(!readable_optional(value,0)) {
+#endif
         if(public_cli && !single_source_io) { cursor=saved; error("靜態錯誤: 區域純量初值型別不符"); }
         error("Optional 已移交");
     }
+#ifndef VOILES_FLAG_BINDING
     if(!local_allowed(DECLARE_UNIQUE,flag)) error("重複名稱");
+#endif
     append(mutable ? &bool_vars : &bool_consts,flag);
     fputs("_Bool b_",out); write_span(flag);
     fprintf(out,"=local_%zu->tag%sMISSING;\n",slot,unequal?"!=":"==");
@@ -750,18 +787,21 @@ static void integer_binding(void) {
 extern int64_t voiles_statements_entry(SeedMachine *);
 
 static int64_t statement_host(void *context,const char *op,const char *key) {
-    (void)context;
+    int *probe=context;
     if(!strcmp(op,"at")) return at(key);
     if(!strcmp(op,"statement_fact")) {
         if(!strcmp(key,"standard")) return standard_call_ahead()==STANDARD_INT;
-        if(!strcmp(key,"bool")) return at_bool_binding();
-        if(!strcmp(key,"collection")) return at_collection_binding();
-        if(!strcmp(key,"optional")) return at_optional_binding();
+        /* 同一語句的探測結果僅在分派期間有效，巢狀語句使用自己的機器。 */
+        if(*probe<0) *probe=declaration_probe();
+        int kind=*probe&DECL_TYPE_MASK;
+        if(!strcmp(key,"bool")) return kind==DECL_BOOL;
+        if(!strcmp(key,"collection")) return kind==DECL_CONTAINER;
+        if(!strcmp(key,"optional")) return !rust && !host_imported && kind==DECL_OPTIONAL;
         if(!strcmp(key,"none")) return at_none_call();
-        if(!strcmp(key,"delayed")) return delayed_declaration();
+        if(!strcmp(key,"delayed")) return (*probe&DECL_DELAYED)!=0;
         if(!strcmp(key,"method")) return collection_kind(peek_word())!=0;
-        if(!strcmp(key,"text")) return at_text_binding();
-        if(!strcmp(key,"decimal")) return at_decimal_binding();
+        if(!strcmp(key,"text")) return !rust && kind==DECL_TEXT;
+        if(!strcmp(key,"decimal")) return !rust && kind==DECL_FLOAT;
         if(!strcmp(key,"record")) return at_record_binding();
         abort();
     }
@@ -790,7 +830,8 @@ static int64_t statement_host(void *context,const char *op,const char *key) {
 }
 
 static void native_simple_body(void) {
-    SeedMachine machine={.host=statement_host};
+    int probe=-1;
+    SeedMachine machine={.host=statement_host,.context=&probe};
     if(voiles_statements_entry(&machine)) error("語句解析失敗");
 }
 #else
