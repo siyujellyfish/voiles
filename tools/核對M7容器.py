@@ -174,3 +174,28 @@ verify(cli, [(branch_owner + body + " }", expected) for body, expected in [
     ("if(false){ var b:list[int] = a.move() } else { return len(a) }\nreturn 42", 1),
     ("if(false){ var b:list[int] = a.move() }\nreturn len(a)", "reject"),
 ]])
+
+# 分支合流只計算仍可續行的出口。缺少 else 時仍有入口原狀的路徑。
+read_source = "if(source != none){ return source }\nreturn 0"
+verify(cli, [(moved_optional + branch + "\n" + read_source + "\n}", expected) for branch, expected in [
+    ("if(true){ source = 7 } else { source = 8 }", 7),
+    ("if(false){ source = none } else { source = 8 }", 8),
+    ("if(true){ source = 7 } else { return 0 }", 7),
+    ("if(false){ return 0 } else { source = 8 }", 8),
+    ("if(false){ source = 7 } else if(true){ source = 8 } else { source = 9 }", 8),
+    ("if(true){ if(false){ source = 7 } else { source = 8 } } else { source = none }", 8),
+    ("if(true){ source = 7 } else { source = 8\nvar lost:Optional[int] = source.move() }", "reject"),
+    ("if(false){ source = 7 } else if(true){ source = 8 }", "reject"),
+    ("if(true){ source = 7 } else { var bad:Optional[int] = source }", "reject"),
+    ("while(false){ if(true){ source = 7 } else { source = 8 } }", "reject"),
+    ("for i in 0..0 { source = 7 }", "reject"),
+]])
+
+# 迴圈內的宣告每次重建，continue 與 break 都不會到達該輪後續語句。
+iteration = "fn main()->int{ for i in 0..2 { var a:list[int] = [42]\n"
+verify(cli, [(iteration + body + "\n}\nreturn 0 }", expected) for body, expected in [
+    ("if(i == 0){ var b:list[int] = a.move() } else { return len(a) }", 1),
+    ("if(i == 0){ var b:list[int] = a.move()\ncontinue }\nreturn len(a)", 1),
+    ("if(i == 0){ var b:list[int] = a.move()\nbreak }\nreturn len(a)", 0),
+    ("if(i == 0){ var b:list[int] = a.move() }\nreturn len(a)", "reject"),
+]])

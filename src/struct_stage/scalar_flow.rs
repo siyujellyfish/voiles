@@ -598,7 +598,10 @@ impl Builder<'_, '_> {
         // 迴圈、例外與元素借用各自建立移動邊界；if 的兩臂則在既有邊界內合流。
         let floor = if nested { self.scopes.len() } else { self.scopes.len() - 1 };
         let previous = std::mem::replace(&mut self.move_floor, floor);
+        // 移動邊界內的重新賦值不保證會執行，例如零次迴圈與提早故障的 try。
+        let entry_owners = self.containers.borrow().clone();
         let result = self.branch_block(stmts, nested);
+        self.containers.replace(entry_owners);
         self.move_floor = previous;
         result
     }
@@ -919,14 +922,19 @@ impl Builder<'_, '_> {
                     self.refine(&branch.condition,false);
                     let no_closed=if let Some(other)=no { self.branch_block(other.as_slice(),true)? } else {false};
                     self.join_initialization(yes_pending, yes, no_closed);
-                    let no_owners=self.containers.replace(entry_owners);
+                    let no_owners=self.containers.take();
                     let no_texts=self.texts.replace(entry_texts.clone());
                     if entry_texts.iter().any(|slot|
                         (!yes && !yes_texts.contains(slot)) || (!no_closed && !no_texts.contains(slot))) {
                         return Err(err("if 各分支的字串移交後必須在合流前重新初始化"));
                     }
-                    self.containers.borrow_mut().retain(|slot|
-                        (yes || yes_owners.contains(slot)) && (no_closed || no_owners.contains(slot)));
+                    // 分支離開時已移除區域宣告。從可達出口取交集，包含重新持有的 Optional。
+                    self.containers.replace(match (yes, no_closed) {
+                        (false, false) => yes_owners.intersection(&no_owners).cloned().collect(),
+                        (false, true) => yes_owners,
+                        (true, false) => no_owners,
+                        (true, true) => entry_owners,
+                    });
                     self.texts.borrow_mut().retain(|slot|
                         (yes || yes_texts.contains(slot)) && (no_closed || no_texts.contains(slot)));
                     let no_facts=self.narrowed.replace(before);
@@ -994,6 +1002,7 @@ impl Builder<'_, '_> {
         if nested {
             for binding in self.scopes.pop().unwrap().values() {
                 self.uninitialized.remove(&binding.slot);
+                self.containers.borrow_mut().remove(&binding.slot);
                 self.texts.borrow_mut().remove(&binding.slot);
             }
         }

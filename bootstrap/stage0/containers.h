@@ -166,7 +166,7 @@ static size_t collection_move_floor;
 #ifdef VOILES_BORROWS
 extern int64_t voiles_collection_entry(SeedMachine *);
 /* 數值與 collection_access.voil 的 access 約定相同。 */
-enum OptionalAccess { COPY_OPTIONAL=3, MOVE_DECLARATION, MOVE_ARGUMENT, MOVE_RETURN, RESTORE_OPTIONAL };
+enum OptionalAccess { COPY_OPTIONAL=3, MOVE_DECLARATION, MOVE_ARGUMENT, MOVE_RETURN, RESTORE_OPTIONAL, JOIN_COLLECTION };
 typedef struct { Span name; size_t slot; int access, target; } CollectionAccess;
 
 static int64_t collection_fact(void *context,const char *op,const char *fact) {
@@ -177,6 +177,7 @@ static int64_t collection_fact(void *context,const char *op,const char *fact) {
         return 0;
     }
     if(strcmp(op,"collection_fact")) abort();
+    if(!strcmp(fact,"all_changed")) return query->target;
     if(!strcmp(fact,"subset")) return !(optional_mask(query->name)&~query->target);
     if(!strcmp(fact,"exact")) return optional_mask(query->name)==query->target;
     if(!strcmp(fact,"has_text")) return (optional_mask(query->name)&4)!=0;
