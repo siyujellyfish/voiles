@@ -344,16 +344,13 @@ static int flow_branch(Names *changes);
 
 /* 區塊已退回入口。僅保留外層宣告在出口與入口不同的狀態。 */
 static void branch_changes(Names *changes,size_t end,int exits) {
-    if(exits && !loop_depth) return;
     for(size_t i=node_changes.count;i<end;i++) {
         Span binding=node_changes.items[i].binding;
         size_t slot=0;
         while(slot<locals.count && locals.items[slot].p!=binding.p) ++slot;
-        if(slot==locals.count) continue;
-        int moved=node_moved_at(binding,end);
-        if(moved==node_moved(binding)) continue;
-        if(moved && (!changes || (loop_depth && slot<collection_move_floor))) error("容器移交後仍有可達路徑");
-        if(changes && !exits && !declaration_in(changes,binding)) append(changes,binding);
+        int action=ownership_rule((OwnershipQuery){.slot=slot,.end=end,.exits=exits,.tracking=changes!=NULL});
+        if(action==REJECT_CHANGE) error("容器移交後仍有可達路徑");
+        if(action==KEEP_CHANGE && !declaration_in(changes,binding)) append(changes,binding);
     }
 }
 

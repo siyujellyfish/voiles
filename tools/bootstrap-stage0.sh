@@ -45,6 +45,8 @@ cmp "$work/1/voiles" "$work/2/voiles"
 "$previous" emit-c "$src/operators.voil" > "$work/operators.c"
 "$previous" emit-c "$src/statements.voil" > "$work/statements.c"
 "$previous" emit-c "$src/flow.voil" > "$work/flow.c"
+"$previous" emit-c "$src/record_rules.voil" > "$work/record_rules.c"
+"$previous" emit-c "$src/ownership.voil" > "$work/ownership.c"
 "$previous" emit-c "$src/call_checks.voil" > "$work/call_checks.c"
 "$previous" emit-c "$src/diagnostic.voil" > "$work/diagnostic.c"
 "$previous" emit-c "$src/bindings.voil" > "$work/bindings.c"
@@ -63,9 +65,11 @@ link_compiler() {
         cc -std=c11 -O2 -Wall -Wextra -Werror -Dvoiles_seed_entry=voiles_operators_entry -I"$src" -c operators.c -o operators.o &&
         cc -std=c11 -O2 -Wall -Wextra -Werror -Dvoiles_seed_entry=voiles_statements_entry -I"$src" -c statements.c -o statements.o &&
         cc -std=c11 -O2 -Wall -Wextra -Werror -Dvoiles_seed_entry=voiles_flow_entry -I"$src" -c flow.c -o flow.o &&
+        cc -std=c11 -O2 -Wall -Wextra -Werror -Dvoiles_seed_entry=voiles_record_rules_entry -I"$src" -c record_rules.c -o record_rules.o &&
+        cc -std=c11 -O2 -Wall -Wextra -Werror -Dvoiles_seed_entry=voiles_ownership_entry -I"$src" -c ownership.c -o ownership.o &&
         cc -std=c11 -O2 -Wall -Wextra -Werror -Dvoiles_seed_entry=voiles_call_checks_entry -I"$src" -c call_checks.c -o call_checks.o &&
         cc -std=c11 -O2 -Wall -Wextra -Werror -Dvoiles_seed_entry=voiles_diagnostic_entry -I"$src" -c diagnostic.c -o diagnostic.o &&
-        cc -std=c11 -O2 -Wall -Wextra -Werror -DVOILES_SIGNATURES -DVOILES_LOCAL_RULES -DVOILES_OPERATORS -DVOILES_STATEMENTS -DVOILES_FLOW -DVOILES_CALL_CHECKS -DVOILES_DIAGNOSTIC -DVOILES_BINDINGS -DVOILES_SINGLE_EXPR -DVOILES_BORROWS -DVOILES_SOURCE_POSITION -DVOILES_SEED_DIGITS "-DVOILES_VERSION=\"$version\"" -I"$src" compiler.c digits.c position.o utf8.o text_borrows.o collection_access.o signatures.o local_rules.o operators.o statements.o flow.o call_checks.o diagnostic.o bindings.o single_expr.o "$src/position_host.c" "$src/compiler_host.c" -o compiler)
+        cc -std=c11 -O2 -Wall -Wextra -Werror -DVOILES_SIGNATURES -DVOILES_LOCAL_RULES -DVOILES_OPERATORS -DVOILES_STATEMENTS -DVOILES_FLOW -DVOILES_RECORD_RULES -DVOILES_OWNERSHIP -DVOILES_CALL_CHECKS -DVOILES_DIAGNOSTIC -DVOILES_BINDINGS -DVOILES_SINGLE_EXPR -DVOILES_BORROWS -DVOILES_SOURCE_POSITION -DVOILES_SEED_DIGITS "-DVOILES_VERSION=\"$version\"" -I"$src" compiler.c digits.c position.o utf8.o text_borrows.o collection_access.o signatures.o local_rules.o operators.o statements.o flow.o record_rules.o ownership.o call_checks.o diagnostic.o bindings.o single_expr.o "$src/position_host.c" "$src/compiler_host.c" -o compiler)
 }
 cp "$work/2/parser.c" "$work/parser.c"
 link_compiler "$work"
@@ -91,6 +95,8 @@ rebuild local_rules "$src/local_rules.voil" emit-c
 rebuild operators "$src/operators.voil" emit-c
 rebuild statements "$src/statements.voil" emit-c
 rebuild flow "$src/flow.voil" emit-c
+rebuild record_rules "$src/record_rules.voil" emit-c
+rebuild ownership "$src/ownership.voil" emit-c
 rebuild call_checks "$src/call_checks.voil" emit-c
 rebuild diagnostic "$src/diagnostic.voil" emit-c
 rebuild bindings "$src/bindings.voil" emit-c
@@ -100,6 +106,8 @@ cmp "$work/local_rules.c" "$work/rebuilt/local_rules.c"
 cmp "$work/operators.c" "$work/rebuilt/operators.c"
 cmp "$work/statements.c" "$work/rebuilt/statements.c"
 cmp "$work/flow.c" "$work/rebuilt/flow.c"
+cmp "$work/record_rules.c" "$work/rebuilt/record_rules.c"
+cmp "$work/ownership.c" "$work/rebuilt/ownership.c"
 cmp "$work/call_checks.c" "$work/rebuilt/call_checks.c"
 cmp "$work/diagnostic.c" "$work/rebuilt/diagnostic.c"
 cmp "$work/bindings.c" "$work/rebuilt/bindings.c"

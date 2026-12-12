@@ -1,0 +1,34 @@
+import host
+
+fn complete_fields()->int{
+    var status:int = 0
+    while(host.record_next() != 0){
+        if(host.record_fact("supplied") == 0){
+            if(host.record_fact("default") != 0){
+                status = status + host.record_action("default")
+            }else{
+                if(host.record_fact("element") != 0){return 1}
+                status = status + host.record_action("pending")
+            }
+        }
+    }
+    if(host.record_fact("partial") != 0 and host.record_fact("mutable") == 0){return 2}
+    return status
+}
+
+fn main()->int{
+    if(host.record_fact("construct") != 0){return complete_fields()}
+    if(host.record_fact("move") != 0){
+        if(host.record_fact("same_type") == 0){return 3}
+        if(host.record_fact("borrowed") != 0){return 4}
+        return 0
+    }
+    if(host.record_fact("method") != 0){
+        if(host.record_fact("same_result") == 0){return 5}
+        if(host.record_fact("writes") != 0 and host.record_fact("mutable") == 0){return 5}
+        return 0
+    }
+    if(host.record_fact("constant") != 0){return 6}
+    if(host.record_fact("partial") != 0 and host.record_fact("missing") == 0){return 7}
+    return 0
+}

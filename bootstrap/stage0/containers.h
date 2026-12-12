@@ -577,6 +577,8 @@ static int collection_scope_block(size_t floor) {
     return terminal;
 }
 
+#include "ownership.h"
+
 static int native_with(void) {
     statement_site();
     expect("with");
@@ -598,31 +600,29 @@ static int native_with(void) {
     if(!local_allowed(DECLARE_UNIQUE,alias)) error("重複元素名稱");
     append(&selections,locals.items[id]);
     size_t bool_base=bool_consts.count;
-    if(bool_value_kind(kind)) {
+    int selected=ownership_rule((OwnershipQuery){.kind=kind});
+    if(selected==SELECT_BOOL) {
         append(&bool_consts,alias);
         fputs("int64_t b_",out); write_span(alias);
         fputs("=scalar(selected,SEED_SITE);\n",out);
     } else {
         append(&locals,alias);
-        if(kind>=RECORD_LIST_BASE) {
+        append(&borrowed_nodes,alias);
+        if(selected==SELECT_RECORD) {
             SeedRecord *r=&records[kind-RECORD_LIST_BASE];
             append(&record_bindings,alias); append(&binding_types,r->name);
-            append(&borrowed_nodes,alias);
             fprintf(out,"SeedRecord%u local_%zu={0};\n",(unsigned)(r-records),base);
             for(size_t i=0;i<r->fields.count;i++)
                 fprintf(out,"local_%zu.f%zu=selected->items[%zu].value->number;\n",base,i,i);
-        } else if(element_mask(kind)) {
+        } else if(selected==SELECT_OPTIONAL) {
             register_optional(alias,element_mask(kind));
-            append(&borrowed_nodes,alias);
             fprintf(out,"Node *local_%zu=selected;\n",base);
-        } else if(nested_kind(kind)) {
+        } else if(selected==SELECT_LIST) {
             append(&integer_lists,alias);
-            append(&borrowed_nodes,alias);
             fprintf(out,"Node *local_%zu=selected;\n",base);
-        } else {
-            append(&borrowed_nodes,alias);
+        } else if(selected==SELECT_INT) {
             fprintf(out,"int64_t local_%zu=scalar(selected,SEED_SITE);\n",base);
-        }
+        } else abort();
     }
     int terminal=collection_scope_block(base);
     locals.count=base;
