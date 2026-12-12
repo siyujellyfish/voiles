@@ -116,8 +116,7 @@ rebuild() {
     "$work/compiler" "$mode" "$input" --tokens "$work/$unit.tokens" > "$work/rebuilt/$unit.c"
 }
 # 簽章預掃描必須跨過完整記號，字串內部的插值與跳脫不另切記號。
-cat > "$work/typed.voil" <<'VOIL'
-fn main()->int{
+printf '%s' 'fn main()->int{
     var i:int=42
     const message:str=f"answer={i}"
     var data:dict{str,int}={"a":42}
@@ -129,7 +128,7 @@ fn main()->int{
     }
 }
 fn answer()->Optional[int]{return 42}
-VOIL
+' > "$work/typed.voil"
 "$work/compiler" emit-c "$work/typed.voil" > "$work/typed.c"
 rebuild typed "$work/typed.voil" emit-c
 cmp "$work/typed.c" "$work/rebuilt/typed.c"
