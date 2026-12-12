@@ -213,26 +213,17 @@ static void check_module(Span symbol,Span alias) {
     if(result) error(messages[result]);
 }
 
-static int parse_imported_entry(void) {
-    space();
-    const char *saved=cursor;
-    if(!take("import") || at("host")) { cursor=saved; return 0; }
-    Span module=name();
-    if(take("from")) {
-        Span symbol=module;
-        module=name();
-        for(;;) {
-            Span alias=take("as") ? name() : symbol;
-            check_module(symbol,alias);
-            append(&imported_symbols,symbol);
-            append(&imported_aliases,alias);
-            if(!take("import")) break;
-            symbol=name();
-            expect("from");
-            entry_reference(module);
-        }
-    }
-    const char *entry_file=file, *entry_source=source, *body=cursor;
+typedef struct {
+    Span module, symbol;
+    const char *site, *entry_file, *entry_source, *body;
+    char *path;
+} ImportFrame;
+
+static void open_import(ImportFrame *frame) {
+    Span module=frame->module;
+    frame->entry_file=file;
+    frame->entry_source=source;
+    frame->body=cursor;
     const char *slash=strrchr(file,'/');
     size_t prefix=slash ? (size_t)(slash-file)+1 : 0;
     char *path=malloc(prefix+module.n+sizeof ".voil");
@@ -240,30 +231,95 @@ static int parse_imported_entry(void) {
     memcpy(path,file,prefix);
     memcpy(path+prefix,module.p,module.n);
     memcpy(path+prefix+module.n,".voil",sizeof ".voil");
-    import_file=file; import_source=source; import_site=saved;
-    file=path;
+    import_file=file; import_source=source; import_site=frame->site;
+    file=frame->path=path;
     source=cursor=module_data=load(path);
     import_file=NULL;
-    if(at("import")) error("種子只支援單層匯入");
-    read_shared_integers();
-    read_shared_text();
-    imported_text_count=shared_text.count;
-    while(at("struct")) seed_record();
-    imported_records=record_count;
-    scan_scalar_signatures();
-    parse_program();
-    check_module((Span){0},(Span){0});
-    if(imported_symbols.count) imported_count=functions.count;
-    file=entry_file;
-    source=entry_source;
-    cursor=body;
-    module_path=path;
-    reading_imported_entry=1;
-    if(imported_symbols.count) return 0;
-    if(!list_functions.count) {
-        qualified_module=module; imported_count=functions.count;
-        return 0;
+}
+
+static int import_action(ImportFrame *frame,const char *key) {
+    if(!strcmp(key,"module")) frame->module=name();
+    else if(!strcmp(key,"named")) {
+        frame->symbol=frame->module;
+        frame->module=name();
+    } else if(!strcmp(key,"next")) {
+        frame->symbol=name();
+        expect("from");
+        entry_reference(frame->module);
+    } else if(!strcmp(key,"alias") || !strcmp(key,"original")) {
+        Span alias=!strcmp(key,"alias") ? name() : frame->symbol;
+        check_module(frame->symbol,alias);
+        append(&imported_symbols,frame->symbol);
+        append(&imported_aliases,alias);
+    } else if(!strcmp(key,"open")) open_import(frame);
+    else if(!strcmp(key,"shared")) {
+        read_shared_integers();
+        read_shared_text();
+        imported_text_count=shared_text.count;
+    } else if(!strcmp(key,"record")) seed_record();
+    else if(!strcmp(key,"functions")) {
+        imported_records=record_count;
+        scan_scalar_signatures();
+        parse_program();
+        check_module((Span){0},(Span){0});
+        if(imported_symbols.count) imported_count=functions.count;
+        file=frame->entry_file;
+        source=frame->entry_source;
+        cursor=frame->body;
+        module_path=frame->path;
+        reading_imported_entry=1;
+    } else if(!strcmp(key,"qualified")) {
+        qualified_module=frame->module;
+        imported_count=functions.count;
+    } else if(!strcmp(key,"entry")) {
+        entry_main(frame->module);
+        return 1;
+    } else abort();
+    return 0;
+}
+
+#ifdef VOILES_IMPORTS
+#include "seed_runtime.h"
+extern int64_t voiles_imports_entry(SeedMachine *);
+static int64_t import_dispatch(void *context,const char *op,const char *key) {
+    if(!strcmp(op,"at")) return at(key);
+    if(!strcmp(op,"import_take")) return take(key);
+    if(!strcmp(op,"import_action")) return import_action(context,key);
+    if(strcmp(op,"import_fact")) abort();
+    if(!strcmp(key,"named")) return imported_symbols.count!=0;
+    if(!strcmp(key,"lists")) return list_functions.count!=0;
+    abort();
+}
+static int read_import(ImportFrame *frame) {
+    SeedMachine machine={.context=frame,.host=import_dispatch};
+    return (int)voiles_imports_entry(&machine);
+}
+#else
+static int read_import(ImportFrame *frame) {
+    import_action(frame,"module");
+    if(take("from")) {
+        import_action(frame,"named");
+        import_action(frame,take("as")?"alias":"original");
+        while(take("import")) {
+            import_action(frame,"next");
+            import_action(frame,take("as")?"alias":"original");
+        }
     }
-    entry_main(module);
-    return 1;
+    import_action(frame,"open");
+    if(at("import")) return -1;
+    import_action(frame,"shared");
+    while(at("struct")) import_action(frame,"record");
+    import_action(frame,"functions");
+    if(imported_symbols.count) return 0;
+    return import_action(frame,list_functions.count?"entry":"qualified");
+}
+#endif
+
+static int parse_imported_entry(void) {
+    space();
+    ImportFrame frame={.site=cursor};
+    if(!take("import") || at("host")) { cursor=frame.site; return 0; }
+    int result=read_import(&frame);
+    if(result<0) error("種子只支援單層匯入");
+    return result;
 }

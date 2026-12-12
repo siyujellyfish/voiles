@@ -212,39 +212,92 @@ static void set_handler(unsigned handler) {
     else fputs("#define PROPAGATE return 0\n",out);
 }
 
+/* 每個 try 各自保存入口快照，解析 except 前先還原外層處理器。 */
+typedef struct {
+    unsigned handler;
+    Names normal;
+    int body_returns, handler_returns;
+    Span kind;
+    size_t base;
+} HandlerFrame;
+
+static int handler_action(HandlerFrame *frame,const char *key) {
+    if(!strcmp(key,"body")) {
+        statement_site();
+        expect("try");
+        unsigned outer=active_handler;
+        frame->handler=++handler_count;
+        fputs("{\n",out);
+        set_handler(frame->handler);
+        Names entry=copy_pending();
+        frame->body_returns=collection_scope_block(locals.count);
+        frame->normal=copy_pending();
+        restore_pending(entry);
+        set_handler(outer);
+        diagnostic.role=VALUE_OTHER;
+        expect("except");
+        frame->kind=name();
+        frame->base=locals.count;
+        return frame->body_returns;
+    }
+    if(!strcmp(key,"evaluation") || !strcmp(key,"conversion")) {
+        fprintf(out,"goto done_%u; handle_%u: { if(fault_kind!=%s) { PROPAGATE; }\n",
+                frame->handler,frame->handler,!strcmp(key,"evaluation")?"EVALUATION":"CONVERSION");
+        return 0;
+    }
+    if(!strcmp(key,"bind")) {
+        expect("as");
+        Span n=name();
+        if(!local_allowed(DECLARE_UNIQUE,n)) return 0;
+        uses_text=1;
+        append(&locals,n); append(&text_locals,n);
+        fprintf(out,"AUTO_TEXT local_%zu=text(fault_message(),strlen(fault_message()),SEED_SITE);\n",frame->base);
+        return 1;
+    }
+    if(strcmp(key,"catch")) abort();
+    fputs("fault_site=NULL;\n",out);
+    frame->handler_returns=collection_scope_block(frame->base);
+    merge_pending(frame->normal,frame->body_returns,frame->handler_returns);
+    locals.count=frame->base;
+    fprintf(out,"} done_%u: ; }\n",frame->handler);
+    return frame->handler_returns;
+}
+
+#ifdef VOILES_HANDLERS
+#include "seed_runtime.h"
+extern int64_t voiles_handlers_entry(SeedMachine *);
+static int64_t handler_host(void *context,const char *op,const char *key) {
+    HandlerFrame *frame=context;
+    if(!strcmp(op,"at")) return at(key);
+    if(!strcmp(op,"handler_type")) return is(frame->kind,key);
+    if(!strcmp(op,"handler_action")) return handler_action(frame,key);
+    abort();
+}
+static int parse_handler(HandlerFrame *frame) {
+    SeedMachine machine={.context=frame,.host=handler_host};
+    return (int)voiles_handlers_entry(&machine);
+}
+#else
+static int parse_handler(HandlerFrame *frame) {
+    int normal=handler_action(frame,"body");
+    if(is(frame->kind,"EvaluationError")) handler_action(frame,"evaluation");
+    else if(is(frame->kind,"TypeConversationError")) handler_action(frame,"conversion");
+    else return -1;
+    if(at("as") && !handler_action(frame,"bind")) return -2;
+    int caught=handler_action(frame,"catch");
+    return normal && caught;
+}
+#endif
+
 static int native_try(void) {
-    statement_site();
-    expect("try");
-    unsigned outer=active_handler, handler=++handler_count;
-    fputs("{\n",out);
-    set_handler(handler);
-    Names entry=copy_pending();
-    int body_returns=collection_scope_block(locals.count);
-    Names normal=copy_pending(); restore_pending(entry);
-    set_handler(outer);
-    diagnostic.role=VALUE_OTHER;
-    expect("except");
-    Span kind=name();
-    if(!is(kind,"TypeConversationError") && !is(kind,"EvaluationError")) {
+    HandlerFrame frame={0};
+    int result=parse_handler(&frame);
+    if(result==-1) {
         if(public_cli && !single_source_io) { space(); error("語法錯誤: 未知的例外型別"); }
         error("未知例外類別");
     }
-    fprintf(out,"goto done_%u; handle_%u: { if(fault_kind!=%s) { PROPAGATE; }\n",handler,handler,
-            is(kind,"EvaluationError")?"EVALUATION":"CONVERSION");
-    size_t base=locals.count;
-    if(take("as")) {
-        Span n=name();
-        if(!local_allowed(DECLARE_UNIQUE,n)) error("重複例外綁定");
-        uses_text=1;
-        append(&locals,n); append(&text_locals,n);
-        fprintf(out,"AUTO_TEXT local_%zu=text(fault_message(),strlen(fault_message()),SEED_SITE);\n",base);
-    }
-    fputs("fault_site=NULL;\n",out);
-    int handler_returns=collection_scope_block(base);
-    merge_pending(normal,body_returns,handler_returns);
-    locals.count=base;
-    fprintf(out,"} done_%u: ; }\n",handler);
-    return body_returns && handler_returns;
+    if(result==-2) error("重複例外綁定");
+    return result;
 }
 
 /* 首版縮限僅授權直接缺失比較後、緊接分支的單一裸名稱 return。

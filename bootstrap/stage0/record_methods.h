@@ -3,6 +3,43 @@ static Method *methods;
 static size_t method_count;
 static const char *method_site;
 
+/* 宣告與呼叫使用同一個查找鍵，回傳型別不參與多載。 */
+#ifdef VOILES_METHOD_LOOKUP
+#include "seed_runtime.h"
+extern int64_t voiles_method_lookup_entry(SeedMachine *);
+typedef struct { Method key; size_t next; } MethodLookup;
+static int64_t method_host(void *context,const char *op,const char *key) {
+    MethodLookup *q=context;
+    if(!strcmp(op,"next_method")) {
+        if(q->next==method_count) return 0;
+        ++q->next;
+        return 1;
+    }
+    if(strcmp(op,"method_fact") || !q->next) abort();
+    Method *m=&methods[q->next-1];
+    if(!strcmp(key,"receiver")) return same(m->record,q->key.record);
+    if(!strcmp(key,"name")) return same(m->name,q->key.name);
+    if(!strcmp(key,"empty")) return !q->key.type.n;
+    if(!strcmp(key,"nullary")) return !m->type.n;
+    if(!strcmp(key,"same_type")) return m->type.n && same(m->type,q->key.type);
+    abort();
+}
+static size_t find_method(Method key) {
+    MethodLookup q={.key=key};
+    SeedMachine machine={.context=&q,.host=method_host};
+    return voiles_method_lookup_entry(&machine)?q.next-1:method_count;
+}
+#else
+static size_t find_method(Method key) {
+    for(size_t i=0;i<method_count;i++) {
+        Method m=methods[i];
+        if(same(key.record,m.record) && same(key.name,m.name) &&
+           (key.type.n ? m.type.n && same(key.type,m.type) : !m.type.n)) return i;
+    }
+    return method_count;
+}
+#endif
+
 static void method_operand(SeedRecord *r,Method m,int boolean) {
     if(take("self")) {
         expect(".");
@@ -46,10 +83,7 @@ static void record_method(SeedRecord *r) {
         if(!is(m.type,"bool") && !is(m.type,"int")) error("方法參數需要 int 或 bool");
         expect(")");
     }
-    for(size_t i=0;i<method_count;i++)
-        if(same(methods[i].record,m.record) && same(methods[i].name,m.name) &&
-           ((!m.type.n && !methods[i].type.n) || (m.type.n && same(m.type,methods[i].type))))
-            error("重複方法簽章");
+    if(find_method(m)!=method_count) error("重複方法簽章");
     expect("->"); m.boolean=take("bool");
     if(!m.boolean) expect("int");
     expect("{");
@@ -77,11 +111,10 @@ static void record_method(SeedRecord *r) {
 static size_t resolve_method(SeedRecord *r,Span n) {
     expect("(");
     int boolean=at("true") || at("false") || bool_name(peek_word());
-    for(size_t i=0;i<method_count;i++) {
-        Method m=methods[i];
-        if(same(r->name,m.record) && same(n,m.name) &&
-           (at(")") ? !m.type.n : is(m.type,boolean?"bool":"int"))) return i;
-    }
+    Method key={.record=r->name,.name=n};
+    if(!at(")")) key.type=boolean?(Span){"bool",4}:(Span){"int",3};
+    size_t found=find_method(key);
+    if(found!=method_count) return found;
     value_failure("未知方法簽章"); return 0;
 }
 

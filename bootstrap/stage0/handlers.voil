@@ -1,0 +1,18 @@
+import host
+
+fn select_handler()->int{
+    if(host.handler_type("EvaluationError") != 0){return host.handler_action("evaluation")}
+    if(host.handler_type("TypeConversationError") != 0){return host.handler_action("conversion")}
+    return -1
+}
+
+fn main()->int{
+    const normal:int = host.handler_action("body")
+    if(select_handler() < 0){return -1}
+    if(host.at("as") != 0){
+        if(host.handler_action("bind") == 0){return -2}
+    }
+    const caught:int = host.handler_action("catch")
+    if(normal != 0 and caught != 0){return 1}
+    return 0
+}

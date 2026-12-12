@@ -1,0 +1,28 @@
+import host
+
+fn binding()->int{
+    if(host.import_take("as") != 0){return host.import_action("alias")}
+    return host.import_action("original")
+}
+
+fn main()->int{
+    var status:int = host.import_action("module")
+    if(host.import_take("from") != 0){
+        status = status + host.import_action("named")
+        status = status + binding()
+        while(host.import_take("import") != 0){
+            status = status + host.import_action("next")
+            status = status + binding()
+        }
+    }
+    status = status + host.import_action("open")
+    if(host.at("import") != 0){return -1}
+    status = status + host.import_action("shared")
+    while(host.at("struct") != 0){
+        status = status + host.import_action("record")
+    }
+    status = status + host.import_action("functions")
+    if(host.import_fact("named") != 0){return status}
+    if(host.import_fact("lists") != 0){return host.import_action("entry")}
+    return host.import_action("qualified")
+}
