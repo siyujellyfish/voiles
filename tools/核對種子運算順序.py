@@ -6,6 +6,24 @@ import tempfile
 
 chain = ' + '.join(['1'] * 300)
 cases = [
+    '''var n:int=40
+    for i in 0..5 {
+        if(i==0){continue}
+        if(i==3){break}
+        n=n+1
+    }
+    return n''',
+    '''var n:int=0
+    for i in 0..3 {
+        match(i){case 0 {continue} case 1 {n=42} case _ {break}}
+    }
+    return n''',
+    '''var n:int=0
+    while(true){
+        try{n=1 / 0} except EvaluationError{n=42}
+        break
+    }
+    return n''',
     '''var total:int=0
     for i in 0..3 {
         var n:int

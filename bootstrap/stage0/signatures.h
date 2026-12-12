@@ -18,6 +18,7 @@ static int64_t signature_host(void *context,const char *op,const char *key) {
         return 1;
     }
     if(strcmp(op,"signature_fact")) abort();
+    if(!strcmp(key,"argument")) return 0;
     if(!strcmp(key,"main")) return contains(&functions,(Span){"main",4});
     if(!strcmp(key,"lists")) return list_functions.count!=0;
     if(!strcmp(key,"bool_result")) return contains(&seed_bool_functions,s->target);

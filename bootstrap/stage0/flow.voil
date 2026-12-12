@@ -1,0 +1,39 @@
+import host
+
+fn returned()->int{
+    if(host.flow_fact("record") != 0){return host.flow_action("record")}
+    if(host.flow_fact("none") != 0){return host.flow_action("none")}
+    if(host.flow_fact("optional") != 0){return host.flow_action("optional")}
+    if(host.flow_fact("collection") != 0){return host.flow_action("collection")}
+    if(host.flow_fact("bool") != 0 or host.flow_fact("decimal") != 0 or host.flow_fact("text") != 0){
+        return host.flow_action("unsupported")
+    }
+    return host.flow_action("integer")
+}
+
+fn step()->int{
+    if(host.at("match") != 0){return host.flow_action("match")}
+    if(host.at("with") != 0){return host.flow_action("with")}
+    if(host.at("try") != 0){return host.flow_action("try")}
+    if(host.at("if") != 0){
+        if(host.flow_action("if") != 0 and host.at("}") != 0){return 1}
+        return 0
+    }
+    if(host.flow_fact("loop") != 0){
+        if(host.at("break") != 0){return host.flow_action("break")}
+        if(host.at("continue") != 0){return host.flow_action("continue")}
+    }
+    if(host.at("return") != 0){return returned()}
+    if(host.at("var") != 0 or host.at("const") != 0 or host.flow_fact("bool_binding") != 0 or host.flow_fact("statement") != 0){
+        return host.flow_action("simple")
+    }
+    return host.flow_action("unsupported")
+}
+
+fn main()->int{
+    while(host.at("}") == 0){
+        if(host.flow_action("site") != 0){return 1}
+        if(step() != 0){return 1}
+    }
+    return 0
+}

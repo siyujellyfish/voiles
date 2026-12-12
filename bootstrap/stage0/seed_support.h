@@ -204,12 +204,14 @@ static void restore_pending(Names state) {
     free(uninitialized.items);
     uninitialized=state;
 }
-typedef enum { DECLARE_INT, DECLARE_COLLECTION, DECLARE_UNIQUE, WRITE_BOOL, PENDING_READ, JOIN_PATHS } LocalRule;
+typedef enum { DECLARE_INT, DECLARE_COLLECTION, DECLARE_UNIQUE, WRITE_BOOL, PENDING_READ, JOIN_PATHS, LEAVE_SCOPE } LocalRule;
 typedef struct {
     LocalRule kind;
     Span name;
     size_t index;
     int other_exits, current_exits;
+    const Names *input, *lookup;
+    Names *output;
 } LocalQuery;
 static int local_rule(LocalQuery query);
 static int local_allowed(LocalRule kind,Span n) {

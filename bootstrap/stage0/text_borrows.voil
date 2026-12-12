@@ -2,6 +2,16 @@ import host
 
 fn main()->int{
     const mode:int = host.borrow_fact("mode")
+    if(mode == 4){
+        if(host.borrow_fact("alias") != 0 or host.borrow_fact("shared") != 0){return -1}
+        if(host.borrow_fact("parameter") != 0){return 1}
+        return 0
+    }
+    if(mode == 5){
+        if(host.borrow_fact("alias") != 0){return -1}
+        if(host.borrow_fact("exclusive") != 0 and host.borrow_fact("writable") == 0){return -1}
+        return 0
+    }
     var affected:int = 0
     while(host.next_alias() != 0){
         if((mode == 3 or host.borrow_fact("same_owner") != 0) and host.borrow_fact("in_scope") != 0 and host.borrow_fact("expired") == 0){

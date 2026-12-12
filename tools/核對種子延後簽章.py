@@ -36,3 +36,26 @@ with tempfile.TemporaryDirectory() as directory:
                                         encoding='utf-8', timeout=10)
                 if (result.returncode, result.stdout, result.stderr) != (int(bool(message)), '', expected):
                     raise AssertionError((lines, expected, result))
+
+    # 每層呼叫各自記錄已指定的槽位。混用位置與具名引數時也需檢查重複。
+    for args, diagnostic in [
+        ('right=8,left=50', ''),
+        ('50,right=8', ''),
+        ('50,left=8', '36: 重複具名引數'),
+        ('right=8,50', '36: 具名引數之後需要參數名稱'),
+        ('right=8,right=50', '42: 重複具名引數'),
+        ('a=8,left=50', '30: 未知具名引數'),
+        ('left=50,a=8', '38: 未知具名引數'),
+        ('left=50,right=diff(right=2,left=10)', ''),
+        ('right=diff(10,2),left=50', ''),
+        ('left=50,right=diff(right=2,10)', '55: 具名引數之後需要參數名稱'),
+    ]:
+        path.write_text('fn diff(left:int,right:int)->int{return left-right}\n'
+                        'fn main()->int{return diff(' + args + ')}\n', encoding='utf-8')
+        for compiler in sys.argv[1:]:
+            # 初代解析器在隔離驗收中已移離執行期，僅由後代實際執行。
+            mode = 'run' if not diagnostic and compiler == sys.argv[-1] else 'check'
+            result = subprocess.run([compiler, mode, path], capture_output=True, encoding='utf-8', timeout=15)
+            expected = (1, '', f'{path}:2:{diagnostic}\n') if diagnostic else (0, '42\n' if mode == 'run' else '', '')
+            if (result.returncode, result.stdout, result.stderr) != expected:
+                raise AssertionError((args, expected, result))

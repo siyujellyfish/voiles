@@ -242,23 +242,67 @@ static Span argument_label(void) {
     return (Span){0};
 }
 
+/* 每次呼叫持有各自的參數表，求值仍保持來源順序。 */
+typedef struct {
+    const SeedSignature *signature;
+    unsigned char *given;
+    size_t slot;
+    int named, labeled;
+} ArgumentOrder;
+
+#ifdef VOILES_SIGNATURES
+#include "seed_runtime.h"
+extern int64_t voiles_signatures_entry(SeedMachine *);
+static int64_t argument_fact(void *context,const char *op,const char *key) {
+    ArgumentOrder *order=context;
+    if(strcmp(op,"signature_fact")) abort();
+    if(!strcmp(key,"argument")) return 1;
+    if(!strcmp(key,"labeled")) return order->labeled;
+    if(!strcmp(key,"after_named")) return order->named;
+    if(!strcmp(key,"found")) return order->slot<order->signature->names.count;
+    if(order->slot>=order->signature->names.count) abort();
+    if(!strcmp(key,"given")) return order->given[order->slot];
+    abort();
+}
+#endif
+
+static size_t argument_slot(ArgumentOrder *order,size_t position) {
+    Span label=argument_label();
+    const Names *names=&order->signature->names;
+    order->labeled=label.n!=0;
+    order->slot=position;
+    if(order->labeled) {
+        size_t slot=0;
+        while(slot<names->count && !same(names->items[slot],label)) ++slot;
+        order->slot=slot;
+    }
+#ifdef VOILES_SIGNATURES
+    SeedMachine machine={.context=order,.host=argument_fact};
+    int64_t failure=voiles_signatures_entry(&machine);
+#else
+    int failure=0;
+    if(order->slot==names->count) failure=1;
+    else if(!order->labeled && order->named) failure=2;
+    else if(order->given[order->slot]) failure=3;
+#endif
+    if(failure==1) error("未知具名引數");
+    if(failure==2) error("具名引數之後需要參數名稱");
+    if(failure==3) error("重複具名引數");
+    if(failure || order->slot>=names->count) abort();
+    order->named |= order->labeled;
+    order->given[order->slot]=1;
+    return order->slot;
+}
+
 static void multi_call(SeedSignature *sig) {
     if(++call_depth>128) error("呼叫巢狀過深");
-    Names given={0}, borrowed={0};
-    int named=0;
+    Names borrowed={0};
+    ArgumentOrder order={.signature=sig,.given=calloc(sig->names.count,1)};
+    if(sig->names.count && !order.given) error("記憶體不足");
     fputs("({\n",out);
     for(size_t i=0;i<sig->names.count;i++) {
         if(i) expect(",");
-        Span label=argument_label();
-        size_t slot=i;
-        if(label.n) {
-            named=1;
-            slot=0;
-            while(slot<sig->names.count && !same(sig->names.items[slot],label)) ++slot;
-            if(slot==sig->names.count) error("未知具名引數");
-        } else if(named) error("具名引數之後需要參數名稱");
-        if(contains(&given,sig->names.items[slot])) error("重複具名引數");
-        append(&given,sig->names.items[slot]);
+        size_t slot=argument_slot(&order,i);
         int kind=collection_type_kind(sig->types.items[slot]);
         int mask=optional_signature_mask(sig->types.items[slot]);
         if(mask) {
@@ -321,7 +365,7 @@ static void multi_call(SeedSignature *sig) {
     for(size_t i=0;i<sig->types.count;i++)
         fprintf(out,optional_signature_mask(sig->types.items[i])?",move_node(&arg_%zu)":collection_type_kind(sig->types.items[i])?",move_node(arg_%zu)":is(sig->types.items[i],"str")?",take(&arg_%zu)":",arg_%zu",i);
     fputs("); })",out);
-    free(given.items); free(borrowed.items);
+    free(order.given); free(borrowed.items);
     --call_depth;
 }
 

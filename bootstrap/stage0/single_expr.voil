@@ -9,15 +9,32 @@ fn atom()->int{
     return host.single_atom()
 }
 
+fn operands()->int{
+    if(host.single_type("left") == 2){return host.single_error("left_type")}
+    if(host.single_type("top") == 2){return host.single_error("right_type")}
+    return 1
+}
+
+fn validate()->int{
+    const actual:int = host.single_type("top")
+    if(actual == 0){return 0}
+    if(host.single_mode("condition") != 0){
+        if(actual != 2){return host.single_error("condition_type")}
+    }else{
+        if(actual != host.single_type("result")){return host.single_error("return_type")}
+    }
+    return 0
+}
+
 fn expression()->int{
     var valid:int = atom()
     while(valid != 0){
         if(host.single_take("+") != 0){
             valid = atom()
-            if(valid != 0){valid = host.single_reduce("+")}
+            if(valid != 0 and operands() != 0){valid = host.single_reduce("+")}
         }else if(host.single_take("-") != 0){
             valid = atom()
-            if(valid != 0){valid = host.single_reduce("-")}
+            if(valid != 0 and operands() != 0){valid = host.single_reduce("-")}
         }else{return valid}
     }
     return valid
@@ -28,14 +45,14 @@ fn main()->int{
         const valid:int = expression()
         if(valid != 0){
             if(host.single_take("*") != 0 or host.single_take(";") != 0){return host.single_error("return")}
-            return host.single_validate("return")
+            return validate()
         }
         return 0
     }
     if(host.single_atom() == 0){return 0}
     if(host.single_mode("condition") != 0){
         if(host.single_take(")") == 0){return host.single_error("condition")}
-        return host.single_validate("condition")
+        return validate()
     }
     if(host.single_take("+") != 0 or host.single_take("-") != 0){
         return expression() + host.single_error("initializer")
