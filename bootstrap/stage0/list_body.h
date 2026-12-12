@@ -7,7 +7,7 @@ static SeedRecord *element;
 static size_t element_id;
 
 static void fresh_name(Span n) {
-    if(same(n,input_name) || same(n,output_name) || contains(&locals,n) || bool_name(n))
+    if(same(n,input_name) || same(n,output_name) || !local_allowed(DECLARE_UNIQUE,n))
         error("重複區域名稱");
 }
 

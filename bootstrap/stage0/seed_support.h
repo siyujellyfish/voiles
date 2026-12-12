@@ -204,14 +204,24 @@ static void restore_pending(Names state) {
     free(uninitialized.items);
     uninitialized=state;
 }
-static int pending_name(Span n) {
-    if(!contains(&uninitialized,n)) return 0;
+typedef enum { DECLARE_INT, DECLARE_COLLECTION, DECLARE_UNIQUE, WRITE_BOOL, PENDING_READ, JOIN_PATHS } LocalRule;
+typedef struct {
+    LocalRule kind;
+    Span name;
+    size_t index;
+    int other_exits, current_exits;
+} LocalQuery;
+static int local_rule(LocalQuery query);
+static int local_allowed(LocalRule kind,Span n) {
+    LocalQuery q={.kind=kind,.name=n,.index=SIZE_MAX};
     for(size_t i=locals.count;i>0;i--) if(same(locals.items[i-1],n)) {
-        for(size_t j=0;j<uninitialized.count;j++)
-            if(uninitialized.items[j].p==locals.items[i-1].p) return 1;
-        return 0;
+        q.index=i-1;
+        break;
     }
-    return 1;
+    return local_rule(q);
+}
+static int pending_name(Span n) {
+    return uninitialized.count && local_allowed(PENDING_READ,n);
 }
 static void require_initialized(Span n) {
     if(pending_name(n)) {
@@ -281,10 +291,10 @@ static inline void bool_binding(void) {
     int declaration=mutable || take("const");
     Span n=name();
     if(declaration) {
-        if(bool_name(n) || contains(&locals,n)) error("重複區域名稱");
+        if(!local_allowed(DECLARE_UNIQUE,n)) error("重複區域名稱");
         expect(":"); expect("bool");
         fputs(rust ? (mutable ? "let mut " : "let ") : "_Bool ",out);
-    } else if(!contains(&bool_vars,n)) error("需要可變 bool");
+    } else if(!local_allowed(WRITE_BOOL,n)) error("需要可變 bool");
     expect("=");
     if(rust || declaration) { fputs(rust ? "v_" : "b_",out); write_span(n); }
     fputs(rust ? " = " : (declaration ? "; {\n" : "{\n"),out);
@@ -470,17 +480,13 @@ static inline int at_record_binding(void) {
     cursor=saved; return result;
 }
 #include "record_values.h"
+#include "local_rules.h"
 static inline void begin_local(void) { statement_site();
     int mutable=take("var");
     if(!mutable) expect("const");
     pending_local=name();
     if(mutable && !rust) append(&mutable_slots,pending_local);
-    int shadows_outer_int=!rust && nesting && contains(&locals,pending_local) &&
-        local_index(pending_local)<scope_base[nesting-1].ints &&
-        !text_name(pending_local) && !decimal_name(pending_local) && !optional_int_name(pending_local) &&
-        !collection_kind(pending_local) && !local_record_type(locals.items[local_index(pending_local)]).n &&
-        !declaration_in(&borrowed_nodes,locals.items[local_index(pending_local)]);
-    if(bool_name(pending_local) || (contains(&locals,pending_local) && !shadows_outer_int)) {
+    if(!local_allowed(DECLARE_INT,pending_local)) {
         if(single_source_io) { cursor=last_emitted_site; error("靜態錯誤: 同一作用域重複宣告變數"); }
         error("重複區域名稱");
     }
@@ -892,6 +898,16 @@ static inline void additive_term(const char *local) {
         fprintf(out,"%s = seed_%s(%s,operand_0); }\n",local,subtract?"sub":"add",local);
     }
 }
+/* 保持各加減項的深度及錯誤位置。同層長鏈不消耗語法遞迴深度。 */
+static inline void term_chain(const char *local) {
+    term(local);
+    if(!at("+") && !at("-")) return;
+#ifdef VOILES_OPERATORS
+    drive_operators((OperatorFrame){.mode="tail",.local=local});
+#else
+    while(at("+") || at("-")) additive_term(local);
+#endif
+}
 static const char *comparison_op[192];
 static int implicit_body[192], continuation;
 static const char *single_body_start[192];
@@ -1047,15 +1063,18 @@ static inline void condition_operand(void) {
         }
         if(!rust) fputs(";\n",out);
     } else {
-        term("left"); while(at("+") || at("-")) additive_term("left");
+        term_chain("left");
         const char *op=read_comparison();
-        term("right"); while(at("+") || at("-")) additive_term("right");
+        term_chain("right");
         if(!rust) fprintf(out,"part = left %s right;\n",op);
     }
     if(rust) {while(negations--) fputc(')',out);}
     else if(negations%2) fputs("part = !part;\n",out);
 }
 static inline void condition_tail(void) {
+#ifdef VOILES_OPERATORS
+    parse_operators("condition",0);
+#else
     while(at("and") || at("or")) {
         int conjunction=take("and");
         if(!conjunction) expect("or");
@@ -1065,6 +1084,7 @@ static inline void condition_tail(void) {
         condition_operand();
         if(!rust) fputs("}\n",out);
     }
+#endif
 }
 static inline void boolean_expression(void) {
     if(!rust) fputs("int done=0, part; {\n",out);

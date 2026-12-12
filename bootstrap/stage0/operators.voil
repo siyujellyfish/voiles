@@ -1,0 +1,70 @@
+import host
+
+fn product_op()->int{
+    if(host.operator_take("*") != 0){return host.operator_open("mul")}
+    if(host.operator_take("//") != 0){return host.operator_open("floor_div")}
+    if(host.operator_take("/") != 0){return host.operator_open("div")}
+    if(host.operator_take("%") != 0){return host.operator_open("mod")}
+    return 0
+}
+
+fn sum_op()->int{
+    if(host.operator_take("+") != 0){return host.operator_open("add")}
+    if(host.operator_take("-") != 0){return host.operator_open("sub")}
+    return 0
+}
+
+fn condition_op()->int{
+    if(host.operator_take("and") != 0){return host.operator_open("and")}
+    if(host.operator_take("or") != 0){return host.operator_open("or")}
+    return 0
+}
+
+fn factor()->int{
+    if(host.operator_take("-") != 0){
+        if(host.factor_action("minimum") != 0){return 0}
+        return host.factor_action("nested") + host.factor_action("negate")
+    }
+    var status:int = 0
+    if(host.operator_take("(") != 0){
+        status = host.factor_action("sum") + host.factor_action("close_group")
+    }else{
+        status = host.factor_action("atom")
+    }
+    if(host.operator_take("**") != 0){
+        if(host.operator_open("pow") != 0){
+            status = status + host.operator_operand("factor") + host.operator_close()
+        }
+    }
+    return status
+}
+
+fn main()->int{
+    if(host.operator_mode("tail") != 0){
+        var total:int = 0
+        while(host.at("+") != 0 or host.at("-") != 0){
+            total = total + host.operator_add()
+        }
+        return total
+    }
+    if(host.operator_mode("factor") != 0){return factor()}
+    if(host.operator_mode("condition") != 0){
+        var status:int = 0
+        while(condition_op() != 0){
+            status = status + host.operator_operand("condition") + host.operator_close()
+        }
+        return status
+    }
+    if(host.operator_mode("product") != 0){
+        var first:int = host.operator_operand("factor")
+        while(product_op() != 0){
+            first = first + host.operator_operand("factor") + host.operator_close()
+        }
+        return first
+    }
+    var start:int = host.operator_operand("product")
+    while(sum_op() != 0){
+        start = start + host.operator_operand("product") + host.operator_close()
+    }
+    return start
+}

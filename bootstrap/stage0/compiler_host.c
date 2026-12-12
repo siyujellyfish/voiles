@@ -18,7 +18,7 @@ static int64_t dispatch(void *context,const char *op,const char *arg) {
                 error("未知原生發射動作");
             return parser_dispatch(context,action,NULL);
         }
-        if(!strcmp(op,"native_term")) { term(arg); return 0; }
+        if(!strcmp(op,"native_term")) { term_chain(arg); return 0; }
         if(!strcmp(op,"native_add")) { additive_term(arg); return 0; }
         return parser_dispatch(context,op,arg);
     }
