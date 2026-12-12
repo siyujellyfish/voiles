@@ -288,7 +288,37 @@ static int decimal_optional_comparison(Span proof) {
     return 1;
 }
 
-static int flow_branch(Names *outgoing_moves);
+static int flow_branch(Names *changes);
+
+/* 區塊已退回入口。僅保留外層宣告在出口與入口不同的狀態。 */
+static void branch_changes(Names *changes,size_t end,int exits) {
+    if(exits && !loop_depth) return;
+    for(size_t i=node_changes.count;i<end;i++) {
+        Span binding=node_changes.items[i].binding;
+        size_t slot=0;
+        while(slot<locals.count && locals.items[slot].p!=binding.p) ++slot;
+        if(slot==locals.count) continue;
+        int moved=node_moved_at(binding,end);
+        if(moved==node_moved(binding)) continue;
+        if(moved && (!changes || (loop_depth && slot<collection_move_floor))) error("容器移交後仍有可達路徑");
+        if(changes && !exits && !declaration_in(changes,binding)) append(changes,binding);
+    }
+}
+
+/* 至少一條續行路徑改變。移交取聯集，恢復持有取交集。 */
+static void join_collection(Span binding,int all_changed) {
+#ifdef VOILES_BORROWS
+    size_t slot=0;
+    while(slot<locals.count && locals.items[slot].p!=binding.p) ++slot;
+    if(slot==locals.count) abort();
+    CollectionAccess query={binding,slot,JOIN_COLLECTION,all_changed};
+    SeedMachine machine={.context=&query,.host=collection_fact};
+    if(voiles_collection_entry(&machine)!=0) error("容器分支狀態無法合流");
+#else
+    if(!node_moved(binding)) record_node_state(binding,1);
+    else if(all_changed) record_node_state(binding,0);
+#endif
+}
 
 static int flow_if(void) {
     statement_site(); condition_site=last_emitted_site;
@@ -309,8 +339,8 @@ static int flow_if(void) {
         optional_return_type=present==2?1:present==4?4:optional_mask(optional);
     }
     Names entry=copy_pending();
-    Names outgoing_moves={0};
-    int then_exits=flow_branch(&outgoing_moves), else_exits=0;
+    Names yes={0},no={0};
+    int then_exits=flow_branch(&yes), else_exits=0;
     Names then_pending=copy_pending(); restore_pending(entry);
     if(take("else")) {
         fputs("} else {\n",out);
@@ -321,16 +351,21 @@ static int flow_if(void) {
         }
         if(at("if")) {
             if(present>=2) optional_present_proof=optional;
+            size_t entry_moves=node_changes.count;
             else_exits=flow_if();
-        } else else_exits=flow_branch(&outgoing_moves);
+            size_t end_moves=node_changes.count;
+            node_changes.count=entry_moves;
+            branch_changes(&no,end_moves,else_exits);
+        } else else_exits=flow_branch(&no);
     }
     fputs("} }\n",out);
     merge_pending(then_pending,then_exits,else_exits);
-    for(size_t i=0;i<outgoing_moves.count;i++) {
-        Span binding=outgoing_moves.items[i];
-        if(!node_moved(binding)) record_node_state(binding,1);
-    }
-    free(outgoing_moves.items);
+    for(size_t i=0;i<yes.count;i++)
+        join_collection(yes.items[i],else_exits || declaration_in(&no,yes.items[i]));
+    for(size_t i=0;i<no.count;i++)
+        if(!declaration_in(&yes,no.items[i])) join_collection(no.items[i],then_exits);
+    free(yes.items);
+    free(no.items);
     return then_exits && else_exits;
 }
 
@@ -338,7 +373,7 @@ static int flow_block(void) {
     return flow_branch(NULL);
 }
 
-static int flow_branch(Names *outgoing_moves) {
+static int flow_branch(Names *changes) {
     int exits=0;
     size_t previous_moves=moved_text.count;
     Span proof=optional_return_proof, present_proof=optional_present_proof;
@@ -390,7 +425,7 @@ static int flow_branch(Names *outgoing_moves) {
         }
         if(loop_depth && (at("break") || at("continue"))) {
             if(take("break")) { exits=1; fputs("break;\n",out); }
-            else { loop_continues[loop_depth-1]=1; expect("continue"); fputs("continue;\n",out); }
+            else { exits=1; loop_continues[loop_depth-1]=1; expect("continue"); fputs("continue;\n",out); }
             break;
         }
         if(at("return")) return_site=last_emitted_site;
@@ -434,15 +469,7 @@ static int flow_branch(Names *outgoing_moves) {
     for(size_t i=0;i<entry.count;i++)
         if(contains(&uninitialized,entry.items[i])) append(&remaining,entry.items[i]);
     end_body(); restore_pending(remaining);
-    if(!exits || loop_depth) {
-        for(size_t i=node_changes.count;i<moves;i++) {
-            NodeChange change=node_changes.items[i];
-            if(!change.moved || !declaration_in(&locals,change.binding) ||
-               node_moved(change.binding) || !node_moved_at(change.binding,moves)) continue;
-            if(!outgoing_moves || loop_depth) error("容器移交後仍有可達路徑");
-            append(outgoing_moves,change.binding);
-        }
-    }
+    branch_changes(changes,moves,exits);
     invalid_aliases.count=expired;
     return exits;
 }

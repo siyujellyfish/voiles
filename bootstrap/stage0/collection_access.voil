@@ -2,6 +2,11 @@ import host
 
 fn main()->int{
     const mode:int = host.collection_fact("access")
+    if(mode == 8){
+        if(host.collection_fact("moved") == 0){return host.collection_state("moved")}
+        if(host.collection_fact("all_changed") != 0){return host.collection_state("owned")}
+        return 0
+    }
     if(mode == 7){
         if(host.collection_fact("moved") != 0){return host.collection_state("owned")}
         return 0
