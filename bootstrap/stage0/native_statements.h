@@ -103,6 +103,10 @@ static void native_assignment(void) {
     size_t id=local_index(n);
     if(!writable_slot(id)) {
         if(single_source_io) { cursor=n.p; error("靜態錯誤: const 宣告不可再次賦值"); }
+        if(public_cli && (optional_int_name(n) || declaration_in(&borrowed_nodes,locals.items[id]))) {
+            cursor=n.p;
+            error("靜態錯誤: 缺少可寫區域純量");
+        }
         error("賦值需要可變名稱");
     }
     SeedRecord *record=record_type(local_record_type(locals.items[id]));
@@ -110,6 +114,7 @@ static void native_assignment(void) {
         expect("=");
         fputs("{\n",out);
         optional_node(optional_mask(n));
+        restore_optional(id);
         fprintf(out,"put_node(&local_%zu,move_node(&candidate)); }\n",id);
     } else if(record) {
         record_write(id);
@@ -213,7 +218,7 @@ static int optional_flag_binding(void) {
     if(!unequal && !take("==")) goto skip;
     if(!take("none")) goto skip;
     size_t slot=local_index(value);
-    if(declaration_in(&moved_nodes,locals.items[slot])) error("Optional 已移交");
+    if(node_moved(locals.items[slot])) error("Optional 已移交");
     if(bool_name(flag) || contains(&locals,flag)) error("重複名稱");
     append(&bool_consts,flag);
     fputs("_Bool b_",out); write_span(flag);
@@ -244,7 +249,7 @@ static Span optional_condition(int *present) {
     if(negate && !take("(")) goto no_match;
     Span n=peek_word();
     if(!optional_int_name(n)) goto no_match;
-    if(declaration_in(&moved_nodes,locals.items[local_index(n)])) error("Optional 已移交");
+    if(node_moved(locals.items[local_index(n)])) error("Optional 已移交");
     cursor=n.p+n.n;
     if(!negate && take("is")) {
         if(!same(n,optional_present_proof)) { reject_condition_type(); error("is 需要直接非缺失證明"); }
@@ -283,6 +288,8 @@ static int decimal_optional_comparison(Span proof) {
     return 1;
 }
 
+static int flow_branch(Names *outgoing_moves);
+
 static int flow_if(void) {
     statement_site(); condition_site=last_emitted_site;
     if_condition_start();
@@ -302,7 +309,8 @@ static int flow_if(void) {
         optional_return_type=present==2?1:present==4?4:optional_mask(optional);
     }
     Names entry=copy_pending();
-    int then_exits=flow_block(), else_exits=0;
+    Names outgoing_moves={0};
+    int then_exits=flow_branch(&outgoing_moves), else_exits=0;
     Names then_pending=copy_pending(); restore_pending(entry);
     if(take("else")) {
         fputs("} else {\n",out);
@@ -314,14 +322,23 @@ static int flow_if(void) {
         if(at("if")) {
             if(present>=2) optional_present_proof=optional;
             else_exits=flow_if();
-        } else else_exits=flow_block();
+        } else else_exits=flow_branch(&outgoing_moves);
     }
     fputs("} }\n",out);
     merge_pending(then_pending,then_exits,else_exits);
+    for(size_t i=0;i<outgoing_moves.count;i++) {
+        Span binding=outgoing_moves.items[i];
+        if(!node_moved(binding)) record_node_state(binding,1);
+    }
+    free(outgoing_moves.items);
     return then_exits && else_exits;
 }
 
 static int flow_block(void) {
+    return flow_branch(NULL);
+}
+
+static int flow_branch(Names *outgoing_moves) {
     int exits=0;
     size_t previous_moves=moved_text.count;
     Span proof=optional_return_proof, present_proof=optional_present_proof;
@@ -376,6 +393,7 @@ static int flow_block(void) {
             else { loop_continues[loop_depth-1]=1; expect("continue"); fputs("continue;\n",out); }
             break;
         }
+        if(at("return")) return_site=last_emitted_site;
         if(at("return") && returned_record) {
             expect("return"); term("result"); end_return(); exits=1; break;
         }
@@ -410,15 +428,20 @@ static int flow_block(void) {
     if(moved_text.count!=previous_moves || moved_records.count!=scope_base[nesting-1].moves)
         error("迴圈不允許跨迭代移交");
     size_t expired=invalid_aliases.count;
-    size_t moves=moved_nodes.count;
+    size_t moves=node_changes.count;
     Names remaining={0};
     Names entry=entry_pending[nesting-1];
     for(size_t i=0;i<entry.count;i++)
         if(contains(&uninitialized,entry.items[i])) append(&remaining,entry.items[i]);
     end_body(); restore_pending(remaining);
     if(!exits || loop_depth) {
-        for(size_t i=moved_nodes.count;i<moves;i++)
-            if(declaration_in(&locals,moved_nodes.items[i])) error("容器移交後仍有可達路徑");
+        for(size_t i=node_changes.count;i<moves;i++) {
+            NodeChange change=node_changes.items[i];
+            if(!change.moved || !declaration_in(&locals,change.binding) ||
+               node_moved(change.binding) || !node_moved_at(change.binding,moves)) continue;
+            if(!outgoing_moves || loop_depth) error("容器移交後仍有可達路徑");
+            append(outgoing_moves,change.binding);
+        }
     }
     invalid_aliases.count=expired;
     return exits;

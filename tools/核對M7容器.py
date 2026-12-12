@@ -155,3 +155,22 @@ verify(cli, [(optional_owner + body + "\n}", expected) for body, expected in [
     ("var wider:Optional[int,bool] = source.move()\nreturn 0", "reject"),
     ("var wider:Optional[int,bool] = source\nif(source != none){ return source }\nreturn 0", 42),
 ]])
+
+moved_optional = optional_owner + "var previous:Optional[int] = source.move()\n"
+verify(cli, [(moved_optional + body + "\n}", expected) for body, expected in [
+    ("source = 7\nif(source != none){ return source }\nreturn 0", 7),
+    ("source = none\nif(source == none){ return 42 }\nreturn 0", 42),
+    ("source = 7\nvar next:Optional[int] = source.move()\nif(previous != none){ return previous }\nreturn 0", 42),
+    ("source = 7\nvar next:Optional[int] = source.move()\nvar bad:Optional[int] = source\nreturn 0", "reject"),
+    ("if(true){ source = 7\nif(source != none){ return source } }\nreturn 0", 7),
+    ("if(false){ source = 7 }\nvar bad:Optional[int] = source\nreturn 0", "reject"),
+]])
+
+verify(cli, [(optional_owner + "if(true){ var saved:Optional[int] = source.move()\n"
+              "source = 7 }\nif(source != none){ return source }\nreturn 0 }", 7)])
+
+verify(cli, [(branch_owner + body + " }", expected) for body, expected in [
+    ("if(true){ var b:list[int] = a.move() }\nreturn 42", 42),
+    ("if(false){ var b:list[int] = a.move() } else { return len(a) }\nreturn 42", 1),
+    ("if(false){ var b:list[int] = a.move() }\nreturn len(a)", "reject"),
+]])

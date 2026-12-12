@@ -1,5 +1,5 @@
 /* Integer collections use the same owned nodes as the public C backend. */
-static Names integer_lists, text_dicts, nested_lists, nested_dicts, borrowed_nodes, moved_nodes, selections;
+static Names integer_lists, text_dicts, nested_lists, nested_dicts, borrowed_nodes, selections;
 /* 1～4 保留既有整數及巢狀清單的種類；其餘是純量布林清單與字典。 */
 enum { BOOL_LIST=5, BOOL_BOOL_DICT, INT_INT_DICT, INT_BOOL_DICT, BOOL_INT_DICT, STR_BOOL_DICT, OPTIONAL_INT_LIST, STR_OPTIONAL_INT_DICT, OPTIONAL_UNION_LIST, STR_OPTIONAL_UNION_DICT, OPTIONAL_STRING_LIST, STR_OPTIONAL_STRING_DICT, OPTIONAL_INT_STRING_LIST, STR_OPTIONAL_INT_STRING_DICT, OPTIONAL_BOOL_STRING_LIST, STR_OPTIONAL_BOOL_STRING_DICT, OPTIONAL_ALL_LIST, STR_OPTIONAL_ALL_DICT };
 static Names scalar_collections[STR_OPTIONAL_ALL_DICT+1];
@@ -134,15 +134,48 @@ static int collection_kind(Span n) {
     return 0;
 }
 
+/* 每個區塊在離開時將紀錄截回入口長度，包含重新賦值的事件。 */
+typedef struct { Span binding; int moved; } NodeChange;
+static struct { NodeChange *items; size_t count, capacity; } node_changes;
+
+static int node_moved_at(Span binding,size_t limit) {
+    for(size_t i=limit;i>0;i--) {
+        NodeChange change=node_changes.items[i-1];
+        if(change.binding.p==binding.p) return change.moved;
+    }
+    return 0;
+}
+
+static int node_moved(Span binding) {
+    return node_moved_at(binding,node_changes.count);
+}
+
+static void record_node_state(Span binding,int moved) {
+    if(node_changes.count==node_changes.capacity) {
+        if(node_changes.capacity>SIZE_MAX/2/sizeof(NodeChange)) error("容器狀態表過大");
+        size_t capacity=node_changes.capacity ? node_changes.capacity*2 : 32;
+        NodeChange *items=realloc(node_changes.items,capacity*sizeof *items);
+        if(!items) error("記憶體不足");
+        node_changes.items=items;
+        node_changes.capacity=capacity;
+    }
+    node_changes.items[node_changes.count++]=(NodeChange){binding,moved};
+}
+
 static size_t collection_move_floor;
 #ifdef VOILES_BORROWS
 extern int64_t voiles_collection_entry(SeedMachine *);
 /* 數值與 collection_access.voil 的 access 約定相同。 */
-enum OptionalAccess { COPY_OPTIONAL=3, MOVE_DECLARATION, MOVE_ARGUMENT, MOVE_RETURN };
+enum OptionalAccess { COPY_OPTIONAL=3, MOVE_DECLARATION, MOVE_ARGUMENT, MOVE_RETURN, RESTORE_OPTIONAL };
 typedef struct { Span name; size_t slot; int access, target; } CollectionAccess;
 
 static int64_t collection_fact(void *context,const char *op,const char *fact) {
     CollectionAccess *query=context;
+    if(!strcmp(op,"collection_state")) {
+        if(strcmp(fact,"moved") && strcmp(fact,"owned")) abort();
+        record_node_state(locals.items[query->slot],!strcmp(fact,"moved"));
+        return 0;
+    }
     if(strcmp(op,"collection_fact")) abort();
     if(!strcmp(fact,"subset")) return !(optional_mask(query->name)&~query->target);
     if(!strcmp(fact,"exact")) return optional_mask(query->name)==query->target;
@@ -152,13 +185,20 @@ static int64_t collection_fact(void *context,const char *op,const char *fact) {
     if(!strcmp(fact,"access")) return query->access;
     if(!strcmp(fact,"outside_move_scope")) return query->slot<collection_move_floor;
     Span binding=locals.items[query->slot];
-    if(!strcmp(fact,"moved")) return declaration_in(&moved_nodes,binding);
+    if(!strcmp(fact,"moved")) return node_moved(binding);
     if(!strcmp(fact,"selected")) return declaration_in(&selections,binding);
     if(!strcmp(fact,"borrowed")) return declaration_in(&borrowed_nodes,binding);
     if(!strcmp(fact,"writable")) return writable_slot(query->slot);
     abort();
 }
 #endif
+
+static void reject_collection_return(void) {
+    if(public_cli && !single_source_io && return_site && last_emitted_site==return_site) {
+        cursor=last_emitted_site;
+        error("靜態錯誤: 回傳型別不符");
+    }
+}
 
 static size_t checked_collection_slot(Span n,int write,const char *declaration) {
     size_t id=local_index(n);
@@ -171,13 +211,16 @@ static size_t checked_collection_slot(Span n,int write,const char *declaration) 
     if(!collection_kind(n)) result=1;
     else {
         Span d=locals.items[id];
-        if(declaration_in(&moved_nodes,d)) result=1;
+        if(node_moved(d)) result=1;
         else if(write && (declaration_in(&selections,d) || declaration_in(&borrowed_nodes,d))) result=2;
         else if(write==1 && !writable_slot(id)) result=3;
         else if(write==2 && id<collection_move_floor) result=4;
     }
 #endif
-    if(result==1) error("容器不存在或已移交");
+    if(result==1) {
+        reject_collection_return();
+        error("容器不存在或已移交");
+    }
     if((result==2 || result==3) && write==1 && public_cli && !single_source_io) {
         cursor=n.p;
         error("靜態錯誤: 容器操作的權限或參數型別不符");
@@ -202,7 +245,9 @@ static void node_move_at(Span n,int kind,const char *declaration) {
     size_t id=checked_collection_slot(n,2,declaration);
     if(collection_kind(n)!=kind) error("容器元素型別不符");
     expect("."); expect("move"); expect("("); expect(")");
-    append(&moved_nodes,locals.items[id]);
+#ifndef VOILES_BORROWS
+    record_node_state(locals.items[id],1);
+#endif
     fprintf(out,"move_node(&local_%zu)",id);
 }
 
@@ -286,7 +331,7 @@ static void optional_value_at(int mask,enum OptionalUse use,const char *declarat
 #else
         (void)declaration;
         int source=optional_mask(n);
-        if(declaration_in(&moved_nodes,locals.items[slot])) error("Optional 已移交");
+        if(node_moved(locals.items[slot])) error("Optional 已移交");
         if(!moving && ((source&~mask) || (source&4))) error("Optional 不可複製");
         if(moving && (source!=mask || declaration_in(&borrowed_nodes,locals.items[slot]) ||
            (use==OPTIONAL_DECLARATION && slot<collection_move_floor) ||
@@ -294,7 +339,9 @@ static void optional_value_at(int mask,enum OptionalUse use,const char *declarat
             error("Optional 候選型別或所有權不符");
 #endif
         if(moving) {
-            append(&moved_nodes,locals.items[slot]);
+#ifndef VOILES_BORROWS
+            record_node_state(locals.items[slot],1);
+#endif
             fprintf(out,"AUTO_NODE candidate=move_node(&local_%zu);\n",slot);
             return;
         }
@@ -314,6 +361,16 @@ static void optional_value_at(int mask,enum OptionalUse use,const char *declarat
 }
 
 static void optional_value(int mask,enum OptionalUse use) { optional_value_at(mask,use,NULL); }
+static void restore_optional(size_t slot) {
+#ifdef VOILES_BORROWS
+    CollectionAccess query={locals.items[slot],slot,RESTORE_OPTIONAL,0};
+    SeedMachine machine={.context=&query,.host=collection_fact};
+    if(voiles_collection_entry(&machine)!=0) error("Optional 無法重新初始化");
+#else
+    if(node_moved(locals.items[slot])) record_node_state(locals.items[slot],0);
+#endif
+}
+
 static void optional_node(int mask) { optional_value(mask,OPTIONAL_ITEM); }
 
 static int at_optional_binding(void) {
@@ -355,7 +412,7 @@ static void collection_insert(size_t id,int kind,int literal) {
         expect(literal?":":",");
     }
     if(element_mask(kind)) {
-        optional_node(element_mask(kind));
+        optional_value_at(element_mask(kind),OPTIONAL_ITEM,literal ? last_emitted_site : NULL);
         if(dict_kind(kind)) fprintf(out,"set_key(local_%zu,0,take(&key),move_node(&candidate),SEED_SITE); }\n",id);
         else fprintf(out,"add_item(local_%zu,NULL,move_node(&candidate),SEED_SITE); }\n",id);
         return;
@@ -433,7 +490,13 @@ static void collection_binding(void) {
     uses_nodes=uses_text=1;
     size_t id=locals.count;
     fprintf(out,"AUTO_NODE local_%zu=",id);
+    space();
+    const char *literal_site=cursor;
     if(take(dict?"{":"[")) {
+        if(public_cli && !single_source_io && kind==1 && (at("true") || at("false"))) {
+            cursor=literal_site;
+            error("靜態錯誤: 容器常值與宣告型別不符");
+        }
         fprintf(out,"node(%s,0,SEED_SITE);\n",dict?"DICT":"LIST");
         if(!take(dict?"}":"]")) {
             do {
@@ -460,6 +523,12 @@ static void collection_method(void) {
     int kind=collection_kind(n);
     if(nested_kind(kind)) error("巢狀容器只支援唯讀選取");
     expect("."); expect(dict_kind(kind)?"set":"append"); expect("(");
+    if(public_cli && !single_source_io && (at("true") || at("false")) &&
+       ((dict_kind(kind) && !bool_key_kind(kind)) || (!dict_kind(kind) &&
+         !bool_value_kind(kind) && !(element_mask(kind)&2)))) {
+        cursor=n.p;
+        error("靜態錯誤: 容器操作的權限或參數型別不符");
+    }
     if(kind>=RECORD_LIST_BASE) append_record(id,kind);
     else collection_insert(id,kind,0);
     expect(")");
@@ -516,7 +585,10 @@ static int native_with(void) {
             append(&integer_lists,alias);
             append(&borrowed_nodes,alias);
             fprintf(out,"Node *local_%zu=selected;\n",base);
-        } else fprintf(out,"int64_t local_%zu=scalar(selected,SEED_SITE);\n",base);
+        } else {
+            append(&borrowed_nodes,alias);
+            fprintf(out,"int64_t local_%zu=scalar(selected,SEED_SITE);\n",base);
+        }
     }
     int terminal=collection_scope_block(base);
     locals.count=base;
