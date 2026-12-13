@@ -1,7 +1,27 @@
 import host
 
+fn collect_aliases()->int{
+    var status:int = host.branch_action("scan_aliases")
+    while(host.branch_action("next_alias") != 0){
+        if(host.branch_action("outer_alias") != 0){
+            status = status + host.branch_action("save_alias")
+        }
+    }
+    return status
+}
+
+fn merge_aliases()->int{
+    var status:int = host.branch_action("scan_saved")
+    while(host.branch_action("next_saved") != 0){
+        if(host.branch_action("expired_alias") == 0){
+            status = status + host.branch_action("apply_alias")
+        }
+    }
+    return status + host.branch_action("release_aliases")
+}
+
 fn join(left:int,right:int)->int{
-    var status:int = host.branch_action("merge")
+    var status:int = merge_aliases() + host.branch_action("merge")
     while(host.branch_action("next_yes") != 0){
         if(right != 0 or host.branch_action("in_no") != 0){
             status = status + host.branch_action("all")
@@ -24,7 +44,7 @@ fn join(left:int,right:int)->int{
 fn finish_arm(exits:int)->int{
     var status:int = 0
     if(exits == 0 or host.branch_action("loop") != 0){
-        status = host.branch_action("keep_aliases")
+        status = collect_aliases()
     }
     return status + host.branch_action("reset_aliases")
 }
