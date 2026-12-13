@@ -1,0 +1,61 @@
+import host
+
+fn argument(target:int)->int{
+    var status:int = host.invoke_step("unary")
+    if(target == 0){status = status + host.invoke_step("label")}
+    status = status + host.invoke_write(", ") + host.invoke_step("space")
+    if(host.invoke_fact("digit") != 0){return status + host.invoke_step("integer")}
+    if(target == 0 and (host.at("\"") != 0 or host.invoke_fact("text_result") != 0)){
+        return status + host.invoke_step("text_type") + host.invoke_step("expression")
+    }
+    status = status + host.invoke_step("source")
+    if(host.invoke_fact("collection") != 0){return status + host.invoke_step("move_node")}
+    if(host.invoke_fact("text") != 0){
+        if(host.invoke_take(".") != 0){
+            status = status + host.expect("move") + host.expect("(") + host.expect(")")
+            return status + host.invoke_step("text_type") + host.invoke_step("move_text")
+        }
+        if(host.at(")") != 0){return status + host.invoke_step("text_type") + host.invoke_step("retain")}
+    }
+    if(host.invoke_fact("record") != 0 and host.at(".") != 0){
+        status = status + host.invoke_step("save") + host.expect(".")
+        if(host.invoke_take("move") != 0){
+            status = status + host.invoke_step("live") + host.expect("(") + host.expect(")")
+            return status + host.invoke_step("move_record")
+        }
+        status = status + host.invoke_step("restore") + host.invoke_step("scalar_type")
+    }
+    return status + host.invoke_step("local")
+}
+
+fn simple(target:int)->int{
+    var status:int = 0
+    if(target != 0 and host.invoke_fact("boolean") != 0){status = host.invoke_write("{\n")}
+    status = status + host.invoke_write("v_") + host.invoke_step("target") + host.invoke_write("(s, depth + 1")
+    if(host.invoke_take(")") != 0){
+        status = status + host.invoke_step("nullary")
+    }else{
+        status = status + argument(target) + host.invoke_step("type") + host.expect(")")
+    }
+    if(target != 0){status = status + host.invoke_write(")?")}
+    else{status = status + host.invoke_write(")")}
+    if(target == 0 and host.invoke_fact("host") == 0){status = status + host.invoke_write(")")}
+    status = status + host.invoke_step("remember")
+    if(target != 0 and host.invoke_fact("boolean") != 0){status = status + host.invoke_write("\n}")}
+    return status
+}
+
+fn main()->int{
+    if(host.invoke_fact("imports") != 0 and host.invoke_fact("qualified") == 0){
+        if(host.invoke_fact("alias") == 0 and host.invoke_fact("hidden") != 0){return -1}
+    }
+    var status:int = host.invoke_step("register") + host.expect("(")
+    const target:int = host.invoke_fact("rust")
+    if(target == 0 and host.invoke_fact("host") == 0){status = status + host.invoke_write("SEED_CHECK(")}
+    if(host.invoke_fact("signature") == 0){return status + simple(target)}
+    if(host.invoke_fact("none") != 0){return -2}
+    if(host.invoke_fact("node") != 0){return -3}
+    status = status + host.invoke_step("multi") + host.invoke_step("remember")
+    if(host.invoke_fact("host") == 0){status = status + host.invoke_write(")")}
+    return status
+}
