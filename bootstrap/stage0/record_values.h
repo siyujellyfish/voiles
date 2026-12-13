@@ -30,10 +30,7 @@ static void emit_record_move(size_t id,SeedRecord *record) {
 }
 
 static void complete_field(Names *pending,Span field) {
-    for(size_t i=0;i<pending->count;i++) if(same(pending->items[i],field)) {
-        pending->items[i]=pending->items[--pending->count];
-        break;
-    }
+    complete_pending(pending,field);
 }
 #ifdef VOILES_RECORD_FIELDS
 #include "record_fields.h"
