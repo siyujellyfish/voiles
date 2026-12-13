@@ -884,8 +884,54 @@ static inline void single_global(void) {
     cursor=end;
 }
 
+#ifdef VOILES_LOCAL_RULES
+/* 與名稱查詢使用不同宿主上下文，避免巢狀查詢改變載入游標。 */
+typedef struct {
+    const Names *input;
+    size_t index, limit;
+    int shared;
+    Span current;
+} GlobalLoad;
+static int64_t global_load_host(void *context,const char *op,const char *key) {
+    GlobalLoad *q=context;
+    if(strcmp(op,"local_fact")) abort();
+    if(!strcmp(key,"lookup")) return q->shared ? 6 : 5;
+    if(!strcmp(key,"load_next")) {
+        if(q->index==q->limit) return 0;
+        q->current=q->input->items[q->index++];
+        return 1;
+    }
+    Span n=q->current;
+    if(!strcmp(key,"load_hidden")) return reading_imported_entry && q->index-1<imported_text_count;
+    if(!strcmp(key,"load_mutable")) return contains(&single_mutable,n);
+    if(!strcmp(key,"load_boolean")) return contains(&single_booleans,n);
+    if(!strcmp(key,"load_registered")) return declaration_in(&mutable_slots,n);
+    if(!strcmp(key,"load_pending")) return contains(&single_pending,n);
+    if(!strcmp(key,"load_int")) append(&locals,n);
+    else if(!strcmp(key,"load_placeholder")) append(&locals,(Span){"",0});
+    else if(!strcmp(key,"load_var_bool")) append(&bool_vars,n);
+    else if(!strcmp(key,"load_const_bool")) append(&bool_consts,n);
+    else if(!strcmp(key,"load_register")) append(&mutable_slots,n);
+    else if(!strcmp(key,"load_obligation")) append(&uninitialized,n);
+    else abort();
+    return 0;
+}
+static void load_global_slots(const Names *input,int shared) {
+    GlobalLoad q={.input=input,.shared=shared};
+    while(q.index<input->count) {
+        size_t remaining=input->count-q.index;
+        q.limit=q.index+(remaining>2048 ? 2048 : remaining);
+        SeedMachine machine={.context=&q,.host=global_load_host};
+        if(voiles_local_rules_entry(&machine) || q.index!=q.limit) abort();
+    }
+}
+#endif
 static void load_single_globals(void) {
+    /* 只在整次載入入口清空義務，不在每個分段清空。 */
     uninitialized.count=0;
+#ifdef VOILES_LOCAL_RULES
+    load_global_slots(&single_globals,0);
+#else
     for(size_t i=0;i<single_globals.count;i++) {
         Span n=single_globals.items[i];
         int mutable=contains(&single_mutable,n);
@@ -894,6 +940,15 @@ static void load_single_globals(void) {
         if(mutable && !declaration_in(&mutable_slots,n)) append(&mutable_slots,n);
         if(contains(&single_pending,n)) append(&uninitialized,n);
     }
+#endif
+}
+static void load_shared_slots(void) {
+#ifdef VOILES_LOCAL_RULES
+    load_global_slots(&shared_text,1);
+#else
+    for(size_t i=0;i<shared_text.count;i++)
+        append(&locals,reading_imported_entry && i<imported_text_count ? (Span){"",0} : shared_text.items[i]);
+#endif
 }
 static inline void single_decl_type(void) {
     if(!single_source_io || (!at("var") && !at("const"))) return;
@@ -984,8 +1039,7 @@ static inline void begin_function(void) {
         append(&parameter_types,param_type); expect(")");
         append(&locals,parameter); append(&unary_functions,n);
     }
-    for(size_t i=0;i<shared_text.count;i++)
-        append(&locals,reading_imported_entry && i<imported_text_count ? (Span){"",0} : shared_text.items[i]);
+    load_shared_slots();
     expect("->"); seed_returns_bool=take("bool");
     if(seed_returns_bool) {
         if(asynchronous) check_await(WAIT_RESULT,(Span){"bool",4});
