@@ -150,3 +150,13 @@ with tempfile.TemporaryDirectory() as directory:
     verify_signature(headers + ('fn main()->int{return helper64(n=40)+helper0(2)}',), True)
     verify_signature(headers + ('fn main()->int{return helper64(other=42)}',), False)
     verify_signature(headers + ('fn main()->int{return helper65(42)}',), False)
+
+
+    # 多形參跨過一般小表規模，具名反序仍依宣告位置傳入。
+    params = ','.join(f'p{i}:int' for i in range(65))
+    fn = f'fn wide({params})->int{{return p0+p64}}'
+    args = ','.join(f'p{i}={40 if i==0 else 2 if i==64 else 0}' for i in reversed(range(65)))
+    verify_signature((fn, 'fn main()->int{return wide(' + args + ')}'), True)
+    verify_signature(('fn main()->int{return wide(' + args + ')}', fn), True)
+    verify_signature((fn, 'fn main()->int{return wide(' + args.replace('p0=40','p1=40') + ')}'), False)
+    verify_signature((fn, 'fn main()->int{return wide(' + args.replace('p0=40','missing=40') + ')}'), False)

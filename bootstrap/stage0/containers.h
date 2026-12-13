@@ -143,7 +143,8 @@ static const char *const collection_types[]={
 };
 _Static_assert(sizeof collection_types/sizeof *collection_types==RECORD_LIST_BASE,"collection types");
 static int collection_type_kind(Span type) {
-    for(size_t i=0;i<record_count;i++) if(same(type,records[i].name)) return RECORD_LIST_BASE+(int)i;
+    SeedRecord *record=record_type(type);
+    if(record) return RECORD_LIST_BASE+(int)(record-records);
     for(int k=1;k<RECORD_LIST_BASE;k++) if(is(type,collection_types[k])) return k;
     return 0;
 }

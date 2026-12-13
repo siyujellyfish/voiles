@@ -656,11 +656,10 @@ static Names async_functions;
 #else
 static inline void checked_call(Span target,int boolean,int awaited,int qualified) {
     if(imported_count && !qualified) {
-        size_t slot=0;
-        while(slot<imported_aliases.count && !same(target,imported_aliases.items[slot])) ++slot;
-        if(slot<imported_aliases.count) target=imported_symbols.items[slot];
-        else for(size_t i=0;i<imported_count;i++)
-            if(same(functions.items[i],target)) error("不可直接呼叫未匯入的模組函式");
+        size_t slot=first_name_index(&imported_aliases,target);
+        if(slot!=SIZE_MAX) target=imported_symbols.items[slot];
+        else if(first_name_prefix(&functions,target,imported_count)!=SIZE_MAX)
+            error("不可直接呼叫未匯入的模組函式");
     }
     int reads_text=0;
     append(boolean ? &seed_bool_calls : &calls,target);
@@ -750,14 +749,12 @@ static inline void atom(void) {
         Span symbol=name();
         if(symbol.p[0]=='_') error("私有模組成員");
         if(at("(")) {
-            size_t i=0;
-            while(i<imported_count && !same(functions.items[i],symbol)) ++i;
-            if(i==imported_count || contains(&text_results,symbol)) error("需要模組整數函式");
+            size_t i=first_name_prefix(&functions,symbol,imported_count);
+            if(i==SIZE_MAX || contains(&text_results,symbol)) error("需要模組整數函式");
             checked_call(symbol,0,0,1);
         } else if(contains(&shared_text,symbol)) {
-            size_t id=0;
-            while(id<imported_text_count && !same(shared_text.items[id],symbol)) ++id;
-            if(id==imported_text_count) error("未知模組字串");
+            size_t id=first_name_prefix(&shared_text,symbol,imported_text_count);
+            if(id==SIZE_MAX) error("未知模組字串");
             text_byte_slot(id);
         } else {
             if(!contains(&shared_ints,symbol)) error("未知共享整數");
