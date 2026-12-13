@@ -433,7 +433,7 @@ static void text_binding(void) {
     } else if(!public_cli && take("read_utf8")) {
         expect("("); size_t id=text_id(name()); expect(")");
         fprintf(out,"read_text(local_%zu,SEED_SITE)",id);
-    } else if(at("\"") || at("f") || at("t")) {
+    } else if(at("\"") || ((at("f") || at("t")) && peek_word().p[1]=='"')) {
         int formatted=take("f");
         if(!formatted && take("t")) {
             if(mutable) value_failure("模板結果需要 const");
