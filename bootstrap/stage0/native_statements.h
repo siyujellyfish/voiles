@@ -561,7 +561,8 @@ typedef struct {
     Span optional, binding;
     int present, then_exits, else_exits;
     Names yes, no, then_pending;
-    size_t next_yes, next_no, next_alias;
+    size_t next_yes, next_no, next_alias, alias_limit;
+    int alias_mode;
 } BranchFrame;
 
 /* 兩臂從同一組借用出發。保留來源順序，合流時只取每個外層別名的第一個失效點。 */
@@ -593,6 +594,9 @@ static void merge_aliases(BranchFrame *b) {
 #endif
 
 static int flow_if(void);
+#ifdef VOILES_BRANCHES
+static void alias_pass(BranchFrame *b,int mode);
+#endif
 
 static int branch_action(BranchFrame *b,const char *key) {
     if(!strcmp(key,"then")) {
@@ -627,26 +631,29 @@ static int branch_action(BranchFrame *b,const char *key) {
     }
     if(!strcmp(key,"loop")) return loop_depth!=0;
 #ifdef VOILES_BRANCHES
-    if(!strcmp(key,"scan_aliases")) { b->next_alias=b->start; return 0; }
+    if(!strcmp(key,"alias_mode")) return b->alias_mode;
+    if(!strcmp(key,"keep_aliases")) { alias_pass(b,1); return 0; }
     if(!strcmp(key,"next_alias")) {
-        if(b->next_alias==invalid_aliases.count) return 0;
+        if(b->next_alias==b->alias_limit) return 0;
         ++b->next_alias;
         return 1;
     }
     if(!strcmp(key,"outer_alias")) return declaration_in(&locals,invalid_aliases.items[b->next_alias-1]);
     if(!strcmp(key,"save_alias")) { save_alias(b,b->next_alias-1); return 0; }
-    if(!strcmp(key,"scan_saved")) { b->next_alias=0; return 0; }
     if(!strcmp(key,"next_saved")) {
-        if(b->next_alias==b->count) return 0;
+        if(b->next_alias==b->alias_limit) return 0;
         ++b->next_alias;
         return 1;
     }
     if(!strcmp(key,"expired_alias")) return declaration_in(&invalid_aliases,b->changes[b->next_alias-1].alias);
     if(!strcmp(key,"apply_alias")) { apply_alias(b,b->next_alias-1); return 0; }
-    if(!strcmp(key,"release_aliases")) { free(b->changes); b->changes=NULL; return 0; }
 #endif
     if(!strcmp(key,"reset_aliases")) { invalid_aliases.count=b->start; return 0; }
     if(!strcmp(key,"merge")) {
+#ifdef VOILES_BRANCHES
+        alias_pass(b,2);
+        free(b->changes); b->changes=NULL;
+#endif
         fputs("} }\n",out);
         merge_pending(b->then_pending,b->then_exits,b->else_exits);
         return 0;
@@ -676,6 +683,19 @@ static int64_t branch_host(void *context,const char *op,const char *key) {
     if(!strcmp(op,"at")) return at(key);
     if(!strcmp(op,"branch_action")) return branch_action(context,key);
     abort();
+}
+/* 每個分段獨立計算自舉步數，與一般字串借用巡覽相同。 */
+static void alias_pass(BranchFrame *b,int mode) {
+    size_t end=mode==1 ? invalid_aliases.count : b->count;
+    b->next_alias=mode==1 ? b->start : 0;
+    b->alias_mode=mode;
+    while(b->next_alias<end) {
+        size_t remaining=end-b->next_alias;
+        b->alias_limit=b->next_alias+(remaining>8192 ? 8192 : remaining);
+        SeedMachine machine={.context=b,.host=branch_host};
+        if(voiles_branches_entry(&machine)!=0 || b->next_alias!=b->alias_limit) abort();
+    }
+    b->alias_mode=0;
 }
 static int parse_branches(BranchFrame *b) {
     SeedMachine machine={.context=b,.host=branch_host};
