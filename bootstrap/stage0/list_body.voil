@@ -1,0 +1,185 @@
+import host
+
+fn signature()->int{
+    if(host.buffer_fact("unsupported") != 0){return -1}
+    var status:int = host.expect("[") + host.expect("int") + host.expect("]") + host.buffer_step("register")
+    while(host.buffer_take(",") != 0){
+        status = status + host.buffer_step("fresh") + host.expect(":") + host.expect("bool") + host.buffer_step("flag")
+    }
+    status = status + host.expect(")") + host.expect("->") + host.expect("list") + host.expect("[")
+    if(host.buffer_fact("record") == 0){return -2}
+    status = status + host.expect("]")
+    while(host.buffer_fact("more_types") != 0){
+        if(host.buffer_fact("integer_field") == 0){return -3}
+    }
+    status = status + host.buffer_step("signature") + host.buffer_write("(SeedMachine *s, unsigned depth, SeedInts input")
+    while(host.buffer_fact("more_flags") != 0){
+        status = status + host.buffer_write(", _Bool b_") + host.buffer_step("emit_flag")
+    }
+    return status + host.buffer_line(") {") + host.buffer_line("seed_enter(s,depth);")
+}
+
+fn value()->int{
+    if(host.buffer_take("len") != 0){
+        var status:int = host.expect("(")
+        if(host.buffer_fact("input") == 0){return -4}
+        return status + host.expect(")") + host.buffer_write("input.count")
+    }
+    if(host.buffer_take("-") != 0){return host.buffer_write("-") + host.buffer_step("literal")}
+    return host.buffer_step("atom")
+}
+
+fn integer(declaration:int,mutable:int)->int{
+    var status:int = 0
+    if(declaration != 0){
+        status = host.buffer_step("declare")
+    }else{
+        if(host.buffer_fact("writable") == 0){return -5}
+        status = host.buffer_step("lookup")
+    }
+    status = status + host.expect("=") + host.buffer_write("{ int64_t value = ") + value()
+    if(status != 0){return status}
+    status = status + host.buffer_line(";")
+    while(host.buffer_take("*") != 0){
+        status = status + host.buffer_write("value = seed_mul(value,") + value()
+        if(status != 0){return status}
+        status = status + host.buffer_line(");")
+    }
+    while(host.at("+") != 0 or host.at("-") != 0){
+        if(host.buffer_take("-") != 0){
+            status = status + host.buffer_write("value = seed_sub(value,")
+        }else{
+            status = status + host.expect("+") + host.buffer_write("value = seed_add(value,")
+        }
+        status = status + value()
+        if(status != 0){return status}
+        status = status + host.buffer_line(");")
+    }
+    status = status + host.buffer_step("store")
+    if(declaration != 0){
+        status = status + host.buffer_step("local")
+        if(mutable != 0){status = status + host.buffer_step("writable")}
+    }
+    return status
+}
+
+fn append_record()->int{
+    var status:int = host.expect(".") + host.expect("append") + host.expect("(")
+    if(host.buffer_fact("element") == 0){return -6}
+    status = status + host.expect("(")
+    status = status + host.buffer_line("result.data=seed_reserve(result.data,&result.capacity,result.count,sizeof *result.data);")
+    var more:int = 1
+    while(more != 0){
+        if(host.buffer_fact("duplicate") != 0){return -7}
+        status = status + host.expect("=") + host.buffer_step("field") + value()
+        if(status != 0){return status}
+        status = status + host.buffer_line(";")
+        more = host.buffer_take(",")
+    }
+    if(host.buffer_fact("complete") == 0){return -8}
+    return status + host.expect(")") + host.expect(")") + host.buffer_line("++result.count;")
+}
+
+fn row()->int{
+    var status:int = host.buffer_step("check") + host.expect("=") + host.expect("f") + host.buffer_step("format")
+    var i:int = 0
+    while(i < 3){
+        if(i != 0 and host.buffer_fact("space") == 0){return -9}
+        status = status + host.buffer_write(",(long long)")
+        if(host.buffer_take("{") != 0){
+            status = status + host.buffer_step("read") + host.expect("}")
+        }else{
+            status = status + host.buffer_step("literal")
+        }
+        i = i + 1
+    }
+    status = status + host.buffer_step("newline") + host.expect("stdout") + host.expect("(")
+    if(host.buffer_fact("row") == 0){return -10}
+    return status + host.expect(")") + host.buffer_line(");")
+}
+
+fn result()->int{
+    if(host.buffer_fact("result") == 0){return -11}
+    var status:int = host.expect(".") + host.expect("move") + host.expect("(") + host.expect(")")
+    status = status + host.buffer_line("free(input.data);")
+    if(host.at("}") == 0){return -12}
+    return status + host.buffer_step("finish")
+}
+
+fn block(borrowing:int)->int{
+    var status:int = host.buffer_step("save") + host.buffer_line("{")
+    if(borrowing != 0){
+        if(host.buffer_fact("input") == 0){return -13}
+        status = status + host.expect("[") + host.buffer_step("index") + value()
+        if(status != 0){return status}
+        status = status + host.buffer_line(");") + host.expect("]") + host.expect("as")
+        status = status + host.buffer_step("fresh") + host.buffer_step("alias")
+    }
+    status = status + host.expect("{") + host.buffer_run("nested") + host.expect("}")
+    return status + host.buffer_line("}") + host.buffer_step("restore")
+}
+
+fn condition(looping:int)->int{
+    if(host.buffer_fact("depth") >= 192){return -14}
+    var status:int = host.expect("(")
+    if(looping != 0){status = status + host.buffer_line("for (;;) {")}
+    else{status = status + host.buffer_line("{")}
+    status = status + host.buffer_step("condition") + host.expect(")")
+    if(looping != 0){status = status + host.buffer_line("if (!(done || part)) break;")}
+    else{status = status + host.buffer_write("if (done || part) ")}
+    status = status + host.buffer_run("block")
+    if(looping == 0 and host.buffer_take("else") != 0){
+        status = status + host.buffer_write("else ")
+        if(host.buffer_take("if") != 0){status = status + host.buffer_run("else_if")}
+        else{status = status + host.buffer_run("block")}
+    }
+    return status + host.buffer_line("}")
+}
+
+fn statement()->int{
+    if(host.buffer_take("if") != 0){return condition(0)}
+    if(host.buffer_take("while") != 0){return condition(1)}
+    if(host.buffer_take("with") != 0){return block(1)}
+    if(host.buffer_fact("boolean") != 0){
+        var probe:int = host.buffer_step("mark")
+        if(host.buffer_take("var") != 0 or host.buffer_take("const") != 0){
+            probe = probe + host.buffer_step("fresh")
+        }
+        return probe + host.buffer_step("rewind") + host.buffer_step("boolean")
+    }
+    const mutable:int = host.buffer_take("var")
+    var declaration:int = mutable
+    if(mutable == 0){declaration = host.buffer_take("const")}
+    var status:int = host.buffer_step("name")
+    if(declaration != 0){
+        status = status + host.expect(":")
+        if(mutable == 0 and host.buffer_take("str") != 0){return status + row()}
+        if(host.buffer_take("list") != 0){
+            if(host.buffer_fact("depth") != 0 or mutable == 0 or host.buffer_fact("output") != 0){return -15}
+            status = status + host.buffer_step("check") + host.expect("[")
+            if(host.buffer_fact("element") == 0){return -16}
+            status = status + host.expect("]") + host.expect("=") + host.expect("[") + host.expect("]")
+            return status + host.buffer_step("output")
+        }
+        status = status + host.expect("int")
+    }else{
+        if(host.buffer_fact("target") != 0){return status + append_record()}
+    }
+    return status + integer(declaration,mutable)
+}
+
+fn main()->int{
+    if(host.buffer_fact("signature") != 0){return signature()}
+    if(host.buffer_fact("print") != 0){return row()}
+    if(host.buffer_fact("return") != 0){return result()}
+    if(host.buffer_fact("block") != 0){return block(0)}
+    if(host.buffer_fact("else_if") != 0){return condition(0)}
+    if(host.buffer_fact("statement") != 0){return statement()}
+    if(host.buffer_fact("depth") >= 192){return -17}
+    var status:int = 0
+    while(host.at("}") == 0 and host.at("return") == 0){
+        status = status + host.buffer_run("statement")
+    }
+    if(host.buffer_fact("depth") == 0 and host.at("return") == 0){return -18}
+    return status
+}

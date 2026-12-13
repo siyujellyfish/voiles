@@ -11,6 +11,9 @@ static void fresh_name(Span n) {
         error("重複區域名稱");
 }
 
+#ifdef VOILES_LIST_BODY
+#include "list_host.h"
+#else
 static void list_signature(Span fn,Span input) {
     if(rust || host_imported) error("清單函式需要獨立 C 模組");
     expect("["); expect("int"); expect("]");
@@ -215,3 +218,4 @@ static void list_result(void) {
     element=NULL;
     writable_ints.count=0;
 }
+#endif
