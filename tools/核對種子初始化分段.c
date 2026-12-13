@@ -1,0 +1,107 @@
+/* 直接驗證真實宿主與重建 voil 單元，不讓來源語句解析預算遮蔽集合邊界。 */
+#include <assert.h>
+#define main seed_unused_main
+#include "seed.c"
+#undef main
+
+enum { BOUNDARY=8192, LARGE=2*BOUNDARY+1 };
+static char spelling[LARGE][24];
+static Span entries[LARGE];
+
+static void expect_order(Names actual,const Span *expected,size_t count) {
+    assert(actual.count==count);
+    for(size_t i=0;i<count;i++) {
+        assert(actual.items[i].p==expected[i].p);
+        assert(actual.items[i].n==expected[i].n);
+    }
+}
+static void release_names(Names *table) {
+    free(table->items);
+    *table=(Names){0};
+}
+static void fill(Names *table,size_t count) {
+    for(size_t i=0;i<count;i++) append(table,entries[i]);
+}
+
+static void check_copy(size_t count) {
+    fill(&uninitialized,count);
+    Names snapshot=copy_pending();
+    expect_order(snapshot,entries,count);
+    if(count) {
+        assert(snapshot.items!=uninitialized.items);
+        mark_initialized(entries[count-1]);
+        expect_order(snapshot,entries,count);
+        expect_order(uninitialized,entries,count-1);
+    }
+    release_names(&snapshot);
+    release_names(&uninitialized);
+}
+
+static void check_commit(size_t index) {
+    fill(&uninitialized,LARGE);
+    mark_initialized(entries[index]);
+    assert(uninitialized.count==LARGE-1);
+    for(size_t i=0;i<LARGE-1;i++)
+        assert(uninitialized.items[i].p==entries[i==index ? LARGE-1 : i].p);
+    /* 已不存在的名稱不能再次移除任何項目。 */
+    mark_initialized(entries[index]);
+    assert(uninitialized.count==LARGE-1);
+    release_names(&uninitialized);
+}
+
+static void check_scope(void) {
+    Names entry={.items=entries,.count=LARGE,.capacity=LARGE};
+    Span expected[]={entries[0],entries[BOUNDARY-1],entries[BOUNDARY],
+                     entries[BOUNDARY+1],entries[LARGE-1]};
+    for(size_t i=0;i<sizeof expected/sizeof *expected;i++) append(&uninitialized,expected[i]);
+    Names remaining=pending_after_scope(&entry);
+    expect_order(remaining,expected,sizeof expected/sizeof *expected);
+    expect_order(uninitialized,expected,sizeof expected/sizeof *expected);
+    release_names(&remaining);
+    release_names(&uninitialized);
+}
+
+static void check_join(void) {
+    Names other={.items=entries,.count=BOUNDARY+1,.capacity=BOUNDARY+1};
+    Names output={0};
+    append(&output,entries[LARGE-1]);
+    /* 第一臂退出：僅第一次清除，第二段仍保留第一段的義務。 */
+    join_pending(&output,&other,0,1);
+    expect_order(output,entries,BOUNDARY+1);
+    /* 兩路皆可達：重複項不得再加入。 */
+    Span overlap[]={entries[BOUNDARY],entries[LARGE-1]};
+    Names second={.items=overlap,.count=2,.capacity=2};
+    join_pending(&output,&second,0,0);
+    assert(output.count==BOUNDARY+2);
+    assert(output.items[BOUNDARY+1].p==entries[LARGE-1].p);
+    /* 另一臂退出：不得引入其義務。 */
+    join_pending(&output,&other,1,0);
+    assert(output.count==BOUNDARY+2);
+    /* 空輸入仍須清除已退出的目前路徑。 */
+    Names empty={0};
+    join_pending(&output,&empty,0,1);
+    assert(output.count==0);
+    append(&output,entries[0]);
+    join_pending(&output,&other,1,1);
+    assert(output.count==0);
+    release_names(&output);
+}
+
+int main(void) {
+    file="pending-boundary";
+    source=cursor="";
+    for(size_t i=0;i<LARGE;i++) {
+        int length=snprintf(spelling[i],sizeof spelling[i],"pending_%zu",i);
+        assert(length>0 && (size_t)length<sizeof spelling[i]);
+        entries[i]=(Span){spelling[i],(size_t)length};
+    }
+    const size_t sizes[]={0,1,BOUNDARY-1,BOUNDARY,BOUNDARY+1,LARGE};
+    for(size_t i=0;i<sizeof sizes/sizeof *sizes;i++) check_copy(sizes[i]);
+    check_commit(BOUNDARY-1);
+    check_commit(BOUNDARY);
+    check_commit(BOUNDARY+1);
+    check_scope();
+    check_join();
+    puts("初始化分段邊界通過");
+    return 0;
+}

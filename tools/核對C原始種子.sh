@@ -551,6 +551,19 @@ env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子原生�
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子編譯流程.py" "$work/standalone-parser" "$work/seed/compiler"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子區域規則.py" "$work/standalone-parser" "$work/seed/compiler"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子持有權.py" "$work/standalone-parser" "$work/seed/compiler"
+
+# 以真正的初代宿主及 voil 重建單元驗證跨分段邊界。
+"$work/seed/compiler" emit-c "$src/local_rules.voil" > "$work/pending_rules.c"
+env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror \
+    -Dvoiles_seed_entry=voiles_local_rules_entry -I"$src" -c "$work/pending_rules.c" -o "$work/pending_rules.o"
+env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror -I"$src" \
+    "$root/tools/核對種子初始化分段.c" -o "$work/pending-original"
+env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror -DVOILES_LOCAL_RULES -I"$src" \
+    "$root/tools/核對種子初始化分段.c" "$work/pending_rules.o" -o "$work/pending-rebuilt"
+"$work/pending-original" > "$work/pending-original.out"
+"$work/pending-rebuilt" > "$work/pending-rebuilt.out"
+cmp "$work/pending-original.out" "$work/pending-rebuilt.out"
+
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子十進位常值.py" "$work/standalone-parser" "$work/seed/compiler" "$work/seed/lexer"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子模組格式.py" "$work/standalone-parser" "$work/seed/compiler"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子控制流程.py" "$work/standalone-parser" "$work/seed/compiler" "$work/seed/lexer"
