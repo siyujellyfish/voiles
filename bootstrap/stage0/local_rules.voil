@@ -33,7 +33,7 @@ fn pending_set()->int{
 fn lookup(kind:int)->int{
     if(kind == 4){
         while(host.local_fact("following") != 0){
-            if(host.local_fact("first_spelling") != 0){
+            if(host.local_fact("first_match") != 0){
                 if(host.local_fact("first_allowed") != 0){return 1}
             }
         }

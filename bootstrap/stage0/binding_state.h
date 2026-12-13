@@ -18,6 +18,7 @@ typedef struct {
     void *filter_context;
     NameReader reader;
     const void *data;
+    int identity;
 } BindingSearch;
 
 static int64_t binding_fact(void *context,const char *op,const char *key) {
@@ -34,7 +35,10 @@ static int64_t binding_fact(void *context,const char *op,const char *key) {
         ++q->next;
         return 1;
     }
-    if(!strcmp(key,"first_spelling")) return same(q->reader(q->data,q->next-1),q->target);
+    if(!strcmp(key,"first_match")) {
+        Span candidate=q->reader(q->data,q->next-1);
+        return q->identity ? candidate.p==q->target.p : same(candidate,q->target);
+    }
     if(!strcmp(key,"first_allowed")) return !q->filter || q->filter(q->next-1,q->filter_context);
     if(!strcmp(key,"spelling")) return same(q->table->items[q->next],q->target);
     if(!strcmp(key,"declaration")) return q->table->items[q->next].p==q->target.p;
@@ -61,10 +65,10 @@ static size_t binding_index(const Names *table,Span target,size_t limit,enum Loo
     return SIZE_MAX;
 }
 /* 工廠及匯入表沿用第一個相符名稱，而非區域宣告的最近名稱。 */
-static size_t first_name_scan(size_t limit,Span target,NameReader reader,const void *data,NameFilter filter,void *context) {
+static size_t first_match_scan(size_t limit,Span target,NameReader reader,const void *data,NameFilter filter,void *context,int identity) {
 #ifdef VOILES_LOCAL_RULES
     BindingSearch q={.target=target,.kind=BY_FIRST_NAME,.filter=filter,.filter_context=context,
-                     .reader=reader,.data=data};
+                     .reader=reader,.data=data,.identity=identity};
     while(q.next<limit) {
         size_t remaining=limit-q.next;
         q.floor=q.next+(remaining>8192 ? 8192 : remaining);
@@ -74,10 +78,18 @@ static size_t first_name_scan(size_t limit,Span target,NameReader reader,const v
         if(result!=0 || q.next!=q.floor) abort();
     }
 #else
-    for(size_t i=0;i<limit;i++)
-        if(same(reader(data,i),target) && (!filter || filter(i,context))) return i;
+    for(size_t i=0;i<limit;i++) {
+        Span candidate=reader(data,i);
+        if((identity ? candidate.p==target.p : same(candidate,target)) && (!filter || filter(i,context))) return i;
+    }
 #endif
     return SIZE_MAX;
+}
+static size_t first_name_scan(size_t limit,Span target,NameReader reader,const void *data,NameFilter filter,void *context) {
+    return first_match_scan(limit,target,reader,data,filter,context,0);
+}
+static size_t first_identity_scan(size_t limit,Span target,NameReader reader,const void *data) {
+    return first_match_scan(limit,target,reader,data,NULL,NULL,1);
 }
 static Span names_reader(const void *data,size_t i) {
     return ((const Names *)data)->items[i];
@@ -88,6 +100,10 @@ static size_t first_name_filtered(const Names *table,Span target,size_t limit,Na
 }
 static inline size_t first_name_index(const Names *table,Span target) {
     return first_name_filtered(table,target,table->count,NULL,NULL);
+}
+/* 只問名稱是否存在；仍採拼字而非來源身分，空表不啟動機器。 */
+static inline int contains(const Names *names,Span n) {
+    return first_name_index(names,n)!=SIZE_MAX;
 }
 static inline size_t first_name_prefix(const Names *table,Span target,size_t limit) {
     return first_name_filtered(table,target,limit,NULL,NULL);

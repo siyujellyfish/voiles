@@ -304,6 +304,43 @@ static void check_argument_mapping(void) {
     free(other);
 }
 
+/* 同拼字不代表同一宣告；部分初始化表須保留首筆來源身分。 */
+static void check_membership_and_partials(void) {
+    Names table={.items=entries,.count=LARGE,.capacity=LARGE};
+    Names empty={0};
+    assert(!contains(&empty,entries[0]));
+    assert(contains(&table,entries[BOUNDARY-1]));
+    assert(contains(&table,entries[BOUNDARY]));
+    assert(contains(&table,entries[LARGE-1]));
+    assert(!contains(&table,(Span){"absent",6}));
+    char duplicate[24];
+    memcpy(duplicate,entries[BOUNDARY].p,entries[BOUNDARY].n+1);
+    Span spelling_only={duplicate,entries[BOUNDARY].n};
+    assert(contains(&table,spelling_only));
+    assert(!partial_count && !pending_fields(entries[0]));
+    partials=calloc(LARGE,sizeof *partials);
+    assert(partials);
+    partial_count=LARGE;
+    for(size_t i=0;i<LARGE;i++) partials[i].owner=entries[i];
+    assert(!pending_fields(spelling_only));
+    assert(pending_fields(entries[BOUNDARY-1])==&partials[BOUNDARY-1].pending);
+    assert(pending_fields(entries[BOUNDARY])==&partials[BOUNDARY].pending);
+    assert(pending_fields(entries[LARGE-1])==&partials[LARGE-1].pending);
+    /* 原規則只比對來源指標；跨度長度與後續同身分項目不能改變結果。 */
+    Span shorter={entries[BOUNDARY].p,1};
+    partials[LARGE-1].owner=shorter;
+    assert(pending_fields(shorter)==&partials[BOUNDARY].pending);
+    assert(!pending_fields(entries[LARGE-1]));
+    append(&partials[BOUNDARY].pending,entries[0]);
+    assert(pending_fields(shorter)->count==1);
+    assert(!partials[LARGE-1].pending.count);
+    release_names(&partials[BOUNDARY].pending);
+    free(partials);
+    partials=NULL;
+    partial_count=0;
+    assert(!pending_fields(shorter));
+}
+
 static void check_scope(void) {
     Names entry={.items=entries,.count=LARGE,.capacity=LARGE};
     Span expected[]={entries[0],entries[BOUNDARY-1],entries[BOUNDARY],
@@ -364,6 +401,7 @@ int main(void) {
     check_graph_passes();
     check_signature_passes();
     check_argument_mapping();
+    check_membership_and_partials();
     check_scope();
     check_join();
     puts("初始化分段邊界通過");
