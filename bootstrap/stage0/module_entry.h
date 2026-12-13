@@ -1,6 +1,52 @@
 /* A single sibling module stays alive until all source spans are released. */
 static char *module_data, *module_path;
 
+#ifdef VOILES_SHARED_DECLARATIONS
+#include "seed_runtime.h"
+extern int64_t voiles_shared_declarations_entry(SeedMachine *);
+typedef struct { int strings; const char *saved; Span n; int64_t value; } SharedDecl;
+static int64_t shared_host(void *context,const char *op,const char *key) {
+    SharedDecl *d=context;
+    if(!strcmp(op,"at")) return at(key);
+    if(!strcmp(op,"shared_take")) return take(key);
+    if(!strcmp(op,"expect")) { expect(key); return 0; }
+    if(strcmp(op,"shared_step")) abort();
+    if(!strcmp(key,"strings")) return d->strings;
+    if(!strcmp(key,"save")) d->saved=cursor;
+    else if(!strcmp(key,"restore")) cursor=d->saved;
+    else if(!strcmp(key,"name")) d->n=name();
+    else if(!strcmp(key,"known_int")) return contains(&shared_ints,d->n);
+    else if(!strcmp(key,"known_str")) return contains(&shared_text,d->n);
+    else if(!strcmp(key,"value")) {
+        d->value=case_integer(1);
+        fputs("static int64_t shared_",out);
+        write_span(d->n);
+    } else if(!strcmp(key,"minimum")) return d->value==INT64_MIN;
+    else if(!strcmp(key,"emit_min")) fputs("=INT64_MIN;\n",out);
+    else if(!strcmp(key,"emit_value")) fprintf(out,"=INT64_C(%" PRId64 ");\n",d->value);
+    else if(!strcmp(key,"bind_int")) append(&shared_ints,d->n);
+    else if(!strcmp(key,"text")) uses_text=1;
+    else if(!strcmp(key,"initializer")) {
+        size_t id=shared_text.count;
+        fprintf(out,"static Text *local_%zu;\nstatic void init_%zu(void) {local_%zu=",id,id,id);
+    } else if(!strcmp(key,"literal")) { text_literal(0); fputs(";}\n",out); }
+    else if(!strcmp(key,"bind_str")) append(&shared_text,d->n);
+    else if(!strcmp(key,"local")) append(&text_locals,d->n);
+    else if(!strcmp(key,"mutable")) append(&mutable_slots,d->n);
+    else abort();
+    return 0;
+}
+static void shared_declarations(int strings) {
+    SharedDecl frame={.strings=strings};
+    SeedMachine machine={.context=&frame,.host=shared_host};
+    int result=(int)voiles_shared_declarations_entry(&machine);
+    if(result==-1) error("重複共享整數");
+    if(result==-2) error("重複共享字串");
+    if(result) abort();
+}
+static void read_shared_integers(void) { shared_declarations(0); }
+static void read_shared_text(void) { shared_declarations(1); }
+#else
 static void read_shared_integers(void) {
     while(at("share")) {
         const char *saved=cursor;
@@ -31,6 +77,8 @@ static void read_shared_text(void) {
     }
 }
 
+#endif
+
 static void entry_reference(Span expected) {
     if(!same(name(),expected)) error("名稱或型別不符");
 }
@@ -42,6 +90,106 @@ static Span entry_binding(void) {
     return n;
 }
 
+#ifdef VOILES_MODULE_ENTRY
+#include "seed_runtime.h"
+extern int64_t voiles_module_entry_entry(SeedMachine *);
+typedef struct {
+    Span module, binding, bytes, fn, index, alias, field;
+    SeedRecord *record;
+    uint64_t argument;
+    size_t function, flag;
+} ListEntry;
+
+static int entry_fact(ListEntry *e,const char *key) {
+    if(!strcmp(key,"flag")) return at_bool_binding();
+    if(!strcmp(key,"duplicate_list")) return same(e->binding,e->bytes);
+    if(!strcmp(key,"record")) {
+        e->record=record_type(name());
+        return e->record && e->record->name.p[0]!='_';
+    }
+    if(!strcmp(key,"function")) {
+        e->fn=name();
+        while(e->function<list_functions.count && !same(e->fn,list_functions.items[e->function]))
+            ++e->function;
+        return e->function<list_functions.count && e->fn.p[0]!='_';
+    }
+    if(!strcmp(key,"matches")) return same(list_results.items[e->function],e->record->name);
+    if(!strcmp(key,"more")) return e->flag<list_flags[e->function];
+    if(!strcmp(key,"duplicate_alias")) return same(e->binding,e->alias);
+    if(!strcmp(key,"string")) return take("str");
+    if(!strcmp(key,"private_field")) { e->field=name(); return e->field.p[0]=='_'; }
+    abort();
+}
+
+static int64_t entry_host(void *context,const char *op,const char *key) {
+    ListEntry *e=context;
+    if(!strcmp(op,"at_end")) return at_end();
+    if(!strcmp(op,"entry_fact")) return entry_fact(e,key);
+    if(!strcmp(op,"expect")) { expect(key); return 0; }
+    if(!strcmp(op,"entry_line")) { fprintf(out,"%s\n",key); return 0; }
+    if(!strcmp(op,"entry_ref")) {
+        if(!strcmp(key,"module")) entry_reference(e->module);
+        else if(!strcmp(key,"bytes")) entry_reference(e->bytes);
+        else if(!strcmp(key,"path") || !strcmp(key,"result")) entry_reference(output_name);
+        else if(!strcmp(key,"index")) entry_reference(e->index);
+        else if(!strcmp(key,"alias")) entry_reference(e->alias);
+        else abort();
+        return 0;
+    }
+    if(strcmp(op,"entry_step")) abort();
+    if(!strcmp(key,"binding")) e->binding=entry_binding();
+    else if(!strcmp(key,"argument")) e->argument=unsigned_literal();
+    else if(!strcmp(key,"path")) {
+        fprintf(out,"if ((uint64_t)(argc-1)<=UINT64_C(%" PRIu64 ")) { fputs(\"缺少引數\\n\",stderr); return 1; }\n",e->argument);
+        output_name=e->binding;
+    } else if(!strcmp(key,"comparison")) {
+        const char *comparison=read_comparison();
+        fputs("_Bool b_",out);
+        write_span(e->binding);
+        fprintf(out," = (argc-1) %s ",comparison);
+    } else if(!strcmp(key,"integer")) integer_literal();
+    else if(!strcmp(key,"bind_flag")) append(&bool_consts,e->binding);
+    else if(!strcmp(key,"bytes")) e->bytes=e->binding;
+    else if(!strcmp(key,"read"))
+        fprintf(out,"SeedInts bytes=seed_read_bytes(argv[UINT64_C(%" PRIu64 ")+1]);\n",e->argument);
+    else if(!strcmp(key,"call")) {
+        fprintf(out,"SeedList%zu items = v_",(size_t)(e->record-records));
+        write_span(e->fn);
+        fputs("(&machine,0,bytes",out);
+    } else if(!strcmp(key,"comma")) { ++e->flag; fputs(",",out); }
+    else if(!strcmp(key,"boolean")) emit_bool_value();
+    else if(!strcmp(key,"result")) output_name=e->binding;
+    else if(!strcmp(key,"if")) fputs("if (",out);
+    else if(!strcmp(key,"index")) {
+        e->index=name();
+        fresh_name(e->index);
+        append(&locals,e->index);
+    } else if(!strcmp(key,"alias")) { e->alias=name(); fresh_name(e->alias); }
+    else if(!strcmp(key,"row")) print_row(e->binding);
+    else if(!strcmp(key,"field")) {
+        fprintf(out,"int64_t local_%zu=items.data[local_0].f%zu;\n",
+                locals.count,field_index(e->record,e->field));
+        append(&locals,e->binding);
+    } else if(!strcmp(key,"return")) fputs("return seed_result(",out);
+    else abort();
+    return 0;
+}
+
+static void entry_main(Span module) {
+    input_name=module;
+    output_name=(Span){0};
+    locals.count=0;
+    ListEntry frame={.module=module};
+    SeedMachine machine={.context=&frame,.host=entry_host};
+    static const char *const errors[]={
+        NULL,"重複清單名稱","未知或私有結構","未知或私有清單函式","清單返回型別不符",
+        "重複借用名稱","私有欄位","入口後有多餘宣告"
+    };
+    int result=(int)voiles_module_entry_entry(&machine);
+    if(result>0 || result<=-(int)(sizeof errors/sizeof *errors)) abort();
+    if(result) error(errors[-result]);
+}
+#else
 static void entry_flags(void) {
     while(at_bool_binding()) {
         expect("const");
@@ -147,6 +295,8 @@ static void entry_main(Span module) {
     expect("}");
     if(!at_end()) error("入口後有多餘宣告");
 }
+
+#endif
 
 #ifdef VOILES_MODULE_RULES
 #include "seed_runtime.h"

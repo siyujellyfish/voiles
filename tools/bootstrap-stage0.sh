@@ -58,6 +58,8 @@ units='
     await_rules:AWAIT_RULES
     method_lookup:METHOD_LOOKUP
     imports:IMPORTS
+    shared_declarations:SHARED_DECLARATIONS
+    module_entry:MODULE_ENTRY
     method_body:METHOD_BODY
     loops:LOOPS
     branches:BRANCHES

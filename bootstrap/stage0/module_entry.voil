@@ -1,0 +1,74 @@
+import host
+
+fn flags()->int{
+    var status:int = 0
+    while(host.entry_fact("flag") != 0){
+        status = status + host.expect("const") + host.entry_step("binding")
+        status = status + host.expect("bool") + host.expect("=") + host.expect("argc")
+        status = status + host.expect("(") + host.expect(")")
+        status = status + host.entry_step("comparison") + host.entry_step("integer")
+        status = status + host.entry_line(";") + host.entry_step("bind_flag")
+    }
+    return status
+}
+
+fn list_call()->int{
+    var status:int = host.expect("list") + host.expect("[") + host.entry_ref("module") + host.expect(".")
+    if(host.entry_fact("record") == 0){return -2}
+    status = status + host.expect("]") + host.expect("=") + host.entry_ref("module") + host.expect(".")
+    if(host.entry_fact("function") == 0){return -3}
+    if(host.entry_fact("matches") == 0){return -4}
+    status = status + host.expect("(") + host.entry_ref("bytes") + host.expect(".")
+    status = status + host.expect("move") + host.expect("(") + host.expect(")")
+    status = status + host.entry_step("call")
+    while(host.entry_fact("more") != 0){
+        status = status + host.expect(",") + host.entry_step("comma") + host.entry_step("boolean")
+    }
+    return status + host.expect(")") + host.entry_line(");")
+}
+
+fn rows()->int{
+    var status:int = host.expect("if") + host.expect("(") + host.entry_step("if") + host.entry_step("boolean")
+    status = status + host.expect(")") + host.expect("{") + host.expect("for") + host.entry_step("index")
+    status = status + host.expect("in") + host.expect("0") + host.expect("..") + host.expect("len")
+    status = status + host.expect("(") + host.entry_ref("result") + host.expect(")") + host.expect("{")
+    status = status + host.expect("with") + host.entry_ref("result") + host.expect("[") + host.entry_ref("index")
+    status = status + host.expect("]") + host.expect("as") + host.entry_step("alias") + host.expect("{")
+    status = status + host.entry_line(") { for (size_t local_0=0; local_0<items.count; ++local_0) {")
+    var reading:int = 1
+    while(reading != 0){
+        status = status + host.expect("const") + host.entry_step("binding")
+        if(host.entry_fact("duplicate_alias") != 0){return -5}
+        if(host.entry_fact("string") != 0){
+            status = status + host.entry_step("row")
+            reading = 0
+        }else{
+            status = status + host.expect("int") + host.expect("=") + host.entry_ref("alias") + host.expect(".")
+            if(host.entry_fact("private_field") != 0){return -6}
+            status = status + host.entry_step("field")
+        }
+    }
+    return status + host.expect("}") + host.expect("}") + host.expect("}") + host.entry_line("} }")
+}
+
+fn main()->int{
+    var status:int = host.expect("fn") + host.expect("main") + host.expect("(") + host.expect(")")
+    status = status + host.expect("->") + host.expect("int") + host.expect("{")
+    status = status + host.expect("const") + host.entry_step("binding") + host.expect("str") + host.expect("=")
+    status = status + host.expect("arg") + host.expect("(") + host.entry_step("argument") + host.expect(")")
+    status = status + host.entry_line("int main(int argc,char **argv) {") + host.entry_line("SeedMachine machine={0};")
+    status = status + host.entry_step("path") + flags()
+    status = status + host.expect("const") + host.entry_step("binding") + host.entry_step("bytes")
+    status = status + host.expect("list") + host.expect("[") + host.expect("int") + host.expect("]") + host.expect("=")
+    status = status + host.expect("read_bytes") + host.expect("(") + host.entry_ref("path") + host.expect(")")
+    status = status + host.entry_step("read") + host.expect("var") + host.entry_step("binding")
+    if(host.entry_fact("duplicate_list") != 0){return -1}
+    status = status + list_call()
+    if(status != 0){return status}
+    status = status + host.entry_step("result") + rows()
+    if(status != 0){return status}
+    status = status + host.expect("return") + host.entry_line("free(items.data);") + host.entry_step("return")
+    status = status + host.entry_step("integer") + host.entry_line(");") + host.entry_line("}") + host.expect("}")
+    if(host.at_end() == 0){return -7}
+    return status
+}
