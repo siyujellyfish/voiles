@@ -1,0 +1,44 @@
+import host
+
+fn fields()->int{
+    var status:int = host.c_part("typedef struct {")
+    if(host.layout("empty") != 0){status = status + host.c_part(" unsigned char empty;")}
+    while(host.layout("next") != 0){
+        if(host.layout("text") != 0){
+            status = status + host.c_part(" Text *f")
+        }else{
+            status = status + host.c_part(" int64_t f")
+        }
+        status = status + host.layout("field") + host.c_part(";")
+    }
+    return status + host.c_part(" } SeedRecord") + host.layout("id") + host.c_line(";")
+}
+
+fn cleanup()->int{
+    var status:int = host.c_part("static inline void drop_") + host.layout("id")
+    status = status + host.c_part("(SeedRecord") + host.layout("id") + host.c_part(" *r){")
+    while(host.layout("next") != 0){
+        if(host.layout("text") != 0){
+            status = status + host.c_part("release(&r->f") + host.layout("field") + host.c_part(");")
+        }
+    }
+    return status + host.c_line("}")
+}
+
+fn transfer()->int{
+    var status:int = host.c_part("static inline SeedRecord") + host.layout("id")
+    status = status + host.c_part(" move_") + host.layout("id")
+    status = status + host.c_part("(SeedRecord") + host.layout("id")
+    status = status + host.c_part(" *r){ SeedRecord") + host.layout("id")
+    status = status + host.c_part(" v=*r; *r=(SeedRecord") + host.layout("id")
+    return status + host.c_line("){0}; return v; }")
+}
+
+fn main()->int{
+    var status:int = fields()
+    if(host.layout("owns_text") != 0){status = status + cleanup()}
+    status = status + transfer()
+    status = status + host.c_part("typedef struct { SeedRecord") + host.layout("id")
+    status = status + host.c_part(" *data; size_t count, capacity; } SeedList") + host.layout("id")
+    return status + host.c_line(";")
+}
