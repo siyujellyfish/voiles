@@ -100,6 +100,15 @@ static void record_write(size_t id) {
 #endif
 }
 
+static void track_partial(Span n,Names pending) {
+    Partial *next=realloc(partials,(partial_count+1)*sizeof *next);
+    if(!next) error("記憶體不足");
+    partials=next;
+    partials[partial_count++]=(Partial){n,pending};
+}
+#ifdef VOILES_RECORD_BINDING
+#include "record_binding.h"
+#else
 static void record_binding(void) {
     diagnostic.role=VALUE_RECORD;
     int mutable=take("var");
@@ -142,10 +151,7 @@ static void record_binding(void) {
                                    .supplied=&supplied,.pending=&pending});
         free(supplied.items);
         if(pending.count) {
-            Partial *next=realloc(partials,(partial_count+1)*sizeof *next);
-            if(!next) error("記憶體不足");
-            partials=next;
-            partials[partial_count++]=(Partial){n,pending};
+            track_partial(n,pending);
         }
     } else if(factory(init)==r) {
         expect("("); expect(")");
@@ -201,4 +207,5 @@ static void append_record(size_t id,int kind) {
     }
     fprintf(out,"add_item(local_%zu,NULL,move_node(&item),SEED_SITE); }\n",id);
 }
+#endif
 #include "record_methods.h"
