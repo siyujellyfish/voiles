@@ -50,6 +50,7 @@ units='
     flow:FLOW
     record_rules:RECORD_RULES
     record_fields:RECORD_FIELDS
+    record_binding:RECORD_BINDING
     ownership:OWNERSHIP
     decimal_literal:DECIMAL_LITERAL
     interpolation:INTERPOLATION

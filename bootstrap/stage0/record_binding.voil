@@ -1,0 +1,74 @@
+import host
+
+fn from_local()->int{
+    var status:int = host.instance_step("lookup")
+    if(host.instance_fact("same") == 0){return -4}
+    status = status + host.instance_step("live") + host.instance_step("complete")
+    status = status + host.instance_step("assign")
+    if(host.instance_take(".") != 0){
+        status = status + host.expect("move") + host.expect("(") + host.expect(")")
+        status = status + host.instance_step("move")
+    }else{
+        if(host.instance_fact("text") != 0){return -5}
+        status = status + host.instance_step("copy")
+    }
+    return status + host.instance_write(";\n")
+}
+
+fn binding()->int{
+    const mutable:int = host.instance_take("var")
+    var status:int = 0
+    if(mutable == 0){status = host.expect("const")}
+    status = status + host.instance_step("name") + host.expect(":")
+    if(host.instance_fact("fresh") == 0){return -1}
+    status = status + host.instance_step("type")
+    if(host.instance_fact("known") == 0){return -2}
+    status = status + host.expect("=") + host.instance_step("init")
+    if(host.instance_fact("constructor") != 0 and host.at("(") != 0){
+        if(host.instance_fact("shadowed") != 0){return -3}
+    }else{
+        status = status + host.instance_step("rewind")
+    }
+    if(host.instance_fact("text") != 0){status = status + host.instance_step("cleanup")}
+    status = status + host.instance_step("declare")
+    if(host.instance_fact("matches") != 0){
+        status = status + host.instance_step("arguments")
+        if(mutable != 0){status = status + host.instance_step("mutable_constructor")}
+        else{status = status + host.instance_step("constant_constructor")}
+        if(host.instance_fact("partial") != 0){status = status + host.instance_step("track")}
+    }else if(host.instance_fact("factory") != 0){
+        status = status + host.expect("(") + host.expect(")") + host.instance_step("factory")
+    }else{
+        status = status + from_local()
+        if(status != 0){return status}
+    }
+    if(mutable != 0){status = status + host.instance_step("mutable")}
+    return status + host.instance_step("local") + host.instance_step("bind")
+}
+
+fn append_item()->int{
+    var status:int = 0
+    if(host.instance_fact("imported") != 0){
+        if(host.instance_fact("module") == 0){return -6}
+        status = host.expect(".")
+    }
+    if(host.instance_fact("element") == 0){return -7}
+    status = status + host.instance_write("{ ") + host.instance_step("declare")
+    status = status + host.instance_step("arguments") + host.instance_step("validate_item")
+    status = status + host.instance_write("AUTO_NODE item=node(RECORD,0,SEED_SITE);\n")
+    while(host.instance_fact("more") != 0){
+        if(host.instance_fact("bool") != 0){
+            status = status + host.instance_step("BOOLEAN")
+        }else if(host.instance_fact("float") != 0){
+            status = status + host.instance_step("DECIMAL")
+        }else{
+            status = status + host.instance_step("INTEGER")
+        }
+    }
+    return status + host.instance_step("append")
+}
+
+fn main()->int{
+    if(host.instance_fact("list") != 0){return append_item()}
+    return binding()
+}

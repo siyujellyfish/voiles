@@ -135,6 +135,36 @@ cases.extend([
 ])
 
 
+# 結構值的複製、移交、工廠回傳及清單元素。
+owned = 'struct Owned{var s:str="*"}\n'
+make_cell = 'fn make()->Cell{var v:Cell=Cell(n=40)\nreturn v.move()}\n'
+make_owned = owned + 'fn make()->Owned{var v:Owned=Owned()\nreturn v.move()}\n'
+mixed = 'struct Mixed{var n:int\nvar flag:bool\nvar d:float=4.2}\n'
+mixed_rows = 'var xs:list[Mixed]=[]\nxs.append(Mixed(flag=true,n=42))\n'
+cases.extend([
+    ('var a:Cell=Cell(n=40)\nvar b:Cell=a\nb.n=1\nreturn a.read()', True),
+    ('const a:Cell=Cell(n=40)\nconst b:Cell=a\nreturn b.read()', True),
+    ('var a:Cell=Cell(n=40)\nvar b:Cell=a.move()\nreturn b.read()', True),
+    ('var a:Cell=Cell(n=40)\nvar b:Cell=a.move()\nvar c:Cell=a\nreturn 0', False),
+    ('var a:Cell=Cell()\nvar b:Cell=a\nreturn 0', False),
+    ('var a:Cell=Cell()\nvar b:Cell=a.move()\nreturn 0', False),
+    ('var a:Cell=Cell(n=40)\nvar b:Cell=a.move(1)\nreturn 0', False),
+    ('var a:Cell=Cell(n=40)\nvar b:Cell=a.other()\nreturn 0', False),
+    ('var a:Cell=Cell(n=40)\nvar a:Cell=Cell(n=42)\nreturn 0', False),
+    ('var Cell:int=0\nvar a:Cell=Cell(n=42)\nreturn 0', False),
+    ('var a:Owned=Owned()\nvar b:Owned=a\nreturn 0', False, owned),
+    ('var a:Owned=Owned()\nvar b:Owned=a.move()\nreturn b.s[0][0]', True, owned),
+    ('var a:Owned=Owned()\nvar b:Cell=a.move()\nreturn 0', False, owned),
+    ('var a:Cell=make()\nreturn a.read()', True, make_cell),
+    ('var a:Cell=make(1)\nreturn 0', False, make_cell),
+    ('var a:Owned=make()\nreturn a.s[0][0]', True, make_owned),
+    (mixed_rows + 'with xs[0] as v {if(v.flag){return v.n}else{return 0}}', True, mixed),
+    (mixed_rows + 'with xs[0] as v {if(v.d!=4.2){return 0}else{return v.n}}', True, mixed),
+    ('var xs:list[Mixed]=[]\nxs.append(Cell(n=1))\nreturn 0', False, mixed),
+    ('var xs:list[Mixed]=[]\nxs.append(Mixed(flag=true))\nreturn 0', False, mixed),
+])
+
+
 def invoke(compiler, mode, path):
     result = subprocess.run([compiler, mode, path], capture_output=True, encoding='utf-8', timeout=20)
     return result.returncode, result.stdout, result.stderr

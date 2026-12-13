@@ -119,3 +119,14 @@ with tempfile.TemporaryDirectory() as directory:
     for depth in [191, 192]:
         body = 'if(flag){' * depth + '}' * depth
         compare(path, prefix + body + suffix, depth == 191, '' if depth == 191 else '區塊過深')
+
+    path.with_name('lib.voil').write_text('struct Box{var n:int}\nfn f()->int{return 1}\n', encoding='utf-8')
+    qualified = 'import lib\nfn main()->int{\n'
+    named = 'import Box from lib as B\nfn main()->int{\n'
+    compare(path, named + 'var a:B=B(n=42)\nvar b:B=a.move()\nreturn b.n\n}', True)
+    compare(path, qualified + 'var a:lib.Box=lib.Box(n=42)\nvar b:lib.Box=a\nreturn b.n\n}', True)
+    entries = qualified + 'var xs:list[lib.Box]=[]\nxs.append('
+    tail = '(n=42))\nwith xs[0] as v{return v.n}\n}'
+    compare(path, entries + 'lib.Box' + tail, True)
+    compare(path, entries + 'Box' + tail, False, '匯入結構需要模組名稱')
+    compare(path, entries + 'lib.Other' + tail, False, '結構元素型別不符')
