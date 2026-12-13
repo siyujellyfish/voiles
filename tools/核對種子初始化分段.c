@@ -132,6 +132,9 @@ static void check_structured_names(void) {
     records[0].fields=(Names){.items=entries,.count=LARGE,.capacity=LARGE};
     assert(field_index(&records[0],entries[BOUNDARY])==BOUNDARY);
     assert(field_index(&records[0],entries[LARGE-1])==LARGE-1);
+    assert(collection_type_kind(entries[BOUNDARY])==RECORD_LIST_BASE+BOUNDARY);
+    assert(collection_type_kind(entries[LARGE-1])==0);
+    assert(collection_type_kind((Span){"list[int]",9})==1);
     free(signatures);
     free(records);
     signatures=NULL;
@@ -271,6 +274,36 @@ static void check_signature_passes(void) {
     release_names(&functions);
 }
 
+/* 驗證真實具名解析與槽位提交；每次呼叫保有獨立 given 表。 */
+static void check_argument_mapping(void) {
+    SeedSignature sig={.names={.items=entries,.count=LARGE,.capacity=LARGE}};
+    unsigned char *given=calloc(LARGE,1), *other=calloc(LARGE,1);
+    assert(given && other);
+    ArgumentOrder order={.signature=&sig,.given=given};
+    ArgumentOrder nested={.signature=&sig,.given=other};
+    const char *saved_source=source,*saved_cursor=cursor;
+    source=cursor="42";
+    assert(argument_slot(&order,0)==0 && !order.named && given[0]);
+    const size_t slots[]={LARGE-1,BOUNDARY,BOUNDARY-1,BOUNDARY+1};
+    for(size_t k=0;k<sizeof slots/sizeof *slots;k++) {
+        size_t slot=slots[k];
+        char input[48];
+        int length=snprintf(input,sizeof input,"%s=42",spelling[slot]);
+        assert(length>0 && (size_t)length<sizeof input);
+        source=cursor=input;
+        assert(argument_slot(&order,k+1)==slot);
+        assert(order.named && given[slot] && !strcmp(cursor,"42"));
+        assert(!other[slot]);
+        source=cursor=input;
+        assert(argument_slot(&nested,k)==slot && other[slot]);
+    }
+    assert(!given[1] && !other[0]);
+    source=saved_source;
+    cursor=saved_cursor;
+    free(given);
+    free(other);
+}
+
 static void check_scope(void) {
     Names entry={.items=entries,.count=LARGE,.capacity=LARGE};
     Span expected[]={entries[0],entries[BOUNDARY-1],entries[BOUNDARY],
@@ -330,6 +363,7 @@ int main(void) {
     check_method_boundaries();
     check_graph_passes();
     check_signature_passes();
+    check_argument_mapping();
     check_scope();
     check_join();
     puts("初始化分段邊界通過");

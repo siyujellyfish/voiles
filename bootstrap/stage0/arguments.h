@@ -512,9 +512,9 @@ static size_t argument_slot(ArgumentOrder *order,size_t position) {
     order->labeled=label.n!=0;
     order->slot=position;
     if(order->labeled) {
-        size_t slot=0;
-        while(slot<names->count && !same(names->items[slot],label)) ++slot;
-        order->slot=slot;
+        size_t slot=first_name_index(names,label);
+        /* 保留既有未命中哨兵，具名順序及重複檢查不受搜尋介面影響。 */
+        order->slot=slot==SIZE_MAX ? names->count : slot;
     }
 #ifdef VOILES_SIGNATURES
     SeedMachine machine={.context=order,.host=argument_fact};
@@ -681,9 +681,8 @@ static void collection_call(int kind) {
     int qualified=qualified_module.n && same(target,qualified_module) && take(".");
     if(qualified) {
         target=name();
-        size_t i=0;
-        while(i<imported_count && !same(functions.items[i],target)) ++i;
-        if(target.p[0]=='_' || i==imported_count) error("未知或私有清單函式");
+        size_t i=first_name_prefix(&functions,target,imported_count);
+        if(target.p[0]=='_' || i==SIZE_MAX) error("未知或私有清單函式");
     }
     SeedSignature *sig=signature_of(target);
     if(!sig || collection_type_kind(sig->result)!=kind || (imported_count && !qualified))
