@@ -117,7 +117,9 @@ static void append_element(void) {
 
 static void print_row(Span row) {
     fresh_name(row);
-    expect("="); expect("f"); expect("\"");
+    expect("="); expect("f");
+    StringToken frame=begin_string_token();
+    expect("\"");
     fputs("printf(\"%lld %lld %lld\\n\"",out);
     for(int i=0;i<3;i++) {
         if(i && *cursor!=' ') error("需要空白分隔");
@@ -126,7 +128,9 @@ static void print_row(Span row) {
         if(take("{")) { local_value(name()); expect("}"); }
         else integer_literal();
     }
-    expect("\\n\""); expect("stdout"); expect("(");
+    expect("\\n\"");
+    end_string_token(frame);
+    expect("stdout"); expect("(");
     if(!same(name(),row)) error("需要輸出剛建立的字串");
     expect(")");
     fputs(");\n",out);

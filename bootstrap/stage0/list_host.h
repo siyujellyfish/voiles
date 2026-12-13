@@ -7,6 +7,7 @@ typedef struct {
     unsigned depth;
     Span n, input, field;
     Names fields;
+    StringToken format;
     size_t type, flag, id, ints, vars, constants, writable;
 } BufferFrame;
 static void run_buffer(BufferFrame frame);
@@ -77,10 +78,14 @@ static void buffer_step(BufferFrame *f,const char *key) {
         fprintf(out,"result.data[result.count].f%zu = ",field_index(element,f->field));
     else if(!strcmp(key,"check")) fresh_name(f->n);
     else if(!strcmp(key,"format")) {
+        f->format=begin_string_token();
         expect("\"");
         fputs("printf(\"%lld %lld %lld\\n\"",out);
     } else if(!strcmp(key,"read")) local_value(name());
-    else if(!strcmp(key,"newline")) expect("\\n\"");
+    else if(!strcmp(key,"newline")) {
+        expect("\\n\"");
+        end_string_token(f->format);
+    }
     else if(!strcmp(key,"finish")) { element=NULL; writable_ints.count=0; }
     else if(!strcmp(key,"save")) {
         f->ints=locals.count;

@@ -335,15 +335,24 @@ static void register_text_alias(Span n,size_t id) {
 #ifdef VOILES_TEXT_EXPRESSION
 #include "text_expression.h"
 #endif
-static void text_literal(int formatted) {
-    /* 精簡記號包含整段字串。只在已驗證的跨度內按位元組處理跳脫和插值。 */
-    SeedToken *outer=tokens;
-    const char *end=NULL;
-    if(outer && current_token()->kind==4) {
+/* 精簡記號保存整段字串。插值與掃描器輸出格式共用邊界檢查。 */
+typedef struct { SeedToken *outer; const char *end; } StringToken;
+static StringToken begin_string_token(void) {
+    StringToken frame={.outer=tokens};
+    if(tokens && current_token()->kind==4) {
         space();
-        end=source+current_token()->end;
+        frame.end=source+current_token()->end;
         tokens=NULL;
     }
+    return frame;
+}
+static void end_string_token(StringToken frame) {
+    if(frame.end && cursor!=frame.end) error("字串記號跨度不符");
+    tokens=frame.outer;
+}
+
+static void text_literal(int formatted) {
+    StringToken frame=begin_string_token();
 #ifdef VOILES_TEXT_EXPRESSION
     run_string((StringFrame){.mode=STRING_LITERAL,.formatted=formatted});
 #else
@@ -363,8 +372,7 @@ static void text_literal(int formatted) {
     }
     expect("\"");
 #endif
-    if(end && cursor!=end) error("字串記號跨度不符");
-    tokens=outer;
+    end_string_token(frame);
 #ifndef VOILES_TEXT_EXPRESSION
     fputs("finish(&buf,SEED_SITE); })",out);
 #endif
