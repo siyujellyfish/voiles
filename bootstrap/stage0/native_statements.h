@@ -523,6 +523,9 @@ static int flow_branch(Names *changes);
 
 /* 區塊已退回入口。僅保留外層宣告在出口與入口不同的狀態。 */
 static void branch_changes(Names *changes,size_t end,int exits) {
+#ifdef VOILES_OWNERSHIP
+    scan_branch_changes(changes,end,exits);
+#else
     for(size_t i=node_changes.count;i<end;i++) {
         Span binding=node_changes.items[i].binding;
         size_t slot=declaration_index(&locals,binding);
@@ -530,6 +533,7 @@ static void branch_changes(Names *changes,size_t end,int exits) {
         if(action==REJECT_CHANGE) error("容器移交後仍有可達路徑");
         if(action==KEEP_CHANGE && !declaration_in(changes,binding)) append(changes,binding);
     }
+#endif
 }
 
 /* 至少一條續行路徑改變。移交取聯集，恢復持有取交集。 */
