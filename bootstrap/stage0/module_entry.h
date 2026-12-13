@@ -109,9 +109,10 @@ static int entry_fact(ListEntry *e,const char *key) {
     }
     if(!strcmp(key,"function")) {
         e->fn=name();
-        while(e->function<list_functions.count && !same(e->fn,list_functions.items[e->function]))
-            ++e->function;
-        return e->function<list_functions.count && e->fn.p[0]!='_';
+        /* list_call 僅執行一次；保留首筆命中與原未命中哨兵。 */
+        size_t found=first_name_index(&list_functions,e->fn);
+        e->function=found==SIZE_MAX ? list_functions.count : found;
+        return found!=SIZE_MAX && e->fn.p[0]!='_';
     }
     if(!strcmp(key,"matches")) return same(list_results.items[e->function],e->record->name);
     if(!strcmp(key,"more")) return e->flag<list_flags[e->function];
