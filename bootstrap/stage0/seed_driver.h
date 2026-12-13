@@ -39,6 +39,46 @@ static char *load(const char *path) {
 #include "signatures.h"
 
 /* Export the same named two-field ABI used by the later numeric kernel. */
+#ifdef VOILES_DIGIT_EXPORTS
+#include "seed_runtime.h"
+extern int64_t voiles_digit_exports_entry(SeedMachine *);
+typedef struct { Span name; SeedRecord *record; int found; } DigitExport;
+static int64_t digit_export_host(void *context,const char *op,const char *key) {
+    DigitExport *f=context;
+    if(!strcmp(op,"digit_select")) {
+        *f=(DigitExport){.name={key,strlen(key)}};
+        for(size_t i=0;i<unary_functions.count;i++) {
+            if(!same(unary_functions.items[i],f->name)) continue;
+            f->found=1;
+            f->record=record_type(parameter_types.items[i]);
+            break;
+        }
+        return 0;
+    }
+    if(!strcmp(op,"digit_write")) { fputs(key,out); return 0; }
+    if(strcmp(op,"digit_fact")) abort();
+    if(!strcmp(key,"found")) return f->found;
+    if(!strcmp(key,"boolean")) return contains(&seed_bool_functions,f->name);
+    SeedRecord *r=f->record;
+    if(!strcmp(key,"fields")) return r?(int64_t)r->fields.count:0;
+    if(!r || r->fields.count!=2) abort();
+    if(!strcmp(key,"first_int")) return is(r->types.items[0],"int");
+    if(!strcmp(key,"second_int")) return is(r->types.items[1],"int");
+    if(!strcmp(key,"name")) write_span(f->name);
+    else if(!strcmp(key,"id")) fprintf(out,"%zu",(size_t)(r-records));
+    else if(!strcmp(key,"value") || !strcmp(key,"digit"))
+        fprintf(out,"%zu",field_index(r,(Span){key,strlen(key)}));
+    else abort();
+    return 0;
+}
+static void digit_exports(void) {
+    DigitExport frame={0};
+    SeedMachine machine={.context=&frame,.host=digit_export_host};
+    int result=(int)voiles_digit_exports_entry(&machine);
+    if(result==-1) error("缺少整數累加函式");
+    if(result==-2) error("數字核心需要兩個整數欄位");
+}
+#else
 static void digit_exports(void) {
     const char *operations[]={"binary","octal","decimal","hexadecimal"};
     for(size_t i=0;i<4;i++) {
@@ -54,6 +94,117 @@ static void digit_exports(void) {
                     operations[i],operations[i],(size_t)(r-records),value,digit);
     }
 }
+#endif
+static void emit_source_site(void) {
+    fputs("#define SEED_SITE \"",stdout);
+    for(const unsigned char *p=(const unsigned char *)file;*p;p++) printf("\\%03o",*p);
+    puts("\"");
+}
+
+#ifndef VOILES_NATIVE_PRELUDE
+static void emit_arithmetic_macros(int public_runtime) {
+    const char *operations[]={"add","sub","mul","div","mod","floor_div","pow"};
+    const char *symbols="+-*/%F^";
+    for(size_t i=0;i<sizeof operations/sizeof operations[0];i++)
+        printf("#define seed_%s(a,b) SEED_CHECK(arithmetic((a),'%c',(b),%s))\n",operations[i],symbols[i],public_runtime ? "SEED_SITE" : "seed_site");
+}
+
+#endif
+static void emit_fault_macro(int public_runtime) {
+    if(public_runtime) puts("#define raise_fault(site,kind) (fail((site),(kind)==CONVERSION ? \"整數轉換失敗\" : \"運算失敗\"),INT64_C(0))");
+    else puts("#define raise_fault(site,kind) (fail(SEED_SITE,\"運算失敗\"),INT64_C(0))");
+}
+
+#if defined(VOILES_NATIVE_PRELUDE) || defined(VOILES_NATIVE_STARTUP)
+#include "seed_runtime.h"
+extern int64_t voiles_native_prelude_entry(SeedMachine *);
+extern int64_t voiles_native_startup_entry(SeedMachine *);
+typedef struct { int digits, entry, module; size_t live; } RuntimeOutput;
+static int64_t runtime_output_host(void *context,const char *op,const char *key) {
+    RuntimeOutput *f=context;
+    if(!strcmp(op,"c_part")) { fputs(key,stdout); return 0; }
+    if(!strcmp(op,"c_line")) { puts(key); return 0; }
+    if(!strcmp(op,"c_fact")) {
+        if(!strcmp(key,"os")) return uses_os;
+        if(!strcmp(key,"host")) return host_imported;
+        if(!strcmp(key,"digits")) return f->digits;
+        if(!strcmp(key,"public")) return public_cli;
+        if(!strcmp(key,"handlers")) return handler_count!=0;
+        if(!strcmp(key,"decimal")) return uses_decimal;
+        if(!strcmp(key,"text")) return uses_text;
+        if(!strcmp(key,"nodes")) return uses_nodes;
+        if(!strcmp(key,"entry")) return f->entry;
+        if(!strcmp(key,"module")) return f->module;
+        if(!strcmp(key,"more")) return f->live<shared_text.count;
+        if(!strcmp(key,"live")) return f->live!=0;
+        abort();
+    }
+    if(strcmp(op,"c_runtime")) abort();
+    if(!strcmp(key,"site")) emit_source_site();
+    else if(!strcmp(key,"local_fault")) emit_fault_macro(0);
+    else if(!strcmp(key,"public_fault")) emit_fault_macro(1);
+    else if(!strcmp(key,"site_macro")) fputs(public_cli && !host_imported && !f->digits?"SEED_SITE":"seed_site",stdout);
+    else if(!strcmp(key,"init")) printf("init_%zu();\n",f->live++);
+    else if(!strcmp(key,"release")) printf("release(&local_%zu);\n",--f->live);
+    else abort();
+    return 0;
+}
+static void emit_runtime(int64_t (*unit)(SeedMachine *),int digits,int entry,int module) {
+    RuntimeOutput frame={.digits=digits,.entry=entry,.module=module};
+    SeedMachine machine={.context=&frame,.host=runtime_output_host};
+    unit(&machine);
+}
+#endif
+
+static void emit_parameter_types(SeedSignature *sig) {
+#ifdef VOILES_SIGNATURE_OUTPUT
+    emit_signature(sig,1);
+#else
+    for(size_t j=0;j<sig->types.count;j++)
+        fputs(node_signature_type(sig->types.items[j])?", Node *":is(sig->types.items[j],"str")?", Text *":", int64_t",stdout);
+#endif
+}
+
+#ifdef VOILES_NATIVE_PROTOTYPES
+#include "seed_runtime.h"
+extern int64_t voiles_native_prototypes_entry(SeedMachine *);
+typedef struct {
+    Span name, parameter;
+    SeedSignature *signature;
+    SeedRecord *result, *record;
+} PrototypeOutput;
+
+static int64_t prototype_host(void *context,const char *op,const char *key) {
+    PrototypeOutput *f=context;
+    if(!strcmp(op,"c_part")) { fputs(key,stdout); return 0; }
+    if(!strcmp(op,"c_line")) { puts(key); return 0; }
+    if(strcmp(op,"prototype")) abort();
+    if(!strcmp(key,"special_list")) return contains(&list_functions,f->name);
+    if(!strcmp(key,"factory")) return f->result!=NULL;
+    if(!strcmp(key,"node")) return f->signature && node_signature_type(f->signature->result);
+    if(!strcmp(key,"text")) return contains(&text_results,f->name);
+    if(!strcmp(key,"signature")) return f->signature!=NULL;
+    if(!strcmp(key,"decimal")) return contains(&decimal_functions,f->name);
+    if(!strcmp(key,"unary")) {
+        for(size_t j=0;j<unary_functions.count;j++) if(same(unary_functions.items[j],f->name)) {
+            f->parameter=parameter_types.items[j];
+            f->record=record_type(f->parameter);
+            return 1;
+        }
+        return 0;
+    }
+    if(!strcmp(key,"list")) return is(f->parameter,"list[int]");
+    if(!strcmp(key,"string")) return is(f->parameter,"str");
+    if(!strcmp(key,"record")) return f->record!=NULL;
+    if(!strcmp(key,"name")) fwrite(f->name.p,1,f->name.n,stdout);
+    else if(!strcmp(key,"factory_id") && f->result) printf("%zu",(size_t)(f->result-records));
+    else if(!strcmp(key,"record_id") && f->record) printf("%zu",(size_t)(f->record-records));
+    else if(!strcmp(key,"parameters") && f->signature) emit_parameter_types(f->signature);
+    else abort();
+    return 0;
+}
+#endif
+
 int main(int argc,char **argv) {
 public_cli=getenv("VOILES_PUBLIC_CLI")!=NULL;
 #ifdef VOILES_SEED_NATIVE_BUILD
@@ -122,11 +273,12 @@ public_cli=getenv("VOILES_PUBLIC_CLI")!=NULL;
     if(check && (module || host_imported)) error("需要可執行的一般入口");
     if(fflush(out) || fseek(out,0,SEEK_SET)) error("無法完成種子輸出");
     if(!check && !rust) {
+#ifdef VOILES_NATIVE_PRELUDE
+        emit_runtime(voiles_native_prelude_entry,digits,entry,module);
+#else
         if(uses_os) puts("#define _POSIX_C_SOURCE 200809L");
         if(!host_imported && !digits) {
-            fputs("#define SEED_SITE \"",stdout);
-            for(const unsigned char *p=(const unsigned char *)file;*p;p++) printf("\\%03o",*p);
-            puts("\"");
+            emit_source_site();
         }
         puts("#include \"seed_runtime.h\"");
         int public_runtime=public_cli && !host_imported && !digits;
@@ -140,8 +292,7 @@ public_cli=getenv("VOILES_PUBLIC_CLI")!=NULL;
         if(uses_decimal || uses_text) {
             puts("#include <inttypes.h>");
             if(!handler_count && !public_runtime) puts("static void fail(const char *site,const char *reason) { fprintf(stderr, \"%s: %s\\n\",site,reason); exit(1); }");
-            if(public_runtime && !handler_count) puts("#define raise_fault(site,kind) (fail((site),(kind)==CONVERSION ? \"整數轉換失敗\" : \"運算失敗\"),INT64_C(0))");
-            else if(!handler_count) puts("#define raise_fault(site,kind) (fail(SEED_SITE,\"運算失敗\"),INT64_C(0))");
+            if(!handler_count) emit_fault_macro(public_runtime);
             puts("#include \"native_decimal.c\"");
             if(uses_text) {
                 if(!handler_count && !public_runtime) puts("static const char *fault_site;");
@@ -153,10 +304,7 @@ public_cli=getenv("VOILES_PUBLIC_CLI")!=NULL;
             puts("#undef raise_fault");
         }
         if(handler_count || public_runtime) {
-            const char *operations[]={"add","sub","mul","div","mod","floor_div","pow"};
-            const char *symbols="+-*/%F^";
-            for(size_t i=0;i<sizeof operations/sizeof operations[0];i++)
-                printf("#define seed_%s(a,b) SEED_CHECK(arithmetic((a),'%c',(b),%s))\n",operations[i],symbols[i],public_runtime ? "SEED_SITE" : "seed_site");
+            emit_arithmetic_macros(public_runtime);
         }
         if(handler_count) {
             puts("#define parse_int(a,b) SEED_CHECK(parse_int(a,b))");
@@ -168,8 +316,15 @@ public_cli=getenv("VOILES_PUBLIC_CLI")!=NULL;
         }
         if(handler_count || public_runtime)
             puts("#define decimal_math(a,b,c,d) SEED_CHECK(decimal_math(a,b,c,SEED_SITE))");
+#endif
         emit_record_types(stdout);
         for(size_t i=0;i<functions.count;i++) {
+#ifdef VOILES_NATIVE_PROTOTYPES
+            Span n=functions.items[i];
+            PrototypeOutput frame={.name=n,.signature=signature_of(n),.result=factory(n)};
+            SeedMachine machine={.context=&frame,.host=prototype_host};
+            voiles_native_prototypes_entry(&machine);
+#else
             if(contains(&list_functions,functions.items[i])) continue;
             SeedSignature *sig=signature_of(functions.items[i]);
             SeedRecord *factory_record=factory(functions.items[i]);
@@ -177,12 +332,7 @@ public_cli=getenv("VOILES_PUBLIC_CLI")!=NULL;
             else fputs(sig && node_signature_type(sig->result)?"static Node *v_":contains(&text_results,functions.items[i])?"static Text *v_":"static int64_t v_",stdout);
             fwrite(functions.items[i].p,1,functions.items[i].n,stdout);
             fputs("(SeedMachine *, unsigned",stdout);
-#ifdef VOILES_SIGNATURE_OUTPUT
-            if(sig) emit_signature(sig,1);
-#else
-            if(sig) for(size_t j=0;j<sig->types.count;j++)
-                fputs(node_signature_type(sig->types.items[j])?", Node *":is(sig->types.items[j],"str")?", Text *":", int64_t",stdout);
-#endif
+            if(sig) emit_parameter_types(sig);
             if(contains(&decimal_functions,functions.items[i])) fputs(", int64_t, int64_t",stdout);
             for(size_t j=0;j<unary_functions.count;j++) if(same(unary_functions.items[j],functions.items[i])) {
                 SeedRecord *r=record_type(parameter_types.items[j]);
@@ -192,12 +342,16 @@ public_cli=getenv("VOILES_PUBLIC_CLI")!=NULL;
                 break;
             }
             puts(");");
+#endif
         }
     }
     char buf[8192]; size_t n;
     while(!check && (n=fread(buf,1,sizeof buf,out))) if(fwrite(buf,1,n,stdout)!=n) error("無法寫入輸出");
     if(ferror(out)) error("無法讀取種子產物");
     if(!check && !rust) {
+#ifdef VOILES_NATIVE_STARTUP
+        emit_runtime(voiles_native_startup_entry,digits,entry,module);
+#else
         if(host_imported) puts("int64_t voiles_seed_entry(SeedMachine *s) { return v_main(s,0); }");
         else if(digits) puts("int64_t voiles_digits_main(SeedMachine *s) { return v_main(s,0); }");
         else if(!entry && !module && uses_text) {
@@ -208,6 +362,7 @@ public_cli=getenv("VOILES_PUBLIC_CLI")!=NULL;
             puts("return seed_result(value); }");
         }
         else if(!entry && !module) puts("int main(void) { SeedMachine s={0}; return seed_result(v_main(&s,0)); }");
+#endif
     }
     int failed=fflush(stdout)!=0;
     release_record_types();

@@ -1,0 +1,24 @@
+import host
+
+fn export_one()->int{
+    if(host.digit_fact("found") == 0 or host.digit_fact("boolean") != 0){return -1}
+    if(host.digit_fact("fields") != 2){return -2}
+    if(host.digit_fact("first_int") == 0 or host.digit_fact("second_int") == 0){return -2}
+    var status:int = host.digit_write("int64_t seed_digit_") + host.digit_fact("name")
+    status = status + host.digit_write("(int64_t value,int64_t digit) { SeedMachine s={0}; return v_")
+    status = status + host.digit_fact("name") + host.digit_write("(&s,0,(SeedRecord")
+    status = status + host.digit_fact("id") + host.digit_write("){.f")
+    status = status + host.digit_fact("value") + host.digit_write("=value,.f")
+    status = status + host.digit_fact("digit") + host.digit_write("=digit}); }\n")
+    return status
+}
+
+fn main()->int{
+    var status:int = host.digit_select("binary") + export_one()
+    if(status != 0){return status}
+    status = host.digit_select("octal") + export_one()
+    if(status != 0){return status}
+    status = host.digit_select("decimal") + export_one()
+    if(status != 0){return status}
+    return host.digit_select("hexadecimal") + export_one()
+}

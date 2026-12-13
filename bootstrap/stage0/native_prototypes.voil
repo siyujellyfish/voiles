@@ -1,0 +1,26 @@
+import host
+
+fn result()->int{
+    if(host.prototype("factory") != 0){
+        return host.c_part("static SeedRecord") + host.prototype("factory_id") + host.c_part(" v_")
+    }
+    if(host.prototype("node") != 0){return host.c_part("static Node *v_")}
+    if(host.prototype("text") != 0){return host.c_part("static Text *v_")}
+    return host.c_part("static int64_t v_")
+}
+
+fn unary()->int{
+    if(host.prototype("list") != 0){return host.c_part(", Node *")}
+    if(host.prototype("string") != 0){return host.c_part(", Text *")}
+    if(host.prototype("record") != 0){return host.c_part(", SeedRecord") + host.prototype("record_id")}
+    return host.c_part(", int64_t")
+}
+
+fn main()->int{
+    if(host.prototype("special_list") != 0){return 0}
+    var status:int = result() + host.prototype("name") + host.c_part("(SeedMachine *, unsigned")
+    if(host.prototype("signature") != 0){status = status + host.prototype("parameters")}
+    if(host.prototype("decimal") != 0){status = status + host.c_part(", int64_t, int64_t")}
+    if(host.prototype("unary") != 0){status = status + unary()}
+    return status + host.c_line(");")
+}

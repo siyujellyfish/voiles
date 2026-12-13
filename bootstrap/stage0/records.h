@@ -91,6 +91,37 @@ static void seed_record(void) {
         append(&r->defaults,value);
     }
 }
+#ifdef VOILES_NATIVE_RECORDS
+#include "seed_runtime.h"
+extern int64_t voiles_native_records_entry(SeedMachine *);
+typedef struct { FILE *stream; size_t id, field; } RecordLayout;
+static int64_t layout_host(void *context,const char *op,const char *key) {
+    RecordLayout *f=context;
+    SeedRecord *r=&records[f->id];
+    if(!strcmp(op,"c_part")) { fputs(key,f->stream); return 0; }
+    if(!strcmp(op,"c_line")) { fprintf(f->stream,"%s\n",key); return 0; }
+    if(strcmp(op,"layout")) abort();
+    if(!strcmp(key,"empty")) return !r->fields.count;
+    if(!strcmp(key,"owns_text")) return r->owns_text;
+    if(!strcmp(key,"next")) {
+        if(f->field==r->fields.count) { f->field=0; return 0; }
+        ++f->field;
+        return 1;
+    }
+    if(!strcmp(key,"id")) { fprintf(f->stream,"%zu",f->id); return 0; }
+    if(!f->field) abort();
+    if(!strcmp(key,"text")) return is(r->types.items[f->field-1],"str");
+    if(!strcmp(key,"field")) { fprintf(f->stream,"%zu",f->field-1); return 0; }
+    abort();
+}
+static void emit_record_types(FILE *stream) {
+    for(size_t i=0;i<record_count;i++) {
+        RecordLayout frame={.stream=stream,.id=i};
+        SeedMachine machine={.context=&frame,.host=layout_host};
+        voiles_native_records_entry(&machine);
+    }
+}
+#else
 static void emit_record_types(FILE *stream) {
     for(size_t i=0;i<record_count;i++) {
         fprintf(stream,"typedef struct {");
@@ -108,6 +139,7 @@ static void emit_record_types(FILE *stream) {
         fprintf(stream,"typedef struct { SeedRecord%zu *data; size_t count, capacity; } SeedList%zu;\n",i,i);
     }
 }
+#endif
 static void release_record_types(void) {
     for(size_t i=0;i<record_count;i++) {
         free(records[i].types.items); free(records[i].constants.items);

@@ -1,0 +1,79 @@
+import host
+
+fn checks(handlers:int,public_mode:int)->int{
+    var status:int = 0
+    if(handlers != 0 or public_mode != 0){
+        status = host.c_line("#include \"native_scalar.c\"")
+    }
+    if(handlers != 0){
+        status = status + host.c_line("#define PROPAGATE return 0")
+        return status + host.c_line("#define SEED_CHECK(expr) ({ __auto_type checked=(expr); if(fault_site) { PROPAGATE; } checked; })")
+    }
+    if(public_mode != 0){
+        return status + host.c_line("#define SEED_CHECK(expr) ({ __auto_type checked=(expr); if(fault_site) fail(fault_site,fault_message()); checked; })")
+    }
+    if(host.c_fact("host") == 0){return host.c_line("#define SEED_CHECK(expr) (expr)")}
+    return status
+}
+
+fn libraries(handlers:int,public_mode:int)->int{
+    if(host.c_fact("decimal") == 0 and host.c_fact("text") == 0){return 0}
+    var status:int = host.c_line("#include <inttypes.h>")
+    if(handlers == 0){
+        if(public_mode == 0){
+            status = status + host.c_line("static void fail(const char *site,const char *reason) { fprintf(stderr, \"%s: %s\\n\",site,reason); exit(1); }")
+            status = status + host.c_runtime("local_fault")
+        }else{
+            status = status + host.c_runtime("public_fault")
+        }
+    }
+    status = status + host.c_line("#include \"native_decimal.c\"")
+    if(host.c_fact("text") != 0){
+        if(handlers == 0 and public_mode == 0){status = status + host.c_line("static const char *fault_site;")}
+        status = status + host.c_line("#include \"seed_tables.h\"")
+        status = status + host.c_line("#include \"native_text.c\"")
+        if(host.c_fact("os") != 0){status = status + host.c_line("#include \"native_os.c\"")}
+        if(host.c_fact("nodes") != 0){status = status + host.c_line("#include \"native_collection.c\"")}
+    }
+    return status + host.c_line("#undef raise_fault")
+}
+
+fn arithmetic_end()->int{
+    return host.c_runtime("site_macro") + host.c_line("))")
+}
+
+fn operations(handlers:int,public_mode:int)->int{
+    if(handlers == 0 and public_mode == 0){return 0}
+    var status:int = 0
+    status = status + host.c_part("#define seed_add(a,b) SEED_CHECK(arithmetic((a),'+',(b),") + arithmetic_end()
+    status = status + host.c_part("#define seed_sub(a,b) SEED_CHECK(arithmetic((a),'-',(b),") + arithmetic_end()
+    status = status + host.c_part("#define seed_mul(a,b) SEED_CHECK(arithmetic((a),'*',(b),") + arithmetic_end()
+    status = status + host.c_part("#define seed_div(a,b) SEED_CHECK(arithmetic((a),'/',(b),") + arithmetic_end()
+    status = status + host.c_part("#define seed_mod(a,b) SEED_CHECK(arithmetic((a),'%',(b),") + arithmetic_end()
+    status = status + host.c_part("#define seed_floor_div(a,b) SEED_CHECK(arithmetic((a),'F',(b),") + arithmetic_end()
+    status = status + host.c_part("#define seed_pow(a,b) SEED_CHECK(arithmetic((a),'^',(b),") + arithmetic_end()
+    if(handlers != 0){
+        status = status + host.c_line("#define parse_int(a,b) SEED_CHECK(parse_int(a,b))")
+        status = status + host.c_line("#define byte_at(a,b,c,d) SEED_CHECK(byte_at(a,b,c,d))")
+        status = status + host.c_line("#define grapheme(a,b,c) SEED_CHECK(grapheme(a,b,c))")
+        status = status + host.c_line("#define replace_text(a,b,c,d) SEED_CHECK(replace_text(a,b,c,d))")
+        status = status + host.c_line("static int complete(int64_t v) { if(fault_site) fail(fault_site,fault_message()); return seed_result(v); }")
+        status = status + host.c_line("#define seed_result(v) complete(v)")
+    }
+    return status + host.c_line("#define decimal_math(a,b,c,d) SEED_CHECK(decimal_math(a,b,c,SEED_SITE))")
+}
+
+fn main()->int{
+    var status:int = 0
+    if(host.c_fact("os") != 0){status = host.c_line("#define _POSIX_C_SOURCE 200809L")}
+    var public_mode:int = 0
+    if(host.c_fact("host") == 0 and host.c_fact("digits") == 0){
+        status = status + host.c_runtime("site")
+        public_mode = host.c_fact("public")
+    }
+    status = status + host.c_line("#include \"seed_runtime.h\"")
+    const handlers:int = host.c_fact("handlers")
+    status = status + checks(handlers,public_mode)
+    status = status + libraries(handlers,public_mode)
+    return status + operations(handlers,public_mode)
+}

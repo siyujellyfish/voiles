@@ -1,0 +1,23 @@
+import host
+
+fn main()->int{
+    if(host.c_fact("host") != 0){
+        return host.c_line("int64_t voiles_seed_entry(SeedMachine *s) { return v_main(s,0); }")
+    }
+    if(host.c_fact("digits") != 0){
+        return host.c_line("int64_t voiles_digits_main(SeedMachine *s) { return v_main(s,0); }")
+    }
+    if(host.c_fact("entry") != 0 or host.c_fact("module") != 0){return 0}
+    if(host.c_fact("text") == 0){
+        return host.c_line("int main(void) { SeedMachine s={0}; return seed_result(v_main(&s,0)); }")
+    }
+    var status:int = host.c_line("int main(int argc,char **argv) { arg_count=argc-1; arg_values=argv+1; SeedMachine s={0};")
+    while(host.c_fact("more") != 0){
+        status = status + host.c_runtime("init")
+    }
+    status = status + host.c_line("int64_t value=v_main(&s,0);")
+    while(host.c_fact("live") != 0){
+        status = status + host.c_runtime("release")
+    }
+    return status + host.c_line("return seed_result(value); }")
+}
