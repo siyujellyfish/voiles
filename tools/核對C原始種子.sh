@@ -575,6 +575,17 @@ env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror -DVOILES_LOCAL_RUL
 "$work/pending-original" > "$work/pending-original.out"
 "$work/pending-rebuilt" > "$work/pending-rebuilt.out"
 cmp "$work/pending-original.out" "$work/pending-rebuilt.out"
+# 嚴格字串拒絕逐案核對退出碼、空 stdout、完整診斷及原來源位置。
+for invalid in quote-invalid-escape quote-trailing-escape quote-unclosed quote-newline quote-non-ascii quote-token-end; do
+    for implementation in original rebuilt; do
+        status=0
+        "$work/pending-$implementation" "$invalid" > "$work/quote-$implementation.out" 2> "$work/quote-$implementation.err" || status=$?
+        test "$status" -eq 1
+        test ! -s "$work/quote-$implementation.out"
+        test -s "$work/quote-$implementation.err"
+    done
+    cmp "$work/quote-original.err" "$work/quote-rebuilt.err"
+done
 # 同一 CI runner、同一工作負載，CPU 時間僅供量測，命中結果仍須一致。
 "$work/pending-original" --benchmark-membership > "$work/membership-original.out"
 "$work/pending-rebuilt" --benchmark-membership > "$work/membership-rebuilt.out"

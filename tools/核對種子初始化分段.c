@@ -698,6 +698,77 @@ static void check_quote_fraction(void) {
     puts("小數探測及字串游標通過");
 }
 
+/* 名稱、數字、診斷跨度及精簡記號讀取各自保留原游標。 */
+static void check_source_spans(void) {
+    const char *saved_source=source,*saved_cursor=cursor;
+    int saved_program=program_diagnostics;
+    DiagnosticSite saved_diagnostic=diagnostic;
+    const char *saved_last=last_emitted_site;
+    char *input=malloc(LARGE+16);
+    assert(input && !tokens && !public_cli && !rust && !host_imported);
+    memset(input,'a',LARGE);
+    input[2048]='_'; input[8192]='9';
+    strcpy(input+LARGE,";");
+    source=cursor=input;
+    Span found=peek_word();
+    assert(found.p==input && found.n==LARGE && cursor==input);
+    found=name();
+    assert(found.p==input && found.n==LARGE && cursor==input+LARGE);
+    cursor=input;
+    assert(scan_seed_symbol(NULL)=='a' && cursor==input+LARGE);
+    cursor=input;
+    program_diagnostics=1;
+    statement_site();
+    assert(diagnostic.origin.token.p==input && diagnostic.origin.token.n==LARGE && cursor==input);
+    program_diagnostics=saved_program;
+    diagnostic=saved_diagnostic;
+    last_emitted_site=saved_last;
+    memset(input,'1',LARGE);
+    strcpy(input+LARGE,"a;");
+    cursor=input;
+    found=peek_word();
+    assert(found.n==0 && cursor==input);
+    assert(scan_seed_symbol(NULL)=='1' && cursor==input+LARGE);
+    assert(name().n==1 && *cursor==';');
+    source=cursor="alpha99+42";
+    SeedToken rows[]={{0,7,2},{7,8,5},{8,10,3},{10,10,9}};
+    tokens=rows;
+    token_count=sizeof rows/sizeof *rows;
+    assert(peek_word().n==7 && cursor==source);
+    assert(name().n==7 && cursor==source+7);
+    assert(scan_seed_symbol(NULL)=='+' && cursor==source+8);
+    assert(scan_seed_symbol(NULL)=='4' && cursor==source+10);
+    tokens=NULL; token_count=0;
+    source=saved_source;
+    cursor=saved_cursor;
+    free(input);
+    puts("大型名稱、數字與記號跨度通過");
+}
+
+/* 各拒絕案例獨立程序，檢查真實錯誤退出及來源游標。 */
+static int quote_rejection(const char *kind) {
+    static char input[8200];
+    file="quote-rejection";
+    input[0]='"';
+    memset(input+1,'a',8192);
+    char *tail=input+8193;
+    if(!strcmp(kind,"quote-invalid-escape")) strcpy(tail,"\\q\"");
+    else if(!strcmp(kind,"quote-trailing-escape")) strcpy(tail,"\\");
+    else if(!strcmp(kind,"quote-unclosed")) *tail=0;
+    else if(!strcmp(kind,"quote-newline")) strcpy(tail,"\n\"");
+    else if(!strcmp(kind,"quote-non-ascii")) { tail[0]=(char)0xc3; tail[1]=(char)0xa9; tail[2]='"'; tail[3]=0; }
+    else if(!strcmp(kind,"quote-token-end")) {
+        strcpy(tail,"\"");
+        static SeedToken rows[]={{0,8193,4},{8193,8194,5},{8194,8194,9}};
+        tokens=rows;
+        token_count=sizeof rows/sizeof *rows;
+    } else return 2;
+    source=cursor=input;
+    out=stdout;
+    string_literal();
+    return 99;
+}
+
 static void check_scope(void) {
     Names entry={.items=entries,.count=LARGE,.capacity=LARGE};
     Span expected[]={entries[0],entries[BOUNDARY-1],entries[BOUNDARY],
@@ -785,6 +856,7 @@ int main(int argc,char **argv) {
         benchmark_membership();
         return 0;
     }
+    if(argc==2 && !strncmp(argv[1],"quote-",6)) return quote_rejection(argv[1]);
     assert(argc==1);
     const size_t sizes[]={0,1,BOUNDARY-1,BOUNDARY,BOUNDARY+1,LARGE};
     for(size_t i=0;i<sizeof sizes/sizeof *sizes;i++) check_copy(sizes[i]);
@@ -810,6 +882,7 @@ int main(int argc,char **argv) {
     check_shared_slots();
     check_delimiter_boundaries();
     check_quote_fraction();
+    check_source_spans();
     check_scope();
     check_join();
     puts("初始化分段邊界通過");
