@@ -26,25 +26,23 @@ static int integer_fact(IntegerFrame *f,const char *key) {
     }
     if(!strcmp(key,"imported")) return reading_imported_entry;
     if(!strcmp(key,"alias")) {
-        for(size_t i=0;i<imported_aliases.count;++i)
-            if(same(imported_aliases.items[i],n) && contains(&shared_ints,imported_symbols.items[i])) {
-                f->n=imported_symbols.items[i];
-                return 1;
-            }
-        return 0;
+        size_t alias=imported_int_index(n);
+        if(alias==SIZE_MAX) return 0;
+        f->n=imported_symbols.items[alias];
+        return 1;
     }
     if(!strcmp(key,"shared")) return contains(&shared_ints,n);
     if(!strcmp(key,"private")) return n.p[0]=='_';
     if(!strcmp(key,"module_function")) {
-        for(size_t i=0;i<imported_count;++i) if(same(functions.items[i],n)) return 1;
-        return 0;
+        return first_name_prefix(&functions,n,imported_count)!=SIZE_MAX;
     }
     if(!strcmp(key,"text_result")) return contains(&text_results,n);
     if(!strcmp(key,"shared_text")) return contains(&shared_text,n);
     if(!strcmp(key,"module_text")) {
-        for(size_t i=0;i<imported_text_count;++i)
-            if(same(shared_text.items[i],n)) { f->slot=i; return 1; }
-        return 0;
+        size_t slot=first_name_prefix(&shared_text,n,imported_text_count);
+        if(slot==SIZE_MAX) return 0;
+        f->slot=slot;
+        return 1;
     }
     if(!strcmp(key,"host")) return host_imported;
     if(!strcmp(key,"arity")) return host_arity(n);
