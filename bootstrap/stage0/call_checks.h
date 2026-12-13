@@ -34,17 +34,17 @@ typedef struct {
     /* nodes[i].queued 依入列順序索引，其餘欄位依函式編號索引。 */
     CallNode *nodes;
     size_t cursor, current, front, back, aliases_seen, last_read;
+    size_t node_count, limit;
+    int mode;
 } CallGraph;
 
+static void advance_alias_reads(CallGraph *g,size_t end);
 static int next_call(CallGraph *g) {
     if(g->cursor==call_checks.count) { g->cursor=g->aliases_seen=g->last_read=0; return 0; }
     g->current=g->cursor++;
     CallCheck *c=&call_checks.items[g->current];
     /* 別名依宣告順序追加，只需要目前前綴的最晚讀取。 */
-    while(g->aliases_seen<c->alias_limit) {
-        size_t read=last_alias_read[g->aliases_seen++];
-        if(read>g->last_read) g->last_read=read;
-    }
+    advance_alias_reads(g,c->alias_limit);
     return 1;
 }
 static int mark_caller(CallGraph *g) {
@@ -66,6 +66,19 @@ static int target_waits(CallGraph *g,CallCheck *c) {
     return c->callee!=SIZE_MAX && g->nodes[c->callee].waits;
 }
 
+/* 資料存取與反向邊追加分離；未命中的目標不加入任何邊。 */
+static int resolve_callee(CallGraph *g) {
+    CallCheck *c=&call_checks.items[g->current];
+    c->callee=first_name_prefix(&functions,c->target,g->node_count);
+    return c->callee!=SIZE_MAX;
+}
+static void link_callee(CallGraph *g) {
+    CallCheck *c=&call_checks.items[g->current];
+    size_t j=c->callee;
+    c->next=g->nodes[j].incoming;
+    g->nodes[j].incoming=g->current;
+}
+
 #ifdef VOILES_CALL_CHECKS
 #include "seed_runtime.h"
 extern int64_t voiles_call_checks_entry(SeedMachine *);
@@ -75,6 +88,27 @@ static int64_t call_host(void *context,const char *op,const char *fact) {
     if(!strcmp(op,"mark_caller")) return mark_caller(g);
     if(!strcmp(op,"next_incoming")) return next_incoming(g);
     if(strcmp(op,"call_fact")) abort();
+    if(!strcmp(fact,"mode")) return g->mode;
+    if(g->mode==1) {
+        if(!strcmp(fact,"edge_next")) {
+            if(g->cursor==g->limit) return 0;
+            g->current=g->cursor++;
+            return 1;
+        }
+        if(!strcmp(fact,"resolve")) return resolve_callee(g);
+        if(!strcmp(fact,"link")) { link_callee(g); return 0; }
+        abort();
+    }
+    if(g->mode==2) {
+        if(!strcmp(fact,"read_next")) {
+            if(g->aliases_seen==g->limit) return 0;
+            ++g->aliases_seen;
+            return 1;
+        }
+        if(!strcmp(fact,"later")) return last_alias_read[g->aliases_seen-1]>g->last_read;
+        if(!strcmp(fact,"keep_read")) { g->last_read=last_alias_read[g->aliases_seen-1]; return 0; }
+        abort();
+    }
     CallCheck *c=&call_checks.items[g->current];
     if(!strcmp(fact,"awaited")) return c->awaited;
     if(!strcmp(fact,"async")) return contains(&async_functions,c->target);
@@ -85,11 +119,45 @@ static int64_t call_host(void *context,const char *op,const char *fact) {
     if(!strcmp(fact,"target_waits")) return target_waits(g,c);
     abort();
 }
+/* 內層巡覽使用獨立預算，不重設外層的呼叫及別名游標。 */
+static void advance_alias_reads(CallGraph *g,size_t end) {
+    g->mode=2;
+    while(g->aliases_seen<end) {
+        size_t remaining=end-g->aliases_seen;
+        g->limit=g->aliases_seen+(remaining>8192 ? 8192 : remaining);
+        SeedMachine machine={.context=g,.host=call_host};
+        if(voiles_call_checks_entry(&machine) || g->aliases_seen!=g->limit) abort();
+    }
+    g->mode=0;
+}
+static void build_call_edges(CallGraph *g) {
+    g->mode=1;
+    while(g->cursor<call_checks.count) {
+        size_t remaining=call_checks.count-g->cursor;
+        g->limit=g->cursor+(remaining>8192 ? 8192 : remaining);
+        SeedMachine machine={.context=g,.host=call_host};
+        if(voiles_call_checks_entry(&machine) || g->cursor!=g->limit) abort();
+    }
+    g->mode=0;
+    g->cursor=0;
+}
 static int check_graph(CallGraph *g) {
     SeedMachine machine={.context=g,.host=call_host};
     return (int)voiles_call_checks_entry(&machine);
 }
 #else
+static void advance_alias_reads(CallGraph *g,size_t end) {
+    while(g->aliases_seen<end) {
+        size_t read=last_alias_read[g->aliases_seen++];
+        if(read>g->last_read) g->last_read=read;
+    }
+}
+static void build_call_edges(CallGraph *g) {
+    for(size_t i=0;i<call_checks.count;i++) {
+        g->current=i;
+        if(resolve_callee(g)) link_callee(g);
+    }
+}
 static int check_graph(CallGraph *g) {
     while(next_call(g)) {
         CallCheck *c=&call_checks.items[g->current];
@@ -112,15 +180,8 @@ static void verify_calls(void) {
     g.nodes=calloc(count,sizeof *g.nodes);
     if(!g.nodes && count) error("記憶體不足");
     for(size_t i=0;i<count;i++) g.nodes[i].incoming=SIZE_MAX;
-    for(size_t i=0;i<call_checks.count;i++) {
-        CallCheck *c=&call_checks.items[i];
-        size_t j=first_name_prefix(&functions,c->target,count);
-        c->callee=j;
-        if(j!=SIZE_MAX) {
-            c->next=g.nodes[j].incoming;
-            g.nodes[j].incoming=i;
-        }
-    }
+    g.node_count=count;
+    build_call_edges(&g);
     int failure=check_graph(&g);
     if(failure) {
         CallCheck c=call_checks.items[g.current];

@@ -7,11 +7,11 @@ static const char *method_site;
 #ifdef VOILES_METHOD_LOOKUP
 #include "seed_runtime.h"
 extern int64_t voiles_method_lookup_entry(SeedMachine *);
-typedef struct { Method key; size_t next; } MethodLookup;
+typedef struct { Method key; size_t next, limit; } MethodLookup;
 static int64_t method_host(void *context,const char *op,const char *key) {
     MethodLookup *q=context;
     if(!strcmp(op,"next_method")) {
-        if(q->next==method_count) return 0;
+        if(q->next==q->limit) return 0;
         ++q->next;
         return 1;
     }
@@ -26,8 +26,15 @@ static int64_t method_host(void *context,const char *op,const char *key) {
 }
 static size_t find_method(Method key) {
     MethodLookup q={.key=key};
-    SeedMachine machine={.context=&q,.host=method_host};
-    return voiles_method_lookup_entry(&machine)?q.next-1:method_count;
+    while(q.next<method_count) {
+        size_t remaining=method_count-q.next;
+        q.limit=q.next+(remaining>8192 ? 8192 : remaining);
+        SeedMachine machine={.context=&q,.host=method_host};
+        int64_t result=voiles_method_lookup_entry(&machine);
+        if(result==1) return q.next-1;
+        if(result!=0 || q.next!=q.limit) abort();
+    }
+    return method_count;
 }
 #else
 static size_t find_method(Method key) {

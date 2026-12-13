@@ -1,6 +1,29 @@
 import host
 
+fn build_edges()->int{
+    var status:int = 0
+    while(host.call_fact("edge_next") != 0){
+        if(host.call_fact("resolve") != 0){
+            status = status + host.call_fact("link")
+        }
+    }
+    return status
+}
+
+fn read_prefix()->int{
+    var status:int = 0
+    while(host.call_fact("read_next") != 0){
+        if(host.call_fact("later") != 0){
+            status = status + host.call_fact("keep_read")
+        }
+    }
+    return status
+}
+
 fn main()->int{
+    const mode:int = host.call_fact("mode")
+    if(mode == 1){return build_edges()}
+    if(mode == 2){return read_prefix()}
     var marked:int = 0
     while(host.next_call() != 0){
         if(host.call_fact("awaited") != host.call_fact("async")){return 1}

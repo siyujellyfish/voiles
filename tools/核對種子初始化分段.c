@@ -140,6 +140,81 @@ static void check_structured_names(void) {
     assert(!signature_of(entries[0]) && !record_type(entries[0]));
 }
 
+/* 驗證呼叫圖反向邊、未命中目標及別名前綴最大值。 */
+static void check_call_edges(void) {
+    assert(!functions.count && !call_checks.count);
+    fill(&functions,2);
+    call_checks.items=calloc(LARGE,sizeof *call_checks.items);
+    assert(call_checks.items);
+    call_checks.count=call_checks.capacity=LARGE;
+    CallNode nodes[2]={{.incoming=SIZE_MAX},{.incoming=SIZE_MAX}};
+    CallGraph graph={.nodes=nodes,.node_count=2};
+    for(size_t i=0;i<LARGE;i++) call_checks.items[i].target=entries[i%2];
+    call_checks.items[BOUNDARY].target=entries[2];
+    build_call_edges(&graph);
+    assert(!graph.cursor && !graph.mode);
+    for(size_t slot=0;slot<2;slot++) {
+        size_t edge=nodes[slot].incoming;
+        for(size_t i=LARGE;i>0;i--) {
+            size_t j=i-1;
+            if(j==BOUNDARY || j%2!=slot) continue;
+            assert(edge==j && call_checks.items[edge].callee==slot);
+            edge=call_checks.items[edge].next;
+        }
+        assert(edge==SIZE_MAX);
+    }
+    assert(call_checks.items[BOUNDARY].callee==SIZE_MAX);
+    free(call_checks.items);
+    memset(&call_checks,0,sizeof call_checks);
+    release_names(&functions);
+}
+static void check_alias_prefix(void) {
+    last_alias_read=calloc(LARGE,sizeof *last_alias_read);
+    assert(last_alias_read);
+    last_alias_read[BOUNDARY-1]=7;
+    last_alias_read[BOUNDARY]=11;
+    last_alias_read[LARGE-1]=19;
+    CallGraph graph={0};
+    advance_alias_reads(&graph,0);
+    assert(!graph.last_read && !graph.aliases_seen);
+    advance_alias_reads(&graph,BOUNDARY);
+    assert(graph.last_read==7 && graph.aliases_seen==BOUNDARY);
+    advance_alias_reads(&graph,LARGE);
+    assert(graph.last_read==19 && graph.aliases_seen==LARGE);
+    advance_alias_reads(&graph,LARGE);
+    assert(graph.last_read==19 && !graph.mode);
+    graph.aliases_seen=graph.last_read=0;
+    advance_alias_reads(&graph,LARGE);
+    assert(graph.last_read==19 && graph.aliases_seen==LARGE && !graph.mode);
+    free(last_alias_read);
+    last_alias_read=NULL;
+}
+static void check_method_boundaries(void) {
+    assert(!method_count);
+    methods=calloc(LARGE,sizeof *methods);
+    assert(methods);
+    method_count=LARGE;
+    Span receiver={"Box",3}, integer={"int",3}, boolean={"bool",4};
+    for(size_t i=0;i<LARGE;i++) methods[i]=(Method){.record=receiver,.name=entries[i],.type=integer};
+    methods[BOUNDARY-1].type=boolean;
+    methods[LARGE-1].name=entries[BOUNDARY];
+    assert(find_method(methods[BOUNDARY-1])==BOUNDARY-1);
+    assert(find_method(methods[BOUNDARY])==BOUNDARY);
+    assert(find_method(methods[LARGE-1])==BOUNDARY);
+    Method key=methods[BOUNDARY-1];
+    key.type=integer;
+    assert(find_method(key)==method_count);
+    key=methods[BOUNDARY+1];
+    key.type=(Span){0};
+    assert(find_method(key)==method_count);
+    methods[LARGE-1]=key;
+    assert(find_method(key)==LARGE-1);
+    free(methods);
+    methods=NULL;
+    method_count=0;
+    assert(find_method(key)==0);
+}
+
 static void check_scope(void) {
     Names entry={.items=entries,.count=LARGE,.capacity=LARGE};
     Span expected[]={entries[0],entries[BOUNDARY-1],entries[BOUNDARY],
@@ -194,6 +269,9 @@ int main(void) {
     check_field_commit();
     check_name_search();
     check_structured_names();
+    check_call_edges();
+    check_alias_prefix();
+    check_method_boundaries();
     check_scope();
     check_join();
     puts("初始化分段邊界通過");
