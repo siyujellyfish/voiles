@@ -7,7 +7,7 @@ typedef struct {
 } SeedRecord;
 static SeedRecord *records;
 static size_t record_count, imported_records;
-static Names record_bindings, binding_types, moved_records;
+static Names record_bindings, binding_types;
 static Names parameter_types, argument_types, factories, factory_types;
 static SeedRecord *returned_record;
 static int uses_text;
@@ -36,18 +36,17 @@ static SeedRecord *record_type(Span type) {
     return NULL;
 }
 static Span local_record_type(Span declaration) {
-    for(size_t i=0;i<record_bindings.count;i++)
-        if(record_bindings.items[i].p==declaration.p) return binding_types.items[i];
-    return (Span){0};
+    size_t i=declaration_index(&record_bindings,declaration);
+    return i==SIZE_MAX ? (Span){0} : binding_types.items[i];
 }
 static size_t local_index(Span n) {
-    for(size_t i=locals.count;i>0;i--) if(same(locals.items[i-1],n)) return i-1;
+    size_t i=visible_slot(n);
+    if(i!=SIZE_MAX) return i;
     if(single_source_io) { cursor=n.p; error("靜態錯誤: 找不到已宣告且可讀取的具名變數"); }
     value_failure("未知或未初始化的區域名稱"); return 0;
 }
 static void require_live_record(Span declaration) {
-    for(size_t i=0;i<moved_records.count;i++)
-        if(moved_records.items[i].p==declaration.p) value_failure("結構已移交");
+    if(node_moved(declaration)) value_failure("結構已移交");
 }
 static size_t field_index(const SeedRecord *record,Span n) {
     if(reading_imported_entry && (size_t)(record-records)<imported_records && n.n && n.p[0]=='_') value_failure("私有結構欄位");
@@ -154,5 +153,5 @@ static void release_record_types(void) {
     for(size_t i=0;i<partial_count;i++) free(partials[i].pending.items);
     free(partials); free(factories.items); free(factory_types.items);
     free(records); free(record_bindings.items); free(binding_types.items);
-    free(moved_records.items); free(parameter_types.items); free(argument_types.items);
+    free(parameter_types.items); free(argument_types.items);
 }

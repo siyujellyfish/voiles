@@ -19,18 +19,22 @@ static SeedSignature *signature_of(Span n) {
 }
 
 static void skip_block(void);
+/* 下標為候選遮罩，空格保留給尚未開放的簽章。 */
+static const char *const optional_types[9]={
+    [1]="Optional[int]", [2]="Optional[bool]", [3]="Optional[int,bool]",
+    [4]="Optional[str]", [8]="Optional[float]"
+};
 static int optional_signature_mask(Span t) {
-    return is(t,"Optional[bool]")?2:is(t,"Optional[int]")?1:is(t,"Optional[int,bool]")?3:is(t,"Optional[str]")?4:is(t,"Optional[float]")?8:0;
+    for(int mask=1;mask<=8;mask++)
+        if(optional_types[mask] && is(t,optional_types[mask])) return mask;
+    return 0;
 }
 static Span scan_signature_type(void) {
     const char *saved=cursor;
     if(take("Optional")) {
         int mask=scan_optional_candidates();
-        if(mask==2) return (Span){"Optional[bool]",14};
-        if(mask==4) return (Span){"Optional[str]",13};
-        if(mask==8) return (Span){"Optional[float]",15};
-        if(mask==1) return (Span){"Optional[int]",13};
-        if(mask==3) return (Span){"Optional[int,bool]",18};
+        if(mask>0 && mask<=8 && optional_types[mask])
+            return (Span){optional_types[mask],strlen(optional_types[mask])};
         cursor=saved;
         return (Span){0};
     }

@@ -21,8 +21,17 @@ fn join(left:int,right:int)->int{
     return status
 }
 
+fn finish_arm(exits:int)->int{
+    var status:int = 0
+    if(exits == 0 or host.branch_action("loop") != 0){
+        status = host.branch_action("keep_aliases")
+    }
+    return status + host.branch_action("reset_aliases")
+}
+
 fn main()->int{
     const left:int = host.branch_action("then")
+    var aliases:int = finish_arm(left)
     var right:int = 0
     if(host.branch_action("else") != 0){
         if(host.at("if") != 0){
@@ -30,8 +39,9 @@ fn main()->int{
         }else{
             right = host.branch_action("block")
         }
+        aliases = aliases + finish_arm(right)
     }
-    const status:int = join(left,right)
+    const status:int = aliases + join(left,right)
     if(left != 0 and right != 0){return 1}
     return status
 }

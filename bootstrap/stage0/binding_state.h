@@ -1,0 +1,90 @@
+/* 每個區塊在離開時將紀錄截回入口長度，包含重新賦值的事件。 */
+typedef struct { Span binding; int moved; } NodeChange;
+static struct { NodeChange *items; size_t count, capacity; } node_changes;
+
+/* 名稱取最近的可見宣告。型別、借用及移交依原宣告位置比對，避免槽位重用。 */
+enum LookupKind { BY_NAME=1, BY_DECLARATION, BY_CHANGE };
+#ifdef VOILES_LOCAL_RULES
+#include "seed_runtime.h"
+extern int64_t voiles_local_rules_entry(SeedMachine *);
+typedef struct {
+    const Names *table;
+    Span target;
+    size_t next, floor;
+    enum LookupKind kind;
+} BindingSearch;
+
+static int64_t binding_fact(void *context,const char *op,const char *key) {
+    BindingSearch *q=context;
+    if(strcmp(op,"local_fact")) abort();
+    if(!strcmp(key,"lookup")) return q->kind;
+    if(!strcmp(key,"previous")) {
+        if(q->next==q->floor) return 0;
+        --q->next;
+        return 1;
+    }
+    if(!strcmp(key,"spelling")) return same(q->table->items[q->next],q->target);
+    if(!strcmp(key,"declaration")) return q->table->items[q->next].p==q->target.p;
+    if(!strcmp(key,"change")) return node_changes.items[q->next].binding.p==q->target.p;
+    abort();
+}
+#endif
+static size_t binding_index(const Names *table,Span target,size_t limit,enum LookupKind kind) {
+#ifdef VOILES_LOCAL_RULES
+    BindingSearch q={.table=table,.target=target,.next=limit,.kind=kind};
+    while(q.next) {
+        q.floor=q.next>8192 ? q.next-8192 : 0;
+        SeedMachine machine={.context=&q,.host=binding_fact};
+        if(voiles_local_rules_entry(&machine)) return q.next;
+        if(q.next!=q.floor) abort();
+    }
+#else
+    while(limit) {
+        --limit;
+        Span candidate=kind==BY_CHANGE ? node_changes.items[limit].binding : table->items[limit];
+        if(kind==BY_NAME ? same(candidate,target) : candidate.p==target.p) return limit;
+    }
+#endif
+    return SIZE_MAX;
+}
+static size_t visible_slot(Span n) {
+    return binding_index(&locals,n,locals.count,BY_NAME);
+}
+static size_t declaration_index(const Names *table,Span n) {
+    return binding_index(table,n,table->count,BY_DECLARATION);
+}
+static int declaration_in(const Names *table,Span n) {
+    return declaration_index(table,n)!=SIZE_MAX;
+}
+static int local_in(const Names *table,Span n) {
+    size_t id=visible_slot(n);
+    return id!=SIZE_MAX && declaration_in(table,locals.items[id]);
+}
+
+static int node_moved_at(Span binding,size_t limit) {
+    size_t i=binding_index(NULL,binding,limit,BY_CHANGE);
+    return i!=SIZE_MAX && node_changes.items[i].moved;
+}
+
+static int node_moved(Span binding) {
+    return node_moved_at(binding,node_changes.count);
+}
+
+static void record_node_state(Span binding,int moved) {
+    if(node_changes.count==node_changes.capacity) {
+        if(node_changes.capacity>SIZE_MAX/2/sizeof(NodeChange)) error("持有狀態表過大");
+        size_t capacity=node_changes.capacity ? node_changes.capacity*2 : 32;
+        NodeChange *items=realloc(node_changes.items,capacity*sizeof *items);
+        if(!items) error("記憶體不足");
+        node_changes.items=items;
+        node_changes.capacity=capacity;
+    }
+    node_changes.items[node_changes.count++]=(NodeChange){binding,moved};
+}
+
+/* 保留分支、迴圈對字串及結構移交的既有限制，重新賦值不算新移交。 */
+static size_t restricted_moves;
+static void transfer_binding(Span binding) {
+    record_node_state(binding,1);
+    ++restricted_moves;
+}

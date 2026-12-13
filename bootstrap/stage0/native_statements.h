@@ -1,8 +1,6 @@
 /* Bindings are identified by declaration, so a later block can reuse a name. */
 static int writable_slot(size_t index) {
-    for(size_t i=0;i<mutable_slots.count;i++)
-        if(mutable_slots.items[i].p==locals.items[index].p) return 1;
-    return 0;
+    return declaration_in(&mutable_slots,locals.items[index]);
 }
 
 #ifdef VOILES_FLOW_SCAN
@@ -207,8 +205,7 @@ static void native_assignment(void) {
             invalidate_borrows(id);
             fputs("{ AUTO_TEXT rhs=",out);
             text_expression();
-            for(size_t i=0;i<moved_text.count;i++)
-                if(moved_text.items[i].p==locals.items[id].p) moved_text.items[i]=(Span){0};
+            restore_text(id);
             fprintf(out,"; store(&local_%zu,take(&rhs)); }\n",id);
         }
     } else if(decimal_name(n)) {
@@ -528,8 +525,7 @@ static int flow_branch(Names *changes);
 static void branch_changes(Names *changes,size_t end,int exits) {
     for(size_t i=node_changes.count;i<end;i++) {
         Span binding=node_changes.items[i].binding;
-        size_t slot=0;
-        while(slot<locals.count && locals.items[slot].p!=binding.p) ++slot;
+        size_t slot=declaration_index(&locals,binding);
         int action=ownership_rule((OwnershipQuery){.slot=slot,.end=end,.exits=exits,.tracking=changes!=NULL});
         if(action==REJECT_CHANGE) error("容器移交後仍有可達路徑");
         if(action==KEEP_CHANGE && !declaration_in(changes,binding)) append(changes,binding);
@@ -539,9 +535,8 @@ static void branch_changes(Names *changes,size_t end,int exits) {
 /* 至少一條續行路徑改變。移交取聯集，恢復持有取交集。 */
 static void join_collection(Span binding,int all_changed) {
 #ifdef VOILES_BORROWS
-    size_t slot=0;
-    while(slot<locals.count && locals.items[slot].p!=binding.p) ++slot;
-    if(slot==locals.count) abort();
+    size_t slot=declaration_index(&locals,binding);
+    if(slot==SIZE_MAX) abort();
     CollectionAccess query={binding,slot,JOIN_COLLECTION,all_changed};
     SeedMachine machine={.context=&query,.host=collection_fact};
     if(voiles_collection_entry(&machine)!=0) error("容器分支狀態無法合流");
@@ -559,18 +554,47 @@ static void prove_optional_return(Span n,int test,int alternative) {
     }
 }
 
+typedef struct { Span alias; Invalidation cause; } AliasChange;
 typedef struct {
+    AliasChange *changes;
+    size_t count, capacity, start;
     Span optional, binding;
     int present, then_exits, else_exits;
     Names yes, no, then_pending;
     size_t next_yes, next_no;
 } BranchFrame;
 
+/* 兩臂從同一組借用出發。保留來源順序，合流時只取每個外層別名的第一個失效點。 */
+static void collect_aliases(BranchFrame *b) {
+    for(size_t i=b->start;i<invalid_aliases.count;i++) {
+        Span alias=invalid_aliases.items[i];
+        if(!declaration_in(&locals,alias)) continue;
+        if(b->count==b->capacity) {
+            if(b->capacity>SIZE_MAX/2/sizeof(AliasChange)) error("借用狀態表過大");
+            size_t capacity=b->capacity ? b->capacity*2 : 8;
+            AliasChange *next=realloc(b->changes,capacity*sizeof *next);
+            if(!next) error("記憶體不足");
+            b->changes=next;
+            b->capacity=capacity;
+        }
+        b->changes[b->count++]=(AliasChange){alias,invalidations[i]};
+    }
+}
+static void merge_aliases(BranchFrame *b) {
+    for(size_t i=0;i<b->count;i++) {
+        AliasChange change=b->changes[i];
+        if(!declaration_in(&invalid_aliases,change.alias))
+            append_invalidation(change.alias,change.cause);
+    }
+    free(b->changes);
+}
+
 static int flow_if(void);
 
 static int branch_action(BranchFrame *b,const char *key) {
     if(!strcmp(key,"then")) {
         Names entry=copy_pending();
+        b->start=invalid_aliases.count;
         b->then_exits=flow_branch(&b->yes);
         b->then_pending=copy_pending();
         restore_pending(entry);
@@ -598,7 +622,11 @@ static int branch_action(BranchFrame *b,const char *key) {
         b->else_exits=flow_branch(&b->no);
         return b->else_exits;
     }
+    if(!strcmp(key,"loop")) return loop_depth!=0;
+    if(!strcmp(key,"keep_aliases")) { collect_aliases(b); return 0; }
+    if(!strcmp(key,"reset_aliases")) { invalid_aliases.count=b->start; return 0; }
     if(!strcmp(key,"merge")) {
+        merge_aliases(b);
         fputs("} }\n",out);
         merge_pending(b->then_pending,b->then_exits,b->else_exits);
         return 0;
@@ -636,7 +664,13 @@ static int parse_branches(BranchFrame *b) {
 #else
 static int parse_branches(BranchFrame *b) {
     branch_action(b,"then");
-    if(branch_action(b,"else")) branch_action(b,at("if")?"chain":"block");
+    if(!b->then_exits || loop_depth) collect_aliases(b);
+    invalid_aliases.count=b->start;
+    if(branch_action(b,"else")) {
+        branch_action(b,at("if")?"chain":"block");
+        if(!b->else_exits || loop_depth) collect_aliases(b);
+        invalid_aliases.count=b->start;
+    }
     branch_action(b,"merge");
     for(size_t i=0;i<b->yes.count;i++)
         join_collection(b->yes.items[i],b->else_exits || declaration_in(&b->no,b->yes.items[i]));
@@ -682,7 +716,6 @@ static int flow_block(void) {
 #else
 static int flow_branch(Names *changes) {
     int exits=0;
-    size_t previous_moves=moved_text.count;
     Span proof=optional_return_proof, present_proof=optional_present_proof;
     int proof_type=optional_return_type;
     optional_return_type=0;
@@ -710,7 +743,7 @@ static int flow_branch(Names *changes) {
         if(!exits) cursor=saved;
     }
     if(!exits) exits=flow_sequence(present_proof);
-    if(moved_text.count!=previous_moves || moved_records.count!=scope_base[nesting-1].moves)
+    if(restricted_moves!=scope_base[nesting-1].moves)
         error("迴圈不允許跨迭代移交");
     size_t expired=invalid_aliases.count;
     size_t moves=node_changes.count;

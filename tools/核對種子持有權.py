@@ -72,6 +72,13 @@ for element in ('int', 'bool', 'list[int]', 'Optional[int]', 'Optional[int,bool]
         cases.append((f'var xs:{kind}={empty}\nreturn count(xs.move())', True,
                       f'fn count(xs:{kind})->int{{return len(xs)+42}}\n'))
 
+# 反向查詢必須還原正確的候選集合，不能只靠空容器測試。
+for mask in ('int', 'int,bool', 'str', 'int,str', 'bool,str', 'int,bool,str', 'bool', 'float'):
+    for kind, literal in [('int', '42'), ('bool', 'true'), ('str', '"*"'), ('float', '4.2')]:
+        valid = kind in mask.split(',')
+        cases.append((f'var xs:list[Optional[{mask}]]=[{literal}]\nreturn len(xs)+41', valid))
+        cases.append((f'var xs:dict{{str,Optional[{mask}]}}={{"k":{literal}}}\nreturn len(xs)+41', valid))
+
 for kind, empty in [('list[list[bool]]', '[]'), ('dict{int,list[int]}', '{}'),
                     ('dict{bool,Optional[int]}', '{}'), ('list[list[Optional[int]]]', '[]'),
                     ('list[Optional[int,int]]', '[]'), ('list[Optional[int,float]]', '[]')]:
@@ -251,6 +258,46 @@ for bad in ['var x:str="0"', 'var x:float=1.0', 'var x:Optional[int]=1',
             'var x:list[int]=[]', 'var x:Cell=Cell(n=1)']:
     cases.append((owner + bad + '\nreturn s[x][0]', False))
 
+
+# 外層宣告即使槽位相同也不能繼承其他區塊的持有狀態。
+moved_text = 'var s:str="x"\nconst old:str=s.move()\n'
+for arm, valid in [
+    ('s="*"', True),
+    ('s=s[0]', False),
+    ('if(false){s="*"}', False),
+    ('if(true){s="*"}else{s="x"}', True),
+    ('if(false){s="*"}else{return s[0][0]}', False),
+    ('if(true){s="*"}else{return 0}', True),
+    ('if(false){return 0}else{s="*"}', True),
+    ('if(false){s="x"}else if(true){s="*"}else{s="y"}', True),
+    ('if(false){s="x"}else if(true){s="*"}', False),
+    ('if(true){if(false){s="x"}else{s="*"}}else{return 0}', True),
+    ('if(true){if(false){s="*"}}else{s="x"}', False),
+    ('while(false){s="*"}', False),
+]:
+    cases.append((moved_text + arm + '\nreturn s[0][0]', valid))
+
+view = 'var s:str="*"\nconst a:str=s.borrow()\n'
+for body, valid in [
+    ('if(false){s[0]="x"\nreturn 0}\nreturn a[0][0]', True),
+    ('if(false){s[0]="x"}else{return a[0][0]}\nreturn 42', True),
+    ('if(true){return a[0][0]}else{s[0]="x"}\nreturn 42', True),
+    ('if(false){s="x"}else if(true){return a[0][0]}\nreturn 0', True),
+    ('if(false){s[0]="x"}\nreturn a[0][0]', False),
+    ('if(true){return 42}else{s="x"}\nreturn a[0][0]', False),
+    ('if(false){s="x"}else{var b:str=s.borrow()}\nreturn 42', False),
+    ('if(true){s="x"}else{s="y"}\nreturn a[0][0]', False),
+    ('if(false){s="x"\nreturn 0}\nvar b:str=s.borrow()\nreturn 42', False),
+    ('if(false){s="x"\nreturn 0}\nconst b:str=s.borrow()\nreturn b[0][0]', True),
+    ('while(true){if(true){s="x"\nbreak}else{break}}\nreturn a[0][0]', False),
+]:
+    cases.append((view + body, valid))
+cases.extend([
+    ('var s:str="*"\nif(true){var a:str=s.borrow()\na[0]="*"}\nconst a:str=s.borrow()\nreturn a[0][0]', True),
+    ('var x:list[int]=[42]\nif(true){var x:dict{str,bool}={"v":true}}\nreturn x.pop()', True),
+    ('if(true){var v:float=1.0}\nvar v:int=42\nreturn v', True),
+    ('if(true){var v:str="*"}\nvar v:Cell=Cell(n=40)\nreturn v.read()', True),
+])
 
 # 移交後先求值再恢復目標，借用別名只在 with 區塊內有效。
 for kind, value, read in [

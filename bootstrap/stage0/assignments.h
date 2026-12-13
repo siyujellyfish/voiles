@@ -4,7 +4,7 @@ extern int64_t voiles_assignments_entry(SeedMachine *);
 typedef enum { WRITE_DELAYED, WRITE_ASSIGN, WRITE_COMPOUND } WriteMode;
 typedef struct {
     WriteMode mode;
-    int kind;
+    int kind, type;
     Span n;
     size_t slot, owner;
     const char *saved, *operation;
@@ -23,12 +23,11 @@ static int assign_fact(WriteFrame *f,const char *key) {
     if(!strcmp(key,"local")) return contains(&locals,n);
     if(!strcmp(key,"bool_name")) return bool_name(n);
     if(!strcmp(key,"writable")) return writable_slot(f->slot);
-    if(!strcmp(key,"text")) return text_name(n);
-    if(!strcmp(key,"decimal")) return decimal_name(n);
-    if(!strcmp(key,"optional")) return optional_int_name(n);
-    if(!strcmp(key,"collection")) return collection_kind(n);
-    if(!strcmp(key,"record")) return local_record_type(locals.items[f->slot]).n!=0;
-    if(!strcmp(key,"instance")) return record_type(local_record_type(locals.items[f->slot]))!=NULL;
+    if(!strcmp(key,"text")) return f->type==SLOT_TEXT;
+    if(!strcmp(key,"decimal")) return f->type==SLOT_DECIMAL;
+    if(!strcmp(key,"optional")) return f->type==SLOT_OPTIONAL;
+    if(!strcmp(key,"collection")) return f->type>0;
+    if(!strcmp(key,"record") || !strcmp(key,"instance")) return f->type==SLOT_RECORD;
     if(!strcmp(key,"single")) return single_source_io;
     if(!strcmp(key,"public")) return program_diagnostics;
     if(!strcmp(key,"borrowed")) return declaration_in(&borrowed_nodes,locals.items[f->slot]);
@@ -73,7 +72,7 @@ static int64_t assign_host(void *context,const char *op,const char *key) {
     else if(!strcmp(key,"initialized")) require_initialized(n);
     else if(!strcmp(key,"sum")) native_sum(0);
     else if(!strcmp(key,"site")) emit_arithmetic_site(f->operation);
-    else if(!strcmp(key,"resolve")) f->slot=local_index(n);
+    else if(!strcmp(key,"resolve")) { f->slot=local_index(n); f->type=slot_type(f->slot); }
     else if(!strcmp(key,"local")) fprintf(out,"local_%zu",id);
     else if(!strcmp(key,"member")) diagnostic.role=VALUE_MEMBER;
     else if(!strcmp(key,"replace")) diagnostic.role=VALUE_REPLACE;
@@ -85,10 +84,8 @@ static int64_t assign_host(void *context,const char *op,const char *key) {
     else if(!strcmp(key,"store_index"))
         fprintf(out,"; AUTO_TEXT replaced=replace_text(&local_%zu,position,rhs,SEED_SITE); (void)replaced; }\n",f->owner);
     else if(!strcmp(key,"expression")) text_expression();
-    else if(!strcmp(key,"revive")) {
-        for(size_t i=0;i<moved_text.count;i++)
-            if(moved_text.items[i].p==locals.items[id].p) moved_text.items[i]=(Span){0};
-    } else if(!strcmp(key,"store")) fprintf(out,"; store(&local_%zu,take(&rhs)); }\n",id);
+    else if(!strcmp(key,"revive")) restore_text(id);
+    else if(!strcmp(key,"store")) fprintf(out,"; store(&local_%zu,take(&rhs)); }\n",id);
     else if(!strcmp(key,"optional"))
         run_candidate((CandidateFrame){.assignment=1,.target=id,.mask=optional_mask(n),.use=OPTIONAL_ITEM});
     else if(!strcmp(key,"field")) record_write(id);

@@ -1,12 +1,46 @@
 /* Integer collections use the same owned nodes as the public C backend. */
-static Names integer_lists, text_dicts, nested_lists, nested_dicts, borrowed_nodes, selections;
+static Names borrowed_nodes, selections;
 /* 1～4 保留既有整數及巢狀清單的種類；其餘是純量布林清單與字典。 */
 enum { BOOL_LIST=5, BOOL_BOOL_DICT, INT_INT_DICT, INT_BOOL_DICT, BOOL_INT_DICT, STR_BOOL_DICT, OPTIONAL_INT_LIST, STR_OPTIONAL_INT_DICT, OPTIONAL_UNION_LIST, STR_OPTIONAL_UNION_DICT, OPTIONAL_STRING_LIST, STR_OPTIONAL_STRING_DICT, OPTIONAL_INT_STRING_LIST, STR_OPTIONAL_INT_STRING_DICT, OPTIONAL_BOOL_STRING_LIST, STR_OPTIONAL_BOOL_STRING_DICT, OPTIONAL_ALL_LIST, STR_OPTIONAL_ALL_DICT, OPTIONAL_BOOL_LIST, STR_OPTIONAL_BOOL_DICT, OPTIONAL_FLOAT_LIST, STR_OPTIONAL_FLOAT_DICT };
-static Names scalar_collections[STR_OPTIONAL_FLOAT_DICT+1];
 
 enum { RECORD_LIST_BASE=STR_OPTIONAL_FLOAT_DICT+1 };
-static Names record_list_owners, record_list_types;
+static Names collection_bindings;
+static int *collection_kinds;
 
+/* key=0 表示清單。兩個解析入口共用種類編號，保留各自的錯誤位置。 */
+#ifdef VOILES_CONTAINER_TYPES
+#include "seed_runtime.h"
+extern int64_t voiles_container_types_entry(SeedMachine *);
+typedef struct { int query, kind, key, nested, optional, boolean; } ContainerType;
+static int64_t container_host(void *context,const char *op,const char *key) {
+    ContainerType *t=context;
+    if(strcmp(op,"container_fact")) abort();
+    if(!strcmp(key,"query")) return t->query;
+    if(!strcmp(key,"kind")) return t->kind;
+    if(!strcmp(key,"key")) return t->key;
+    if(!strcmp(key,"nested")) return t->nested;
+    if(!strcmp(key,"optional")) return t->optional;
+    if(!strcmp(key,"boolean")) return t->boolean;
+    abort();
+}
+static int container_query(ContainerType t) {
+    SeedMachine machine={.context=&t,.host=container_host};
+    return (int)voiles_container_types_entry(&machine);
+}
+static int container_type(int key,int nested,int optional,int boolean) {
+    return container_query((ContainerType){.key=key,.nested=nested,.optional=optional,.boolean=boolean});
+}
+enum { IS_DICT=1, TEXT_KEY, BOOL_KEY, BOOL_VALUE, ELEMENT_MASK, NESTED_LIST };
+static int container_property(int kind,int query) {
+    return container_query((ContainerType){.query=query,.kind=kind});
+}
+static int dict_kind(int kind) { return container_property(kind,IS_DICT); }
+static int text_key_kind(int kind) { return container_property(kind,TEXT_KEY); }
+static int bool_key_kind(int kind) { return container_property(kind,BOOL_KEY); }
+static int bool_value_kind(int kind) { return container_property(kind,BOOL_VALUE); }
+static int element_mask(int kind) { return container_property(kind,ELEMENT_MASK); }
+static int nested_kind(int kind) { return container_property(kind,NESTED_LIST); }
+#else
 static int dict_kind(int kind) { return kind==2 || kind==4 || (kind>=BOOL_BOOL_DICT && kind<=STR_BOOL_DICT) || (kind>=OPTIONAL_INT_LIST && kind<RECORD_LIST_BASE && (kind-OPTIONAL_INT_LIST)%2==1); }
 static int text_key_kind(int kind) { return kind==2 || kind==4 || kind==STR_BOOL_DICT || (kind>=OPTIONAL_INT_LIST && kind<RECORD_LIST_BASE && (kind-OPTIONAL_INT_LIST)%2==1); }
 static int bool_key_kind(int kind) { return kind==BOOL_BOOL_DICT || kind==BOOL_INT_DICT; }
@@ -24,6 +58,15 @@ static int optional_collection_kind(int mask,int dict) {
     return 0;
 }
 static int nested_kind(int kind) { return kind==3 || kind==4; }
+static int container_type(int key,int nested,int optional,int boolean) {
+    if(nested) return boolean || key>1 ? 0 : (key?4:3);
+    if(optional) return key>1 ? 0 : optional_collection_kind(optional,key!=0);
+    if(!key) return boolean?BOOL_LIST:1;
+    if(key==1) return boolean?STR_BOOL_DICT:2;
+    if(key==2) return boolean?INT_BOOL_DICT:INT_INT_DICT;
+    return boolean?BOOL_BOOL_DICT:BOOL_INT_DICT;
+}
+#endif
 static int uses_nodes, collection_result, optional_result;
 static Names optional_integer_values, optional_boolean_values;
 static int optional_mask(Span n) {
@@ -104,36 +147,7 @@ static int collection_type_kind(Span type) {
     for(int k=1;k<RECORD_LIST_BASE;k++) if(is(type,collection_types[k])) return k;
     return 0;
 }
-/* key=0 表示清單。兩個解析入口共用種類編號，保留各自的錯誤位置。 */
-#ifdef VOILES_CONTAINER_TYPES
-#include "seed_runtime.h"
-extern int64_t voiles_container_types_entry(SeedMachine *);
-typedef struct { int key, nested, optional, boolean; } ContainerType;
-static int64_t container_host(void *context,const char *op,const char *key) {
-    ContainerType *t=context;
-    if(strcmp(op,"container_fact")) abort();
-    if(!strcmp(key,"key")) return t->key;
-    if(!strcmp(key,"nested")) return t->nested;
-    if(!strcmp(key,"optional")) return t->optional;
-    if(!strcmp(key,"boolean")) return t->boolean;
-    if(!strcmp(key,"optional_kind")) return optional_collection_kind(t->optional,t->key!=0);
-    abort();
-}
-static int container_type(int key,int nested,int optional,int boolean) {
-    ContainerType t={key,nested,optional,boolean};
-    SeedMachine machine={.context=&t,.host=container_host};
-    return (int)voiles_container_types_entry(&machine);
-}
-#else
-static int container_type(int key,int nested,int optional,int boolean) {
-    if(nested) return boolean || key>1 ? 0 : (key?4:3);
-    if(optional) return key>1 ? 0 : optional_collection_kind(optional,key!=0);
-    if(!key) return boolean?BOOL_LIST:1;
-    if(key==1) return boolean?STR_BOOL_DICT:2;
-    if(key==2) return boolean?INT_BOOL_DICT:INT_INT_DICT;
-    return boolean?BOOL_BOOL_DICT:BOOL_INT_DICT;
-}
-#endif
+
 
 /* 前置簽章掃描不能吞掉掃描器專用 list[Record] ABI。 */
 static int scan_collection_type(void) {
@@ -180,56 +194,27 @@ fail:
     return 0;
 }
 static void register_collection(Span n,int kind) {
-    if(kind>=RECORD_LIST_BASE) {
-        append(&record_list_owners,n); append(&record_list_types,records[kind-RECORD_LIST_BASE].name);
-        uses_nodes=uses_text=1; return;
+    if(kind<=0 || (kind>=RECORD_LIST_BASE && (size_t)(kind-RECORD_LIST_BASE)>=record_count)) abort();
+    size_t capacity=collection_bindings.capacity;
+    append(&collection_bindings,n);
+    if(collection_bindings.capacity!=capacity) {
+        int *next=realloc(collection_kinds,collection_bindings.capacity*sizeof *next);
+        if(!next) error("記憶體不足");
+        collection_kinds=next;
     }
-    append(kind>=BOOL_LIST?&scalar_collections[kind]:kind==1?&integer_lists:kind==2?&text_dicts:kind==3?&nested_lists:&nested_dicts,n);
+    collection_kinds[collection_bindings.count-1]=kind;
     uses_nodes=uses_text=1;
 }
 static int at_collection_call(void);
 static void collection_call(int kind);
 
+static int declared_collection(Span d) {
+    size_t i=declaration_index(&collection_bindings,d);
+    return i==SIZE_MAX ? 0 : collection_kinds[i];
+}
 static int collection_kind(Span n) {
-    if(!contains(&locals,n)) return 0;
-    Span d=locals.items[local_index(n)];
-    for(size_t i=0;i<record_list_owners.count;i++)
-        if(record_list_owners.items[i].p==d.p) return collection_type_kind(record_list_types.items[i]);
-    if(declaration_in(&integer_lists,d)) return 1;
-    if(declaration_in(&text_dicts,d)) return 2;
-    if(declaration_in(&nested_lists,d)) return 3;
-    if(declaration_in(&nested_dicts,d)) return 4;
-    for(int kind=BOOL_LIST;kind<RECORD_LIST_BASE;kind++)
-        if(declaration_in(&scalar_collections[kind],d)) return kind;
-    return 0;
-}
-
-/* 每個區塊在離開時將紀錄截回入口長度，包含重新賦值的事件。 */
-typedef struct { Span binding; int moved; } NodeChange;
-static struct { NodeChange *items; size_t count, capacity; } node_changes;
-
-static int node_moved_at(Span binding,size_t limit) {
-    for(size_t i=limit;i>0;i--) {
-        NodeChange change=node_changes.items[i-1];
-        if(change.binding.p==binding.p) return change.moved;
-    }
-    return 0;
-}
-
-static int node_moved(Span binding) {
-    return node_moved_at(binding,node_changes.count);
-}
-
-static void record_node_state(Span binding,int moved) {
-    if(node_changes.count==node_changes.capacity) {
-        if(node_changes.capacity>SIZE_MAX/2/sizeof(NodeChange)) error("容器狀態表過大");
-        size_t capacity=node_changes.capacity ? node_changes.capacity*2 : 32;
-        NodeChange *items=realloc(node_changes.items,capacity*sizeof *items);
-        if(!items) error("記憶體不足");
-        node_changes.items=items;
-        node_changes.capacity=capacity;
-    }
-    node_changes.items[node_changes.count++]=(NodeChange){binding,moved};
+    size_t id=visible_slot(n);
+    return id==SIZE_MAX ? 0 : declared_collection(locals.items[id]);
 }
 
 static size_t collection_move_floor;
@@ -848,7 +833,7 @@ static int selection_binding(SelectionFrame *f,const char *key) {
         size_t i=f->field++;
         fprintf(out,"local_%zu.f%zu=selected->items[%zu].value->number;\n",f->base,i,i);
     } else if(!strcmp(key,"optional")) register_optional(alias,element_mask(f->kind));
-    else if(!strcmp(key,"list")) append(&integer_lists,alias);
+    else if(!strcmp(key,"list")) register_collection(alias,1);
     else if(!strcmp(key,"node")) fprintf(out,"Node *local_%zu=selected;\n",f->base);
     else if(!strcmp(key,"integer")) fprintf(out,"int64_t local_%zu=scalar(selected,SEED_SITE);\n",f->base);
     else abort();
