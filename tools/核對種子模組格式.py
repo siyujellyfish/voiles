@@ -145,3 +145,11 @@ with tempfile.TemporaryDirectory() as directory:
     caller = 'fn main()->int{var b:Box=make()\nreturn b.n}'
     compare(path, factory + caller, True)
     compare(path, factory.replace('return b.move()', 'return b') + caller, False)
+
+
+    # 具名匯入依類別篩選，仍保留區域字串對同名匯入的遮蔽。
+    path.with_name('lib.voil').write_text(
+        'share number:int=42\nshare message:str="*"\nfn answer()->int{return 42}\n', encoding='utf-8')
+    compare(path, 'import number from lib as n\nfn main()->int{return n}', True)
+    compare(path, 'import answer from lib as n\nfn main()->int{return n}', False)
+    compare(path, 'import number from lib as n\nfn main()->int{return n()}', False)

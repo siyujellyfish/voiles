@@ -145,13 +145,16 @@ static void transfer_text(size_t id) {
     fprintf(out,"take(&local_%zu)",id);
 }
 
+static int imported_text_filter(size_t index,void *context) {
+    size_t *slot=context;
+    *slot=first_name_prefix(&shared_text,imported_symbols.items[index],imported_text_count);
+    return *slot!=SIZE_MAX;
+}
 static size_t imported_text_slot(Span alias) {
-    if(reading_imported_entry && !contains(&locals,alias)) {
-        for(size_t i=0;i<imported_aliases.count;i++) if(same(imported_aliases.items[i],alias)) {
-            for(size_t j=0;j<imported_text_count;j++) if(same(imported_symbols.items[i],shared_text.items[j])) return j;
-        }
-    }
-    return SIZE_MAX;
+    size_t slot=SIZE_MAX;
+    if(reading_imported_entry && !contains(&locals,alias))
+        (void)first_name_filtered(&imported_aliases,alias,imported_aliases.count,imported_text_filter,&slot);
+    return slot;
 }
 
 static int text_name(Span n) {

@@ -583,10 +583,10 @@ static inline void local_value(Span n) {
         return;
     }
     if(reading_imported_entry) {
-        for(size_t i=0;i<imported_aliases.count;i++)
-            if(same(imported_aliases.items[i],n) && contains(&shared_ints,imported_symbols.items[i])) {
-                fputs("shared_",out); write_span(imported_symbols.items[i]); return;
-            }
+        size_t alias=imported_int_index(n);
+        if(alias!=SIZE_MAX) {
+            fputs("shared_",out); write_span(imported_symbols.items[alias]); return;
+        }
     }
     if(!reading_imported_entry && contains(&shared_ints,n)) {
         fputs("shared_",out); write_span(n); return;

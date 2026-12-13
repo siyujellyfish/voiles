@@ -74,6 +74,9 @@ static void check_field_commit(void) {
 }
 
 /* 跨段正反向搜尋必須保持各自的第一個／最後一個名稱語意。 */
+static int after_index(size_t index,void *context) {
+    return index>*(const size_t *)context;
+}
 static void check_name_search(void) {
     Names table={.items=entries,.count=LARGE,.capacity=LARGE};
     const size_t indices[]={0,BOUNDARY-1,BOUNDARY,BOUNDARY+1,LARGE-1};
@@ -88,6 +91,11 @@ static void check_name_search(void) {
     Span saved=entries[LARGE-1];
     entries[LARGE-1]=target;
     assert(first_name_index(&table,target)==BOUNDARY);
+    size_t cutoff=BOUNDARY;
+    assert(first_name_filtered(&table,target,table.count,after_index,&cutoff)==LARGE-1);
+    assert(first_name_filtered(&table,target,LARGE-1,after_index,&cutoff)==SIZE_MAX);
+    assert(first_name_prefix(&table,target,BOUNDARY)==SIZE_MAX);
+    assert(first_name_prefix(&table,target,BOUNDARY+1)==BOUNDARY);
     assert(binding_index(&table,target,table.count,BY_NAME)==LARGE-1);
     assert(declaration_index(&table,target)==LARGE-1);
     assert(declaration_index(&table,entries[BOUNDARY])==BOUNDARY);

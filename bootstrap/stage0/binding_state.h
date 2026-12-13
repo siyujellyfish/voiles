@@ -4,6 +4,7 @@ static struct { NodeChange *items; size_t count, capacity; } node_changes;
 
 /* 名稱取最近的可見宣告。型別、借用及移交依原宣告位置比對，避免槽位重用。 */
 enum LookupKind { BY_NAME=1, BY_DECLARATION, BY_CHANGE, BY_FIRST_NAME };
+typedef int (*NameFilter)(size_t,void *);
 #ifdef VOILES_LOCAL_RULES
 #include "seed_runtime.h"
 extern int64_t voiles_local_rules_entry(SeedMachine *);
@@ -12,6 +13,8 @@ typedef struct {
     Span target;
     size_t next, floor;
     enum LookupKind kind;
+    NameFilter filter;
+    void *filter_context;
 } BindingSearch;
 
 static int64_t binding_fact(void *context,const char *op,const char *key) {
@@ -29,6 +32,7 @@ static int64_t binding_fact(void *context,const char *op,const char *key) {
         return 1;
     }
     if(!strcmp(key,"first_spelling")) return same(q->table->items[q->next-1],q->target);
+    if(!strcmp(key,"first_allowed")) return !q->filter || q->filter(q->next-1,q->filter_context);
     if(!strcmp(key,"spelling")) return same(q->table->items[q->next],q->target);
     if(!strcmp(key,"declaration")) return q->table->items[q->next].p==q->target.p;
     if(!strcmp(key,"change")) return node_changes.items[q->next].binding.p==q->target.p;
@@ -54,11 +58,12 @@ static size_t binding_index(const Names *table,Span target,size_t limit,enum Loo
     return SIZE_MAX;
 }
 /* 工廠及匯入表沿用第一個相符名稱，而非區域宣告的最近名稱。 */
-static size_t first_name_index(const Names *table,Span target) {
+static size_t first_name_filtered(const Names *table,Span target,size_t limit,NameFilter filter,void *context) {
+    if(limit>table->count) abort();
 #ifdef VOILES_LOCAL_RULES
-    BindingSearch q={.table=table,.target=target,.kind=BY_FIRST_NAME};
-    while(q.next<table->count) {
-        size_t remaining=table->count-q.next;
+    BindingSearch q={.table=table,.target=target,.kind=BY_FIRST_NAME,.filter=filter,.filter_context=context};
+    while(q.next<limit) {
+        size_t remaining=limit-q.next;
         q.floor=q.next+(remaining>8192 ? 8192 : remaining);
         SeedMachine machine={.context=&q,.host=binding_fact};
         int64_t result=voiles_local_rules_entry(&machine);
@@ -66,9 +71,23 @@ static size_t first_name_index(const Names *table,Span target) {
         if(result!=0 || q.next!=q.floor) abort();
     }
 #else
-    for(size_t i=0;i<table->count;i++) if(same(table->items[i],target)) return i;
+    for(size_t i=0;i<limit;i++)
+        if(same(table->items[i],target) && (!filter || filter(i,context))) return i;
 #endif
     return SIZE_MAX;
+}
+static inline size_t first_name_index(const Names *table,Span target) {
+    return first_name_filtered(table,target,table->count,NULL,NULL);
+}
+static inline size_t first_name_prefix(const Names *table,Span target,size_t limit) {
+    return first_name_filtered(table,target,limit,NULL,NULL);
+}
+static int imported_int_filter(size_t index,void *context) {
+    (void)context;
+    return contains(&shared_ints,imported_symbols.items[index]);
+}
+static size_t imported_int_index(Span n) {
+    return first_name_filtered(&imported_aliases,n,imported_aliases.count,imported_int_filter,NULL);
 }
 static size_t visible_slot(Span n) {
     return binding_index(&locals,n,locals.count,BY_NAME);
