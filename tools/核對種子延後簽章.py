@@ -59,3 +59,66 @@ with tempfile.TemporaryDirectory() as directory:
             expected = (1, '', f'{path}:2:{diagnostic}\n') if diagnostic else (0, '42\n' if mode == 'run' else '', '')
             if (result.returncode, result.stdout, result.stderr) != expected:
                 raise AssertionError((args, expected, result))
+    def verify_signature(lines, accepted):
+        path.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+        outputs = [subprocess.run([c, 'emit-c', path], capture_output=True, encoding='utf-8', timeout=15)
+                   for c in sys.argv[1:]]
+        for result in outputs:
+            if (result.returncode != int(not accepted) or bool(result.stderr) == accepted or
+                    bool(result.stdout) != accepted or
+                    (result.stdout, result.stderr) != (outputs[0].stdout, outputs[0].stderr)):
+                raise AssertionError((lines, [r.stderr for r in outputs]))
+        if accepted:
+            actual = subprocess.run([sys.argv[-1], 'run', path], capture_output=True, encoding='utf-8', timeout=15)
+            if (actual.returncode, actual.stdout, actual.stderr) != (0, '42\n', ''):
+                raise AssertionError((lines, actual))
+
+    # 比對前向與一般宣告的實際產碼，涵蓋布林不佔用一般槽位的情形。
+    for fn, body in [
+        ('fn f(b:bool,n:int)->int{if(b){return n}else{return 0}}', 'return f(n=42,b=true)'),
+        ('fn f(a:int,b:bool,c:int)->int{if(b){return a+c}else{return 0}}', 'return f(40,true,2)'),
+        ('fn f(a:int,)->int{return a}', 'return f(42,)'),
+        ('fn f(a:int)->bool{return a==1}', 'if(f(1)){return 42}else{return 0}'),
+        ('fn f(a:float,b:int)->int{return b}', 'return f(0.5,42)'),
+        ('fn f(a:bool,b:list[int],c:int)->int{if(a){return len(b)+c}else{return 0}}',
+         'var xs:list[int]=[1,2]\nreturn f(true,xs.move(),40)'),
+        ('fn f(a:Optional[int])->int{if(a!=none){return a}\nreturn 0}', 'return f(42)'),
+        ('fn f(a:int)->Optional[int]{return a}', 'var x:Optional[int]=f(42)\nif(x!=none){return x}\nreturn 0'),
+        ('fn f()->list[int]{var x:list[int]=[42]\nreturn x.move()}', 'var xs:list[int]=f()\nreturn xs.pop()'),
+        ('fn f(a:dict{str,int})->int{with a["x"] as n {return n}}',
+         'var d:dict{str,int}={"x":42}\nreturn f(d.move())'),
+        ('fn f(a:int)->none{return none}', 'f(1)\nreturn 42'),
+        ('fn f(a:int)->str{return "*"}', 'return 42'),
+    ]:
+        main = 'fn main()->int{\n' + body + '\n}'
+        for lines in ((main, fn), (fn, main)):
+            verify_signature(lines, True)
+
+    # 兩個擁有資源的引數與布林、整數混合，依來源順序求值再按簽章傳入。
+    fn = 'fn f(x:int,y:bool,z:list[int],v:Optional[int])->int{if(y){return x+len(z)}else{return 0}}'
+    for args, valid in [
+        ('40,true,xs.move(),42', True),
+        ('v=42,z=xs.move(),y=true,x=40', True),
+        ('40,v=42,y=true,z=xs.move()', True),
+        ('40,true,xs,42', False),
+        ('40,true,xs.move(),xs.move()', False),
+        ('40,true,xs.move(),v=42,v=1', False),
+        ('40,true,xs.move()', False),
+    ]:
+        main = 'fn main()->int{\nvar xs:list[int]=[1,2]\nreturn f(' + args + ')\n}'
+        for lines in ((fn, main), (main, fn)):
+            verify_signature(lines, valid)
+
+    # 字串與整數混合的多參數函式沿用獨立路徑，必須先宣告。
+    for params, expr, args, valid in [
+        ('a:str,b:int', 'b', '"a",42', True),
+        ('a:int,b:str', 'a', '42,"a"', True),
+        ('a:str,b:str', '42', '"a","b"', True),
+        ('a:str,b:int', 'b', 'b=42,a="a"', True),
+        ('a:str,b:bool', '42', '"a",true', False),
+        ('a:str,a:int', '42', '"a",42', False),
+    ]:
+        fn = f'fn f({params})->int{{return {expr}}}'
+        main = f'fn main()->int{{return f({args})}}'
+        for lines, accepted in [((fn, main), valid), ((main, fn), False)]:
+            verify_signature(lines, accepted)

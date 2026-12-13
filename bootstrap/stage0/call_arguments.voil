@@ -1,0 +1,33 @@
+import host
+
+fn evaluate()->int{
+    if(host.call_kind("optional") != 0){return host.call_step("optional")}
+    if(host.call_kind("collection") != 0){return host.call_step("collection")}
+    if(host.call_kind("float") != 0){return host.call_step("float")}
+    if(host.call_kind("str") != 0){return host.call_step("text")}
+    if(host.call_kind("bool") != 0){return host.call_step("bool")}
+    return host.call_step("integer")
+}
+
+fn transfer()->int{
+    if(host.call_kind("optional") != 0){return host.call_step("move_optional")}
+    if(host.call_kind("collection") != 0){return host.call_step("move_collection")}
+    if(host.call_kind("str") != 0){return host.call_step("move_text")}
+    return host.call_step("copy")
+}
+
+fn main()->int{
+    var status:int = 0
+    while(host.call_step("next") != 0){
+        if(host.call_kind("first") == 0){status = status + host.expect(",")}
+        status = status + host.call_step("resolve")
+        status = status + evaluate()
+    }
+    if(host.call_kind("scalar") != 0 and host.at(",") != 0){status = status + host.expect(",")}
+    status = status + host.expect(")")
+    status = status + host.call_step("invoke")
+    while(host.call_step("next") != 0){
+        status = status + transfer()
+    }
+    return status
+}

@@ -1,0 +1,67 @@
+import host
+
+fn parameter()->int{
+    if(host.function_step("name") == 0){return -3}
+    var status:int = host.expect(":")
+    if(host.function_fact("async") != 0){status = status + host.function_step("wait_parameter")}
+    if(host.function_fact("bool") != 0){return status + host.function_step("bool")}
+    if(host.function_fact("optional") != 0){
+        if(host.function_step("optional") == 0){return -4}
+    }else if(host.function_fact("collection") != 0){
+        if(host.function_step("collection") == 0){return -5}
+    }else if(host.function_fact("float") != 0){
+        status = status + host.function_step("float")
+    }else{
+        status = status + host.expect("int")
+    }
+    return status + host.function_step("local")
+}
+
+fn result_type()->int{
+    var status:int = host.function_step("result")
+    if(host.function_fact("async") != 0){status = status + host.function_step("wait_result")}
+    if(host.function_fact("bool") != 0){return status + host.function_step("return_bool")}
+    if(host.function_fact("none") != 0){return status + host.function_step("return_none")}
+    if(host.function_fact("str") != 0){return status + host.function_step("return_text")}
+    if(host.function_fact("optional") != 0){
+        if(host.function_step("return_optional") == 0){return -6}
+        return status
+    }
+    if(host.function_fact("collection") != 0){
+        if(host.function_step("return_collection") == 0){return -7}
+        return status
+    }
+    return status + host.expect("int")
+}
+
+fn text_parameters()->int{
+    var status:int = 0
+    while(host.scan_take(",") != 0){
+        if(host.function_step("unique") == 0){return -8}
+        status = status + host.expect(":")
+        status = status + host.function_step("read_type")
+        if(host.function_fact("str") != 0){
+            status = status + host.function_step("text_local")
+        }else if(host.function_fact("int") == 0){return -9}
+        status = status + host.function_step("append")
+    }
+    status = status + host.expect(")")
+    status = status + host.expect("->")
+    if(host.at("bool") != 0){return status + host.function_step("return_bool")}
+    if(host.at("str") != 0){return status + host.function_step("return_text")}
+    return status + host.expect("int")
+}
+
+fn main()->int{
+    if(host.function_fact("mixed") != 0){return text_parameters()}
+    if(host.function_fact("main") != 0){return -1}
+    if(host.function_fact("shared") != 0){return -2}
+    var status:int = host.expect("(")
+    while(host.function_step("next") != 0){
+        if(host.function_fact("first") == 0){status = status + host.expect(",")}
+        const checked:int = parameter()
+        if(checked != 0){return checked}
+    }
+    if(host.at(",") != 0){status = status + host.expect(",")}
+    return status + host.expect(")") + host.expect("->") + result_type()
+}

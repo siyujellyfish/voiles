@@ -1,0 +1,38 @@
+import host
+
+fn emit_type()->int{
+    if(host.output_fact("node") != 0){return host.output_step("node")}
+    if(host.output_fact("text") != 0){return host.output_step("text")}
+    if(host.output_fact("bool") != 0){return host.output_step("bool")}
+    return host.output_step("integer")
+}
+
+fn main()->int{
+    var status:int = 0
+    if(host.output_fact("prototype") == 0){
+        if(host.output_fact("return_node") != 0){
+            status = host.output_step("return_node")
+        }else if(host.output_fact("return_text") != 0){
+            status = host.output_step("return_text")
+        }else{
+            status = host.output_step("return_scalar")
+        }
+        status = status + host.output_step("open")
+    }
+    while(host.output_step("next") != 0){
+        status = status + emit_type()
+    }
+    if(host.output_fact("prototype") != 0){return status}
+    status = status + host.output_step("body")
+    while(host.output_step("next") != 0){
+        if(host.output_fact("bool") == 0){
+            if(host.output_fact("node") != 0){
+                status = status + host.output_step("own_node")
+            }else if(host.output_fact("text") != 0){
+                status = status + host.output_step("own_text")
+            }
+            status = status + host.output_step("advance")
+        }
+    }
+    return status
+}

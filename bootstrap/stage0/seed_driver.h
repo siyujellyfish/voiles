@@ -177,8 +177,12 @@ public_cli=getenv("VOILES_PUBLIC_CLI")!=NULL;
             else fputs(sig && node_signature_type(sig->result)?"static Node *v_":contains(&text_results,functions.items[i])?"static Text *v_":"static int64_t v_",stdout);
             fwrite(functions.items[i].p,1,functions.items[i].n,stdout);
             fputs("(SeedMachine *, unsigned",stdout);
+#ifdef VOILES_SIGNATURE_OUTPUT
+            if(sig) emit_signature(sig,1);
+#else
             if(sig) for(size_t j=0;j<sig->types.count;j++)
                 fputs(node_signature_type(sig->types.items[j])?", Node *":is(sig->types.items[j],"str")?", Text *":", int64_t",stdout);
+#endif
             if(contains(&decimal_functions,functions.items[i])) fputs(", int64_t, int64_t",stdout);
             for(size_t j=0;j<unary_functions.count;j++) if(same(unary_functions.items[j],functions.items[i])) {
                 SeedRecord *r=record_type(parameter_types.items[j]);
