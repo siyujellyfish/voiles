@@ -29,6 +29,16 @@ static void emit_record_move(size_t id,SeedRecord *record) {
     fprintf(out,"move_%zu(&local_%zu)",(size_t)(record-records),id);
 }
 
+static void complete_field(Names *pending,Span field) {
+    for(size_t i=0;i<pending->count;i++) if(same(pending->items[i],field)) {
+        pending->items[i]=pending->items[--pending->count];
+        break;
+    }
+}
+#ifdef VOILES_RECORD_FIELDS
+#include "record_fields.h"
+#endif
+
 static void field_value(SeedRecord *r,size_t id,size_t slot) {
     Span type=r->types.items[slot];
     const char *previous=diagnostic.field_error;
@@ -40,6 +50,9 @@ static void field_value(SeedRecord *r,size_t id,size_t slot) {
         diagnostic.field_error=is(type,"str") ? "靜態錯誤: 需要獨立字串建構值" :
             is(type,"float") ? "靜態錯誤: 需要 decimal64 建構值" :
             is(type,"bool") ? "靜態錯誤: 需要布林建構值" : "靜態錯誤: 需要整數建構值";
+#ifdef VOILES_RECORD_FIELDS
+    run_member((MemberFrame){.mode=MEMBER_EMIT,.type=type,.id=id,.slot=slot});
+#else
     if(is(type,"str")) {
         fprintf(out,"store(&local_%zu.f%zu,",id,slot);
         text_expression(); fputs(");\n",out);
@@ -54,6 +67,7 @@ static void field_value(SeedRecord *r,size_t id,size_t slot) {
         native_sum(0);
         fprintf(out,"local_%zu.f%zu=operand_0; }\n",id,slot);
     }
+#endif
     diagnostic.field_error=previous;
 }
 
@@ -69,6 +83,9 @@ static void record_write(size_t id) {
     Span n=locals.items[id];
     require_live_record(n);
     SeedRecord *r=record_type(local_record_type(n));
+#ifdef VOILES_RECORD_FIELDS
+    run_member((MemberFrame){.mode=MEMBER_WRITE,.r=r,.id=id});
+#else
     expect(".");
     Span field=name();
     size_t slot=field_index(r,field);
@@ -78,11 +95,9 @@ static void record_write(size_t id) {
     field_value(r,id,slot);
     if(pending && pending->count) {
         if(nesting!=1) error("延後初始化需要無條件路徑");
-        for(size_t i=0;i<pending->count;i++) if(same(pending->items[i],field)) {
-            pending->items[i]=pending->items[--pending->count];
-            break;
-        }
+        complete_field(pending,field);
     }
+#endif
 }
 
 static void record_binding(void) {
@@ -107,6 +122,9 @@ static void record_binding(void) {
     fprintf(out,"SeedRecord%zu local_%zu={0};\n",rid,id);
     if(constructor==r) {
         Names supplied={0};
+#ifdef VOILES_RECORD_FIELDS
+        member_arguments(r,id,&supplied,0);
+#else
         expect("(");
         if(!take(")")) {
             do {
@@ -118,6 +136,7 @@ static void record_binding(void) {
             } while(take(",") && !at(")"));
             expect(")");
         }
+#endif
         Names pending={0};
         check_record((RecordQuery){.op=CONSTRUCT_RECORD,.type=r,.id=id,.mutable=mutable,
                                    .supplied=&supplied,.pending=&pending});
@@ -160,6 +179,9 @@ static void append_record(size_t id,int kind) {
     size_t rid=(size_t)(r-records), temp=locals.count;
     fprintf(out,"{ SeedRecord%zu local_%zu={0};\n",rid,temp);
     Names supplied={0};
+#ifdef VOILES_RECORD_FIELDS
+    member_arguments(r,temp,&supplied,1);
+#else
     expect("(");
     if(!take(")")) {
         do {
@@ -169,6 +191,7 @@ static void append_record(size_t id,int kind) {
         } while(take(",") && !at(")"));
         expect(")");
     }
+#endif
     check_record((RecordQuery){.op=CONSTRUCT_RECORD,.type=r,.id=temp,.element=1,.supplied=&supplied});
     free(supplied.items);
     fputs("AUTO_NODE item=node(RECORD,0,SEED_SITE);\n",out);

@@ -1,0 +1,75 @@
+import host
+
+fn declaration()->int{
+    if(host.member_fact("rust") != 0){return -1}
+    var status:int = host.expect("struct") + host.member_step("name")
+    if(host.member_fact("duplicate_type") != 0){return -2}
+    status = status + host.member_step("allocate") + host.expect("{")
+    while(host.member_take("}") == 0){
+        if(host.member_fact("method") != 0){
+            status = status + host.member_step("method")
+        }else{
+            status = status + host.member_step("site")
+            const immutable:int = host.member_take("const")
+            if(immutable == 0){status = status + host.expect("var")}
+            status = status + host.member_step("name")
+            if(host.member_fact("duplicate_field") != 0){return -3}
+            status = status + host.member_step("field") + host.expect(":") + host.member_step("type")
+            if(host.member_type("str") != 0){
+                status = status + host.member_step("text")
+            }else if(host.member_type("int") == 0 and host.member_type("bool") == 0 and host.member_type("float") == 0){
+                return -4
+            }
+            status = status + host.member_step("bind_type")
+            if(immutable != 0){status = status + host.member_step("constant")}
+            if(host.member_take("=") != 0){
+                status = status + host.member_step("default")
+                if(host.member_fact("public") != 0 and host.member_type("int") != 0 and host.at(".") != 0){return -5}
+                status = status + host.member_step("save")
+            }else{
+                if(immutable != 0){return -6}
+                status = status + host.member_step("empty")
+            }
+        }
+    }
+    return status
+}
+
+fn arguments()->int{
+    var status:int = host.expect("(")
+    if(host.member_take(")") != 0){return status}
+    const element:int = host.member_fact("element")
+    var more:int = 1
+    while(more != 0){
+        status = status + host.member_step("name")
+        if(element != 0){status = status + host.expect("=")}
+        if(host.member_fact("supplied") != 0){return -7}
+        status = status + host.member_step("supply")
+        if(element == 0){status = status + host.expect("=")}
+        status = status + host.member_step("slot") + host.member_step("value")
+        more = host.member_take(",")
+        if(more != 0 and host.at(")") != 0){more = 0}
+    }
+    return status + host.expect(")")
+}
+
+fn write()->int{
+    var status:int = host.expect(".") + host.member_step("name") + host.member_step("slot")
+    status = status + host.member_step("validate") + host.expect("=") + host.member_step("value")
+    if(host.member_fact("pending") != 0){
+        if(host.member_fact("unconditional") == 0){return -8}
+        status = status + host.member_step("complete")
+    }
+    return status
+}
+
+fn main()->int{
+    if(host.member_fact("declaration") != 0){return declaration()}
+    if(host.member_fact("arguments") != 0){return arguments()}
+    if(host.member_fact("write") != 0){return write()}
+    if(host.member_type("str") != 0){return host.member_step("store") + host.member_step("string") + host.member_step("close")}
+    if(host.member_type("float") != 0){return host.member_step("assign") + host.member_step("decimal") + host.member_step("end")}
+    var status:int = host.member_step("begin")
+    if(host.member_type("bool") != 0){return status + host.member_step("boolean") + host.member_step("store_bool")}
+    return status + host.member_step("integer") + host.member_step("store_int")
+}

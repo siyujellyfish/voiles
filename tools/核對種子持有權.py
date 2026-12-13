@@ -106,6 +106,35 @@ for key, expr in [('str', '"x"'), ('int', '1+1'), ('bool', 'true')]:
                       f'd.set({expr},{second})\nwith d[{expr}] as x {{{result}}}', True))
 
 
+# 同一欄位型別分別走預設值、具名引數及宣告後寫入。
+for kind, literal in [('int', '42'), ('bool', 'true'), ('float', '4.2'), ('str', '"*"')]:
+    read = {'int': 'return b.x', 'str': 'return b.x[0][0]',
+            'bool': 'if(b.x){return 42}else{return 0}',
+            'float': 'if(b.x!=4.2){return 0}else{return 42}'}[kind]
+    default = f'struct Box{{var x:{kind}={literal}}}\n'
+    required = f'struct Box{{var x:{kind}}}\n'
+    cases.extend([
+        (f'var b:Box=Box()\n{read}', True, default),
+        (f'var b:Box=Box(x={literal},)\n{read}', True, required),
+        (f'var b:Box=Box()\nb.x={literal}\n{read}', True, required),
+        (f'var b:Box=Box(x={literal},x={literal})\nreturn 0', False, required),
+        ('return 0', False, f'struct Box{{const x:{kind}}}\n'),
+        ('return 0', False, f'struct Box{{var x:{kind}\nvar x:int}}\n'),
+    ])
+
+cases.extend([
+    ('return 0', False, 'struct Cell{}\n'),
+    ('return 0', False, 'struct Bad{var n:Unknown}\n'),
+    ('var v:Cell=Cell(n=1,n)\nreturn 0', False),
+    ('var xs:list[Cell]=[]\nxs.append(Cell(n=1,n))\nreturn 0', False),
+    ('var v:Cell=Cell()\nif(true){v.n=40}\nreturn 0', False),
+    ('var v:Cell=Cell(extra=2,n=40,)\nreturn v.read()', True),
+    ('var xs:list[Cell]=[]\nxs.append(Cell(extra=2,n=40,))\nwith xs[0] as v{return v.read()}', True),
+    ('var v:Pair=Pair()\nv.b=2\nv.a=40\nreturn v.a+v.b', True,
+     'struct Pair{var a:int\nvar b:int}\n'),
+])
+
+
 def invoke(compiler, mode, path):
     result = subprocess.run([compiler, mode, path], capture_output=True, encoding='utf-8', timeout=20)
     return result.returncode, result.stdout, result.stderr

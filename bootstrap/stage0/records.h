@@ -54,16 +54,21 @@ static size_t field_index(const SeedRecord *record,Span n) {
     for(size_t i=0;i<record->fields.count;i++) if(same(record->fields.items[i],n)) return i;
     error("未知結構欄位"); return 0;
 }
-static void seed_record(void) {
-    if(rust) error("結構種子目前只支援 C 輸出");
-    expect("struct"); Span n=name();
-    if(record_type(n) || contains(&functions,n)) error("重複結構名稱");
+static SeedRecord *allocate_record(Span n) {
     if(record_count>=SIZE_MAX/sizeof(*records)) error("結構過多");
     SeedRecord *next=realloc(records,(record_count+1)*sizeof *records);
     if(!next) error("記憶體不足");
     records=next;
     SeedRecord *r=&records[record_count++];
     *r=(SeedRecord){.name=n,.file=file,.source=source};
+    return r;
+}
+#ifndef VOILES_RECORD_FIELDS
+static void seed_record(void) {
+    if(rust) error("結構種子目前只支援 C 輸出");
+    expect("struct"); Span n=name();
+    if(record_type(n) || contains(&functions,n)) error("重複結構名稱");
+    SeedRecord *r=allocate_record(n);
     expect("{");
     while(!take("}")) {
         if(starts("fn")) { record_method(r); continue; }
@@ -91,6 +96,7 @@ static void seed_record(void) {
         append(&r->defaults,value);
     }
 }
+#endif
 #ifdef VOILES_NATIVE_RECORDS
 #include "seed_runtime.h"
 extern int64_t voiles_native_records_entry(SeedMachine *);
