@@ -277,7 +277,7 @@ static int readable_optional(Span n,int candidate) {
 }
 
 static void reject_collection_return(void) {
-    if(public_cli && !single_source_io && return_site && last_emitted_site==return_site) {
+    if(program_diagnostics && !single_source_io && return_site && last_emitted_site==return_site) {
         cursor=last_emitted_site;
         error("靜態錯誤: 回傳型別不符");
     }
@@ -304,12 +304,12 @@ static size_t checked_collection_slot(Span n,int write,const char *declaration) 
         reject_collection_return();
         error("容器不存在或已移交");
     }
-    if((result==2 || result==3) && write==1 && public_cli && !single_source_io) {
+    if((result==2 || result==3) && write==1 && program_diagnostics && !single_source_io) {
         cursor=n.p;
         error("靜態錯誤: 容器操作的權限或參數型別不符");
     }
     if(result==2 || result==4) {
-        if(public_cli && !single_source_io && declaration) {
+        if(program_diagnostics && !single_source_io && declaration) {
             cursor=declaration;
             error("靜態錯誤: 容器需要具型別常值或有效的整筆移動來源");
         }
@@ -373,7 +373,7 @@ static int initializer_kind(int mask) {
 #endif
 
 static void candidate_diagnostic(int result,const char *declaration) {
-    if(result && declaration && public_cli && !single_source_io) {
+    if(result && declaration && program_diagnostics && !single_source_io) {
         cursor=declaration;
         error("靜態錯誤: 容器需要具型別常值或有效的整筆移動來源");
     }
@@ -491,7 +491,7 @@ static void optional_binding(void) {
     uses_nodes=uses_text=1;
     size_t id=locals.count;
     fprintf(out,"AUTO_NODE local_%zu=NULL; {\n",id);
-    if(public_cli && !single_source_io && !(mask&2) && (at("true") || at("false"))) {
+    if(program_diagnostics && !single_source_io && !(mask&2) && (at("true") || at("false"))) {
         cursor=declaration;
         error("靜態錯誤: 容器需要具型別常值或有效的整筆移動來源");
     }
@@ -533,7 +533,7 @@ static int item_step(ItemFrame *f,const char *key) {
     } else if(!strcmp(key,"candidate")) {
         int literal=f->literal;
         int mask=element_mask(kind);
-        if(literal && public_cli && !single_source_io) {
+        if(literal && program_diagnostics && !single_source_io) {
             space();
             int bit=at("true") || at("false") ? 2 : at("\"") ? 4 :
                     digit(*cursor) ? (decimal_operand()?8:1) : 0;
@@ -646,11 +646,11 @@ static int64_t collection_syntax_host(void *context,const char *op,const char *k
     if(!strcmp(key,"record")) return k>=RECORD_LIST_BASE;
     if(!strcmp(key,"bytes")) return k==1 && standard_call_ahead()==STANDARD_BYTES;
     if(!strcmp(key,"call")) return at_collection_call();
-    if(!strcmp(key,"public")) return public_cli && !single_source_io;
+    if(!strcmp(key,"public")) return program_diagnostics && !single_source_io;
     if(!strcmp(key,"bool_key")) return bool_key_kind(k);
     if(!strcmp(key,"bool_value")) return bool_value_kind(k) || (element_mask(k)&2);
     if(!strcmp(key,"open")) {
-        if(public_cli && !single_source_io && k==1 && (at("true") || at("false"))) {
+        if(program_diagnostics && !single_source_io && k==1 && (at("true") || at("false"))) {
             space();
             error("靜態錯誤: 容器常值與宣告型別不符");
         }
@@ -688,7 +688,7 @@ static void collection_binding(void) {
     expect(":");
     const char *start=cursor;
     int record_kind=scan_collection_type();
-    if(!record_kind && public_cli && !single_source_io && take("list") && take("[") &&
+    if(!record_kind && program_diagnostics && !single_source_io && take("list") && take("[") &&
        peek_word().n && !keyword(peek_word())) {
         cursor=declaration;
         error("靜態錯誤: 容器需要具型別常值或有效的整筆移動來源");
@@ -751,7 +751,7 @@ static void collection_binding(void) {
     fprintf(out,"AUTO_NODE local_%zu=",id);
     space();
     if(take(dict?"{":"[")) {
-        if(public_cli && !single_source_io && kind==1 && (at("true") || at("false"))) {
+        if(program_diagnostics && !single_source_io && kind==1 && (at("true") || at("false"))) {
             space();
             error("靜態錯誤: 容器常值與宣告型別不符");
         }
@@ -789,7 +789,7 @@ static void collection_method(void) {
 #else
     if(nested_kind(kind)) error("巢狀容器只支援唯讀選取");
     expect("."); expect(dict_kind(kind)?"set":"append"); expect("(");
-    if(public_cli && !single_source_io && (at("true") || at("false")) &&
+    if(program_diagnostics && !single_source_io && (at("true") || at("false")) &&
        ((dict_kind(kind) && !bool_key_kind(kind)) || (!dict_kind(kind) &&
          !bool_value_kind(kind) && !(element_mask(kind)&2)))) {
         cursor=n.p;
@@ -799,7 +799,7 @@ static void collection_method(void) {
     else collection_insert(id,kind,0);
     expect(")");
 #endif
-    if(public_cli && !single_source_io && (take("+") || take("-"))) {
+    if(program_diagnostics && !single_source_io && (take("+") || take("-"))) {
         const char *rhs=cursor;
         native_sum(0);
         while(cursor>rhs && (cursor[-1]==' ' || cursor[-1]=='\t' || cursor[-1]=='\r' || cursor[-1]=='\n')) --cursor;

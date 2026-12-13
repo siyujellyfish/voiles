@@ -8,7 +8,7 @@
 typedef struct { const char *p; size_t n; } Span;
 typedef struct { Span *items; size_t count, capacity; } Names;
 static const char *file, *source, *cursor;
-static int seed_returns_bool;
+static int seed_returns_bool, program_diagnostics;
 static int rust, host_imported, public_cli, single_source_io;
 static const char *return_site;
 static FILE *out;
@@ -67,6 +67,17 @@ static inline void space(void) {
     }
     skip_source_trivia();
 }
+/* 已越過開頭引號。裸檔在實際換行處恢復，讓下一行仍能參與診斷。 */
+static int scan_quoted_end(int recover) {
+    while(*cursor && *cursor!='"') {
+        if(recover && (*cursor=='\r' || *cursor=='\n')) return 0;
+        if(*cursor=='\\' && cursor[1]) ++cursor;
+        ++cursor;
+    }
+    if(!*cursor) return 0;
+    ++cursor;
+    return 1;
+}
 /* Quoted content is one unit even when scanning without compact tokens. */
 static inline int scan_seed_symbol(const char *unterminated) {
     space();
@@ -76,15 +87,7 @@ static inline int scan_seed_symbol(const char *unterminated) {
     else {
         ++cursor;
         if(c=='"') {
-            while(*cursor && *cursor!='"') {
-                if(*cursor=='\\' && cursor[1]) ++cursor;
-                ++cursor;
-            }
-            if(!*cursor) {
-                if(unterminated) error(unterminated);
-                return c;
-            }
-            ++cursor;
+            if(!scan_quoted_end(0) && unterminated) error(unterminated);
         } else if(first(c)) {
             while(word(*cursor)) ++cursor;
         } else if(digit(c)) {
@@ -110,24 +113,26 @@ static inline int take(const char *token) {
 }
 static const char *last_emitted_site, *condition_site;
 static inline void reject_condition_type(void) {
-    if(public_cli && !single_source_io && condition_site) {
+    if(program_diagnostics && !single_source_io && condition_site) {
         cursor=condition_site;
         error("靜態錯誤: 分支需要 bool 條件");
     }
 }
 static inline int starts(const char *token);
 static inline void statement_site(void) {
-    if(!public_cli || rust || host_imported) return;
+    if(!program_diagnostics || rust || host_imported) return;
     space();
     if(last_emitted_site==cursor) return;
     last_emitted_site=cursor;
     diagnostic.field_error=NULL;
-    diagnostic.path=file;
-    diagnostic.input=source;
-    diagnostic.site=cursor;
+    const char *end=cursor;
+    if(first(*end)) while(word(*end)) ++end;
+    else if(*end) ++end;
+    diagnostic.origin=(SourceSpan){file,source,{cursor,(size_t)(end-cursor)}};
     diagnostic.role=starts("return") ? VALUE_RETURN : VALUE_OTHER;
     if(starts("if") || starts("try") || starts("with") || starts("while") || starts("for"))
         diagnostic.control_flow=1;
+    if(!public_cli) return;
     size_t line,column;
     voiles_position(source,cursor,&line,&column);
     fputs("\n#undef SEED_SITE\n#define SEED_SITE \"",out);
@@ -143,9 +148,9 @@ static inline void finish_declaration(void) {
     if(p==source || p[-1]=='\r' || p[-1]=='\n') return;
     /* 預讀可能已越過註解。從宣告起點重新找出最後一段空白，
        不能逆向配對引號，字串內也可能有跳脫引號。 */
-    if(p-source>=3 && !memcmp(p-3,"\"\"\"",3) && diagnostic.input==source && diagnostic.site) {
+    if(p-source>=3 && !memcmp(p-3,"\"\"\"",3) && diagnostic.origin.input==source && diagnostic.origin.token.p) {
         const char *end=cursor;
-        cursor=diagnostic.site;
+        cursor=diagnostic.origin.token.p;
         int separated=0;
         while(cursor<end) {
             (void)scan_seed_symbol("字串未結束");
@@ -168,11 +173,11 @@ static inline Span name(void) {
     if(tokens) {
         const SeedToken *t=current_token();
         if(t->kind==1) { cursor=source+t->end; value_failure("關鍵字不能作為名稱"); }
-        if(t->kind!=2) value_failure(public_cli && !single_source_io ? "語法錯誤: 需要合法的名稱或型別名稱" : "預期名稱");
+        if(t->kind!=2) value_failure(program_diagnostics && !single_source_io ? "語法錯誤: 需要合法的名稱或型別名稱" : "預期名稱");
         cursor=source+t->end;
         return (Span){source+t->start,t->end-t->start};
     }
-    if (!first(*cursor)) value_failure(public_cli && !single_source_io ? "語法錯誤: 需要合法的名稱或型別名稱" : "預期名稱");
+    if (!first(*cursor)) value_failure(program_diagnostics && !single_source_io ? "語法錯誤: 需要合法的名稱或型別名稱" : "預期名稱");
     const char *start=cursor++;
     while (word(*cursor)) ++cursor;
     Span result={start,(size_t)(cursor-start)};
@@ -268,13 +273,13 @@ static int pending_name(Span n) {
 static void require_initialized(Span n) {
     if(pending_name(n)) {
         if(single_source_io) { cursor=n.p; error("靜態錯誤: 變數在所有可達路徑完成初始化前不可讀取"); }
-        if(public_cli && diagnostic.site && !flow_diagnostic(diagnostic)) {
+        if(program_diagnostics && diagnostic.origin.token.p && !flow_diagnostic(diagnostic)) {
             for(size_t i=delayed_names.count;i>0;i--) if(same(delayed_names.items[i-1],n)) {
                 cursor=delayed_sites.items[i-1].p;
                 error("靜態錯誤: 此執行路徑需要初值");
             }
         }
-        if(public_cli && return_site && return_site==last_emitted_site) {
+        if(program_diagnostics && return_site && return_site==last_emitted_site) {
             cursor=return_site;
             error("靜態錯誤: 回傳型別不符");
         }
@@ -1092,7 +1097,7 @@ static inline void term(const char *local) {
         return;
     }
     if(element && !strcmp(local,"result")) { list_result(); return; }
-    if(public_cli && !strcmp(local,"result") && (at("true") || at("false"))) {
+    if(program_diagnostics && !strcmp(local,"result") && (at("true") || at("false"))) {
         space();
         if(single_source_io) error("靜態錯誤: 回傳值型別與函式標註不一致");
         cursor=return_site;
@@ -1158,7 +1163,7 @@ static void pop_body_scope(void) {
 static inline void begin_body(void) {
     condition_site=NULL;
     if(nesting==192) error("種子解析巢狀過深");
-    if(!nesting && public_cli && !single_source_io) {
+    if(!nesting && program_diagnostics && !single_source_io) {
         diagnostic.object_result=returned_record!=NULL;
         diagnostic.text_result=text_result;
         diagnostic.typed_signature=seed_returns_bool || decimal_result || none_result || optional_result || collection_result ||
@@ -1171,7 +1176,7 @@ static inline void begin_body(void) {
         space();
         if(at("}")) error("語法錯誤: 語句區塊至少必須有一條語句");
     }
-    if(public_cli && !single_source_io && nesting==1) inspect_flow_body();
+    if(program_diagnostics && !single_source_io && nesting==1) inspect_flow_body();
     if(element) {
         scope_base[nesting-1].constants=0;
         list_statements(0);

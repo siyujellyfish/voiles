@@ -22,7 +22,7 @@ static int scope_fact(ScopeMode mode,const char *key) {
     if(!strcmp(key,"limit")) return nesting>=sizeof scope_base/sizeof scope_base[0];
     if(!strcmp(key,"depth")) return (int)nesting;
     if(!strcmp(key,"single")) return single_source_io;
-    if(!strcmp(key,"public")) return public_cli;
+    if(!strcmp(key,"public")) return program_diagnostics;
     if(!strcmp(key,"rust")) return rust;
     if(!strcmp(key,"continuation")) return continuation;
     if(!strcmp(key,"element")) return element!=NULL;

@@ -134,7 +134,8 @@ link_compiler() (
 cp "$work/2/parser.c" "$work/parser.c"
 link_compiler "$work"
 cp "$src/seed_runtime.h" "$work/seed_runtime.h"
-"$work/compiler" build "$root/bootstrap/lexer/main.voil" -o "$work/lexer"
+# 診斷位置會寫入原生產物。兩代都使用穩定的專案相對路徑。
+(cd "$root" && "$work/compiler" build bootstrap/lexer/main.voil -o "$work/lexer")
 mkdir "$work/rebuilt"
 rebuild() {
     unit=$1
@@ -178,7 +179,7 @@ cmp "$work/compiler.c" "$work/rebuilt/compiler.c"
 link_compiler "$work/rebuilt"
 cmp "$work/compiler" "$work/rebuilt/compiler"
 cp "$src/seed_runtime.h" "$work/rebuilt/seed_runtime.h"
-"$work/rebuilt/compiler" build "$root/bootstrap/lexer/main.voil" -o "$work/rebuilt/lexer"
+(cd "$root" && "$work/rebuilt/compiler" build bootstrap/lexer/main.voil -o "$work/rebuilt/lexer")
 cmp "$work/lexer" "$work/rebuilt/lexer"
 "$work/rebuilt/lexer" "$root/bootstrap/lexer/scanner.voil" --compact > "$work/rebuilt/scanner.tokens"
 cmp "$work/scanner.tokens" "$work/rebuilt/scanner.tokens"

@@ -160,7 +160,7 @@ static void native_assignment(void) {
     if(text_name(n) && at("[")) diagnostic.role=VALUE_REPLACE;
     if(!writable_slot(id)) {
         if(single_source_io) { cursor=n.p; error("靜態錯誤: const 宣告不可再次賦值"); }
-        if(public_cli && (optional_int_name(n) || declaration_in(&borrowed_nodes,locals.items[id]))) {
+        if(program_diagnostics && (optional_int_name(n) || declaration_in(&borrowed_nodes,locals.items[id]))) {
             cursor=n.p;
             error("靜態錯誤: 缺少可寫區域純量");
         }
@@ -336,7 +336,7 @@ static int native_try(void) {
     HandlerFrame frame={0};
     int result=parse_handler(&frame);
     if(result==-1) {
-        if(public_cli && !single_source_io) { space(); error("語法錯誤: 未知的例外型別"); }
+        if(program_diagnostics && !single_source_io) { space(); error("語法錯誤: 未知的例外型別"); }
         error("未知例外類別");
     }
     if(result==-2) error("重複例外綁定");
@@ -395,7 +395,7 @@ static int optional_flag_binding(void) {
     size_t slot=local_index(value);
     if(!readable_optional(value,0)) {
 #endif
-        if(public_cli && !single_source_io) { cursor=saved; error("靜態錯誤: 區域純量初值型別不符"); }
+        if(program_diagnostics && !single_source_io) { cursor=saved; error("靜態錯誤: 區域純量初值型別不符"); }
         error("Optional 已移交");
     }
 #ifndef VOILES_FLAG_BINDING

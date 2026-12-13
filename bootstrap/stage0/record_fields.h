@@ -21,7 +21,7 @@ static int member_fact(MemberFrame *m,const char *key) {
     if(!strcmp(key,"duplicate_type")) return record_type(m->n) || contains(&functions,m->n);
     if(!strcmp(key,"method")) return starts("fn");
     if(!strcmp(key,"duplicate_field")) return contains(&m->r->fields,m->n);
-    if(!strcmp(key,"public")) return public_cli && !single_source_io;
+    if(!strcmp(key,"public")) return program_diagnostics && !single_source_io;
     if(!strcmp(key,"element")) return m->element;
     if(!strcmp(key,"supplied")) return contains(m->supplied,m->n);
     if(!strcmp(key,"pending")) return m->pending && m->pending->count;

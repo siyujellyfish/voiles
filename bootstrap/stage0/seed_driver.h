@@ -13,7 +13,7 @@ static char *load(const char *path) {
     FILE *f=fopen(path,"rb");
     if(!f) {
         const char *kind=io_kind(errno);
-        if(import_file && public_cli) {
+        if(import_file && program_diagnostics) {
             size_t line,column;
             voiles_position(import_source,import_site,&line,&column);
             fprintf(stderr,"%s:%zu:%zu: 匯入失敗：",import_file,line,column);
@@ -436,42 +436,56 @@ static enum SeedMode seed_mode(int argc,char **argv) {
 }
 #endif
 
-/* 裸檔按來源順序報告未配對大括號與未閉合註解。
-   共用種子記號邊界，字串與兩種註解內的括號均不參與配對。 */
+/* 字串錯誤在換行處恢復；開括號到檔尾才可判定缺少配對。
+   兩份跨度各自有序，合併時只往前計算行列，避免每筆從檔首重掃。 */
 static void check_single_delimiters(void) {
-    Names open={0};
-    int failed=0;
+    Names open={0}, errors={0};
     for(;;) {
-        int gap=scan_source_trivia();
-        if(gap<0 || !*cursor) {
-            for(size_t i=0;i<open.count;++i)
-                report_at(file,source,open.items[i].p,"語法錯誤: 區塊左大括號缺少右大括號");
-            failed|=open.count!=0;
-            if(gap<0) {
-                report_at(file,source,cursor,"語法錯誤: 多行註解缺少結束標記");
-                failed=1;
-            }
+        if(scan_source_trivia()<0) {
+            append(&errors,(Span){cursor,strlen(cursor)});
             break;
         }
+        if(!*cursor) break;
         const char *site=cursor;
+        if(*site=='"') {
+            ++cursor;
+            if(!scan_quoted_end(1)) append(&errors,(Span){site,(size_t)(cursor-site)});
+            continue;
+        }
         int symbol=scan_seed_symbol(NULL);
         if(symbol=='{') append(&open,(Span){site,1});
         else if(symbol=='}') {
             if(open.count) --open.count;
-            else {
-                report_at(file,source,site,"語法錯誤: 不成對的區塊右大括號");
-                failed=1;
-            }
+            else append(&errors,(Span){site,1});
         }
     }
+    const char *previous=source;
+    size_t line=1,column=1,i=0,j=0;
+    while(i<open.count || j<errors.count) {
+        int left=j==errors.count || (i<open.count && open.items[i].p<errors.items[j].p);
+        Span item=left ? open.items[i++] : errors.items[j++];
+        const char *reason=left ? "區塊左大括號缺少右大括號" :
+            *item.p=='}' ? "不成對的區塊右大括號" :
+            item.n>=3 && !memcmp(item.p,"\"\"\"",3) ? "多行註解缺少結束標記" : "字串缺少結束雙引號";
+        size_t rows,bytes;
+        voiles_position(previous,item.p,&rows,&bytes);
+        column=rows==1 ? column+bytes-1 : bytes;
+        line+=rows-1;
+        previous=item.p;
+        fprintf(stderr,"%s:%zu:%zu: 語法錯誤: %s\n",file,line,column,reason);
+    }
     free(open.items);
-    if(failed) exit(1);
+    free(errors.items);
+    if(i || j) exit(1);
     cursor=source;
 }
 
 int main(int argc,char **argv) {
     public_cli=getenv("VOILES_PUBLIC_CLI")!=NULL;
     enum SeedMode mode=seed_mode(argc,argv);
+    /* 一般程式的診斷與公開命令共用，保留原始種子產碼及運算子執行期位置。 */
+    program_diagnostics=public_cli || mode==MODE_CHECK ||
+        (mode==MODE_C && getenv("VOILES_PROGRAM_DIAGNOSTICS")!=NULL);
 #ifdef VOILES_SEED_NATIVE_BUILD
 #ifdef VOILES_VERSION
     if(mode==MODE_VERSION) {
