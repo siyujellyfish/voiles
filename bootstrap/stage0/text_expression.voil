@@ -1,0 +1,112 @@
+import host
+
+fn index()->int{
+    var status:int = host.expect("[")
+    if(host.string_take("-") != 0){status = status + host.string_write("-")}
+    if(host.string_fact("digit") != 0){
+        status = status + host.string_step("integer")
+    }else{
+        status = status + host.string_step("origin") + host.string_step("initialized")
+        if(host.string_fact("text") != 0 or host.string_fact("decimal") != 0 or host.string_fact("optional") != 0){return -1}
+        if(host.string_fact("collection") != 0 or host.string_fact("record") != 0){return -1}
+        status = status + host.string_step("local")
+    }
+    return status + host.expect("]")
+}
+
+fn literal()->int{
+    var status:int = host.expect("\"") + host.string_write("({ Builder buf __attribute__((cleanup(drop_builder)))={0};\n")
+    const formatted:int = host.string_fact("formatted")
+    while(host.string_fact("more") != 0){
+        const c:int = host.string_step("next")
+        if(c == 10 or c == 13){return -2}
+        if(formatted != 0 and (c == 123 or c == 125)){
+            if(host.string_fact("paired") != 0){
+                status = status + host.string_step("skip") + host.string_step("byte")
+            }else{
+                if(c == 125){return -3}
+                status = status + host.string_step("interpolate")
+            }
+        }else if(c == 92){
+            status = status + host.string_step("escape")
+            status = status + host.string_step("byte")
+        }else{
+            status = status + host.string_step("byte")
+        }
+    }
+    return status + host.expect("\"") + host.string_write("finish(&buf,SEED_SITE); })")
+}
+
+fn expression()->int{
+    if(host.string_fact("depth") > 128){return -4}
+    if(host.string_fact("standard") != 0){return host.string_step("standard")}
+    if(host.at("\"") != 0){return host.string_step("literal")}
+    if(host.at("f") != 0 and host.string_fact("quoted") != 0){
+        return host.expect("f") + host.string_step("formatted")
+    }
+    var status:int = host.string_step("origin")
+    if(host.at("(") != 0){
+        if(host.string_fact("function") == 0){return -5}
+        return status + host.string_step("call")
+    }
+    status = status + host.string_step("resolve")
+    if(host.string_take(".") != 0){
+        return status + host.expect("move") + host.expect("(") + host.expect(")") + host.string_step("move")
+    }
+    status = status + host.string_write("({ int64_t pos=") + host.string_step("index")
+    if(host.string_take("=") == 0){return status + host.string_step("grapheme")}
+    if(host.string_fact("writable") == 0){return -6}
+    if(host.string_fact("owner") != 0){status = status + host.string_step("invalidate")}
+    status = status + host.string_write("; AUTO_TEXT replacement=") + host.string_step("expression")
+    return status + host.string_step("replace")
+}
+
+fn alias()->int{
+    var status:int = host.string_step("origin") + host.string_step("resolve")
+    status = status + host.expect(".") + host.expect("borrow") + host.expect("(") + host.expect(")")
+    if(host.string_fact("source") < 0){return -7}
+    if(host.string_fact("conflict") != 0){return -8}
+    return status + host.string_step("alias") + host.string_write("NULL")
+}
+
+fn initializer()->int{
+    if(host.string_fact("standard") != 0){return host.string_step("standard")}
+    if(host.string_fact("public") == 0){
+        if(host.string_take("arg") != 0){
+            var arg_status:int = host.expect("(") + host.string_write("argument(") + host.string_step("integer")
+            return arg_status + host.expect(")") + host.string_write(",SEED_SITE)")
+        }
+        if(host.string_take("read_utf8") != 0){
+            var read_status:int = host.expect("(") + host.string_step("origin") + host.string_step("resolve")
+            return read_status + host.expect(")") + host.string_step("read")
+        }
+    }
+    if(host.at("\"") != 0){return host.string_step("literal")}
+    if(host.string_take("f") != 0){return host.string_step("formatted")}
+    if(host.string_take("t") != 0){
+        if(host.string_fact("mutable") != 0){return -9}
+        return host.string_step("formatted")
+    }
+    if(host.string_fact("borrow") != 0){return alias()}
+    return host.string_step("expression")
+}
+
+fn binding()->int{
+    var status:int = 0
+    if(host.string_take("var") != 0){status = host.string_step("mutable")}
+    else{status = host.expect("const")}
+    status = status + host.string_step("name")
+    if(host.string_fact("fresh") == 0){return -10}
+    status = status + host.expect(":") + host.expect("str") + host.expect("=")
+    if(host.string_fact("mutable") != 0){status = status + host.string_step("writable")}
+    status = status + host.string_step("declare") + initializer()
+    if(status != 0){return status}
+    return host.string_write(";\n") + host.string_step("bind")
+}
+
+fn main()->int{
+    if(host.string_fact("index") != 0){return index()}
+    if(host.string_fact("literal") != 0){return literal()}
+    if(host.string_fact("binding") != 0){return binding()}
+    return expression()
+}

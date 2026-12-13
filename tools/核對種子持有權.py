@@ -219,6 +219,39 @@ for methods in [
     cases.append(('return 0', False, 'struct Bad{const n:int=1\n' + methods + '}\n'))
 
 
+# 字素、位元組、插值、替換回傳值及借用衝突。
+owner = 'var s:str="甲é*"\n'
+cases.extend([
+    (owner + 'return s[2][0]', True),
+    (owner + 'return s[-1][-1]', True),
+    (owner + 'var i:int=2\nvar j:int=0\nreturn s[i][j]', True),
+    (owner + 'const b:str=s[2]\nreturn b[0][0]', True),
+    (owner + 'const b:str=s[1]="*"\ns="別"\nreturn b[0][0]', True),
+    (owner + 'var a:str="a"\nconst b:str=s[0]=a[0]="*"\nreturn b[0][0]', True),
+    (owner + 'const b:str=s.move()\nreturn b[2][0]', True),
+    (owner + 'const b:str=s.move()\nreturn s[2][0]', False),
+    (owner + 'var b:str=s.borrow()\nb[0]="*"\nreturn s[0][0]', True),
+    (owner + 'const a:str=s.borrow()\nconst b:str=s.borrow()\nreturn b[2][0]', True),
+    (owner + 'const a:str=s.borrow()\nvar b:str=s.borrow()\nreturn a[2][0]', False),
+    (owner + 'var a:str=s.borrow()\nconst b:str=s.borrow()\nreturn a[2][0]', False),
+    (owner + 'const a:str=s.borrow()\nvar b:str=a.move()\nreturn 0', False),
+    (owner + 'const a:str=s.borrow()\ns[0]="*"\nreturn a[2][0]', False),
+    ('const a:str="a"\nvar b:str=a.borrow()\nreturn 0', False),
+    ('const a:str="a"\nvar b:str=a[0]="*"\nreturn 0', False),
+    ('const s:str=f"{{*}}"\nreturn s[1][0]', True),
+    ('const s:str=t"{{*}}"\nreturn s[1][0]', True),
+    ('var s:str=t"*"\nreturn 0', False),
+    ('const s:str=f"}"\nreturn 0', False),
+    ('const s:str=f"{missing}"\nreturn 0', False),
+    ('const s:str="\\q"\nreturn 0', False),
+    ('const s:str="a\nb"\nreturn 0', False),
+    ('const s:str="\\n\\r\\t\\0\\\\\\"*"\nreturn s[-1][0]', True),
+])
+for bad in ['var x:str="0"', 'var x:float=1.0', 'var x:Optional[int]=1',
+            'var x:list[int]=[]', 'var x:Cell=Cell(n=1)']:
+    cases.append((owner + bad + '\nreturn s[x][0]', False))
+
+
 def invoke(compiler, mode, path):
     result = subprocess.run([compiler, mode, path], capture_output=True, encoding='utf-8', timeout=20)
     return result.returncode, result.stdout, result.stderr
@@ -237,3 +270,12 @@ with tempfile.TemporaryDirectory() as directory:
             actual = invoke(compiler, 'run', path)
             if actual != (0, '42\n', ''):
                 raise AssertionError((body, actual))
+
+    for depth in (127, 128):
+        source = 'fn main()->int{\nvar s:str="*"\nconst b:str=' + 's[0]=' * depth + '"*"\nreturn 42\n}'
+        path.write_text(source, encoding='utf-8')
+        old, new = [invoke(binary, 'emit-c', path) for binary in (seed, compiler)]
+        if old != new or new[0] != int(depth == 128) or bool(new[1]) != (depth == 127):
+            raise AssertionError((depth, old[2], new[2]))
+        if depth == 128 and '字串運算過深' not in new[2]:
+            raise AssertionError(new[2])
