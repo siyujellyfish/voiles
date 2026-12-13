@@ -84,11 +84,19 @@ static void link_callee(CallGraph *g) {
 extern int64_t voiles_call_checks_entry(SeedMachine *);
 static int64_t call_host(void *context,const char *op,const char *fact) {
     CallGraph *g=context;
-    if(!strcmp(op,"next_call")) return next_call(g);
+    if(!strcmp(op,"next_call")) {
+        if((g->mode==3 || g->mode==5) && g->cursor==g->limit) return 0;
+        return next_call(g);
+    }
     if(!strcmp(op,"mark_caller")) return mark_caller(g);
     if(!strcmp(op,"next_incoming")) return next_incoming(g);
     if(strcmp(op,"call_fact")) abort();
     if(!strcmp(fact,"mode")) return g->mode;
+    if(!strcmp(fact,"queue_next")) {
+        if(g->front==g->back || !g->limit) return 0;
+        --g->limit;
+        return 1;
+    }
     if(g->mode==1) {
         if(!strcmp(fact,"edge_next")) {
             if(g->cursor==g->limit) return 0;
@@ -121,6 +129,8 @@ static int64_t call_host(void *context,const char *op,const char *fact) {
 }
 /* 內層巡覽使用獨立預算，不重設外層的呼叫及別名游標。 */
 static void advance_alias_reads(CallGraph *g,size_t end) {
+    int saved_mode=g->mode;
+    size_t saved_limit=g->limit;
     g->mode=2;
     while(g->aliases_seen<end) {
         size_t remaining=end-g->aliases_seen;
@@ -128,7 +138,8 @@ static void advance_alias_reads(CallGraph *g,size_t end) {
         SeedMachine machine={.context=g,.host=call_host};
         if(voiles_call_checks_entry(&machine) || g->aliases_seen!=g->limit) abort();
     }
-    g->mode=0;
+    g->mode=saved_mode;
+    g->limit=saved_limit;
 }
 static void build_call_edges(CallGraph *g) {
     g->mode=1;
@@ -141,9 +152,34 @@ static void build_call_edges(CallGraph *g) {
     g->mode=0;
     g->cursor=0;
 }
+/* 檢查與傳播保留獨立階段，失敗時 current 指向原順序首個錯誤。
+   每次最多 2048 個呼叫或佇列事件，內層別名巡覽另有預算。 */
+static int call_pass(CallGraph *g,int mode) {
+    g->mode=mode;
+    while(g->cursor<call_checks.count) {
+        size_t remaining=call_checks.count-g->cursor;
+        g->limit=g->cursor+(remaining>2048 ? 2048 : remaining);
+        SeedMachine machine={.context=g,.host=call_host};
+        int64_t result=voiles_call_checks_entry(&machine);
+        if(result) return (int)result;
+        if(g->cursor!=g->limit) abort();
+    }
+    g->cursor=g->aliases_seen=g->last_read=0;
+    return 0;
+}
 static int check_graph(CallGraph *g) {
-    SeedMachine machine={.context=g,.host=call_host};
-    return (int)voiles_call_checks_entry(&machine);
+    int result=call_pass(g,3);
+    if(result) return result;
+    g->mode=4;
+    while(g->front<g->back) {
+        g->limit=2048;
+        SeedMachine machine={.context=g,.host=call_host};
+        if(voiles_call_checks_entry(&machine)) abort();
+        if(g->front<g->back && g->limit) abort();
+    }
+    result=call_pass(g,5);
+    g->mode=0;
+    return result;
 }
 #else
 static void advance_alias_reads(CallGraph *g,size_t end) {
