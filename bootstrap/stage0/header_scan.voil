@@ -1,0 +1,32 @@
+import host
+
+fn parameter()->int{
+    if(host.scan_step("name") == 0 or host.scan_take(":") == 0){return 0}
+    if(host.scan_type("int") == 0 and host.scan_type("float") == 0 and host.scan_type("bool") == 0){
+        if(host.scan_type("node") == 0){return 0}
+    }
+    if(host.scan_step("duplicate") != 0){return -1}
+    return host.scan_step("append")
+}
+
+fn result_type()->int{
+    if(host.scan_type("int") != 0 or host.scan_type("none") != 0){return 1}
+    if(host.scan_type("str") != 0 or host.scan_type("bool") != 0){return 1}
+    return host.scan_type("node")
+}
+
+fn main()->int{
+    if(host.scan_take("(") == 0){return 0}
+    var more:int = 1
+    while(more != 0 and host.at(")") == 0){
+        const status:int = parameter()
+        if(status != 1){return status}
+        more = host.scan_take(",")
+    }
+    if(host.scan_take(")") == 0 or host.scan_take("->") == 0){return 0}
+    if(result_type() == 0){return 0}
+    const count:int = host.scan_step("count")
+    if(count == 0 and host.scan_step("node") == 0 and host.scan_step("none") == 0){return 0}
+    if(count > 1 and host.scan_step("records") != 0 and host.scan_step("first_list") != 0){return 0}
+    return host.at("{")
+}

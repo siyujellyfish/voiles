@@ -43,6 +43,38 @@ static int node_signature_type(Span t) {
     return collection_type_kind(t) || optional_signature_mask(t);
 }
 
+#ifdef VOILES_HEADER_SCAN
+#include "seed_runtime.h"
+extern int64_t voiles_header_scan_entry(SeedMachine *);
+typedef struct { SeedSignature *sig; Span parameter, type; } HeaderScan;
+static int64_t header_scan_host(void *context,const char *op,const char *key) {
+    HeaderScan *f=context;
+    SeedSignature *sig=f->sig;
+    if(!strcmp(op,"at")) return at(key);
+    if(!strcmp(op,"scan_take")) return take(key);
+    if(!strcmp(op,"scan_type")) {
+        if(!strcmp(key,"node")) f->type=scan_signature_type();
+        else if(take(key)) f->type=(Span){key,strlen(key)};
+        else return 0;
+        return f->type.n!=0;
+    }
+    if(strcmp(op,"scan_step")) abort();
+    if(!strcmp(key,"name")) { f->parameter=name(); return 1; }
+    if(!strcmp(key,"duplicate")) return contains(&sig->names,f->parameter);
+    if(!strcmp(key,"append")) {
+        append(&sig->names,f->parameter);
+        append(&sig->types,f->type);
+        return 1;
+    }
+    if(!strcmp(key,"count")) return (int64_t)sig->names.count;
+    if(!strcmp(key,"node")) return node_signature_type(f->type);
+    if(!strcmp(key,"none")) return is(f->type,"none");
+    if(!strcmp(key,"records")) return collection_type_kind(f->type)>=RECORD_LIST_BASE;
+    if(!strcmp(key,"first_list")) return sig->types.count && is(sig->types.items[0],"list[int]");
+    abort();
+}
+#endif
+
 /* Collect only ordinary scalar headers. The real parser still validates
    each declaration and body; the table makes forward calls typed before
    argument emission. Resource signatures keep their existing path. */
@@ -50,6 +82,14 @@ static int scan_scalar_header(void) {
     const char *saved=cursor;
     SeedSignature sig={.function=name(),.scalar=1};
     append(&source_function_names,sig.function);
+#ifdef VOILES_HEADER_SCAN
+    HeaderScan frame={.sig=&sig};
+    SeedMachine machine={.context=&frame,.host=header_scan_host};
+    int result=(int)voiles_header_scan_entry(&machine);
+    if(result<0) error("重複形參");
+    if(!result) goto skip;
+    sig.result=frame.type;
+#else
     if(!take("(")) goto skip;
     do {
         if(at(")")) break;
@@ -79,6 +119,7 @@ static int scan_scalar_header(void) {
     if(collection_type_kind(sig.result)>=RECORD_LIST_BASE && sig.types.count>1 &&
        is(sig.types.items[0],"list[int]")) goto skip;
     if(!at("{")) goto skip;
+#endif
     if(signature_of(sig.function)) error("重複函式");
     SeedSignature *next=realloc(signatures,(signature_count+1)*sizeof *next);
     if(!next) error("記憶體不足");
@@ -119,14 +160,164 @@ static void scan_scalar_signatures(void) {
 
 #include "await_rules.h"
 
+#ifdef VOILES_FUNCTION_HEADERS
+#include "seed_runtime.h"
+extern int64_t voiles_function_headers_entry(SeedMachine *);
+typedef struct {
+    SeedSignature *sig;
+    size_t index;
+    Span n, type;
+    int asynchronous;
+} FunctionHeader;
+
+static int64_t function_host(void *context,const char *op,const char *key) {
+    FunctionHeader *h=context;
+    SeedSignature *sig=h->sig;
+    if(!strcmp(op,"expect")) { expect(key); return 0; }
+    if(!strcmp(op,"at")) return at(key);
+    if(!strcmp(op,"scan_take")) return take(key);
+    if(!strcmp(op,"function_fact")) {
+        if(!strcmp(key,"mixed")) return !sig->scalar;
+        if(!strcmp(key,"main")) return is(sig->function,"main");
+        if(!strcmp(key,"shared")) return shared_text.count!=0;
+        if(!strcmp(key,"async")) return h->asynchronous;
+        if(!strcmp(key,"first")) return h->index==1;
+        if(!strcmp(key,"optional")) return optional_signature_mask(h->type)!=0;
+        if(!strcmp(key,"collection")) return collection_type_kind(h->type)!=0;
+        return is(h->type,key);
+    }
+    if(strcmp(op,"function_step")) abort();
+    if(!strcmp(key,"next")) {
+        if(h->index==sig->names.count) return 0;
+        h->type=sig->types.items[h->index++];
+        return 1;
+    }
+    if(!strcmp(key,"name")) {
+        h->n=name();
+        return same(h->n,sig->names.items[h->index-1]);
+    }
+    if(!strcmp(key,"unique")) { h->n=name(); return !contains(&locals,h->n); }
+    if(!strcmp(key,"read_type")) h->type=name();
+    else if(!strcmp(key,"text_local")) { uses_text=1; append(&text_locals,h->n); }
+    else if(!strcmp(key,"append")) {
+        append(&multi_parameters,h->n);
+        append(&sig->names,h->n);
+        append(&sig->types,h->type);
+        append(&locals,h->n);
+    } else if(!strcmp(key,"result")) { h->type=sig->result; seed_returns_bool=0; }
+    else if(!strcmp(key,"wait_parameter")) check_await(WAIT_PARAMETER,h->type);
+    else if(!strcmp(key,"wait_result")) check_await(WAIT_RESULT,h->type);
+    else if(!strcmp(key,"bool")) { expect("bool"); append(&bool_consts,h->n); }
+    else if(!strcmp(key,"float")) { expect("float"); append(&decimal_locals,h->n); uses_decimal=1; }
+    else if(!strcmp(key,"local")) append(&locals,h->n);
+    else if(!strcmp(key,"optional") || !strcmp(key,"return_optional")) {
+        int mask=optional_signature_mask(h->type);
+        if(!take("Optional") || scan_optional_candidates()!=mask) return 0;
+        if(!strcmp(key,"optional")) register_optional(h->n,mask);
+        else optional_result=mask;
+        uses_nodes=uses_text=1;
+        return 1;
+    } else if(!strcmp(key,"collection") || !strcmp(key,"return_collection")) {
+        int kind=collection_type_kind(h->type);
+        if(scan_collection_type()!=kind) return 0;
+        if(!strcmp(key,"collection")) register_collection(h->n,kind);
+        else { collection_result=kind; uses_nodes=uses_text=1; }
+        return 1;
+    } else if(!strcmp(key,"return_bool")) {
+        expect("bool"); seed_returns_bool=1; append(&seed_bool_functions,sig->function);
+    } else if(!strcmp(key,"return_none")) { expect("none"); none_result=1; }
+    else if(!strcmp(key,"return_text")) {
+        expect("str"); uses_text=text_result=1;
+        if(!sig->scalar) append(&text_results,sig->function);
+    }
+    else abort();
+    return 0;
+}
+#endif
+
+#ifdef VOILES_SIGNATURE_OUTPUT
+#include "seed_runtime.h"
+extern int64_t voiles_signature_output_entry(SeedMachine *);
+typedef struct {
+    SeedSignature *sig;
+    size_t index, slot;
+    Span type;
+    int prototype;
+} SignatureOutput;
+
+static int64_t signature_output_host(void *context,const char *op,const char *key) {
+    SignatureOutput *f=context;
+    SeedSignature *sig=f->sig;
+    if(!strcmp(op,"output_fact")) {
+        if(!strcmp(key,"prototype")) return f->prototype;
+        if(!strcmp(key,"return_node")) return sig->scalar && (collection_result || optional_result);
+        if(!strcmp(key,"return_text")) return text_result;
+        if(!strcmp(key,"node")) return node_signature_type(f->type);
+        if(!strcmp(key,"text")) return is(f->type,"str");
+        if(!strcmp(key,"bool")) return is(f->type,"bool");
+        abort();
+    }
+    if(strcmp(op,"output_step")) abort();
+    if(!strcmp(key,"next")) {
+        if(f->index==sig->types.count) return 0;
+        f->type=sig->types.items[f->index++];
+        return 1;
+    }
+    if(f->prototype) {
+        fputs(!strcmp(key,"node")?", Node *":!strcmp(key,"text")?", Text *":", int64_t",stdout);
+        return 0;
+    }
+    if(!strcmp(key,"return_node")) fputs("static Node *v_",out);
+    else if(!strcmp(key,"return_text")) fputs("static Text *v_",out);
+    else if(!strcmp(key,"return_scalar")) fputs("static int64_t v_",out);
+    else if(!strcmp(key,"open")) {
+        write_span(sig->function);
+        fputs(sig->scalar?"(SeedMachine *s, unsigned depth":"(SeedMachine *s,unsigned depth",out);
+    } else if(!strcmp(key,"node")) fprintf(out,", Node *argument_%zu",f->slot++);
+    else if(!strcmp(key,"text")) fprintf(out,",Text *argument_%zu",f->slot++);
+    else if(!strcmp(key,"integer")) fprintf(out,sig->scalar?", int64_t local_%zu":",int64_t local_%zu",f->slot++);
+    else if(!strcmp(key,"bool")) {
+        fputs(", int64_t b_",out);
+        write_span(sig->names.items[f->index-1]);
+    } else if(!strcmp(key,"body")) {
+        fputs(sig->scalar?") {\nseed_enter(s, depth);\n":"){\nseed_enter(s,depth);\n",out);
+        f->index=f->slot=0;
+    } else if(!strcmp(key,"own_node")) fprintf(out,"AUTO_NODE local_%zu=argument_%zu;\n",f->slot,f->slot);
+    else if(!strcmp(key,"own_text")) fprintf(out,"AUTO_TEXT local_%zu=argument_%zu;\n",f->slot,f->slot);
+    else if(!strcmp(key,"advance")) ++f->slot;
+    else abort();
+    return 0;
+}
+static void emit_signature(SeedSignature *sig,int prototype) {
+    SignatureOutput frame={.sig=sig,.prototype=prototype};
+    SeedMachine machine={.context=&frame,.host=signature_output_host};
+    voiles_signature_output_entry(&machine);
+}
+#endif
+
 static void scalar_declaration(SeedSignature *sig,int asynchronous,const char *function_site) {
+#ifdef VOILES_FUNCTION_HEADERS
+    FunctionHeader frame={.sig=sig,.asynchronous=asynchronous};
+    SeedMachine machine={.context=&frame,.host=function_host};
+    int result=(int)voiles_function_headers_entry(&machine);
+    if(result==-1) {
+#else
     if(is(sig->function,"main")) {
+#endif
         if(public_cli && !single_source_io) {
             cursor=function_site;
             error("靜態錯誤: 跨檔直線執行需要已驗證的 int 函式簽章");
         }
         error("main 不接受參數");
     }
+#ifdef VOILES_FUNCTION_HEADERS
+    if(result==-2) error("共享字串子集僅支援無參數函式");
+    if(result==-3) error("形參名稱不符");
+    if(result==-4) error("Optional 形參不符或跨等待");
+    if(result==-5) error("容器形參型別不符或跨等待");
+    if(result==-6) error("Optional 返回不符或跨等待");
+    if(result==-7) error("容器返回型別不符或跨等待");
+#else
     if(shared_text.count) error("共享字串子集僅支援無參數函式");
     expect("(");
     for(size_t i=0;i<sig->names.count;i++) {
@@ -171,6 +362,10 @@ static void scalar_declaration(SeedSignature *sig,int asynchronous,const char *f
         if(scan_collection_type()!=collection_result) error("容器返回型別不符或跨等待");
         uses_nodes=uses_text=1;
     } else expect("int");
+#endif
+#ifdef VOILES_SIGNATURE_OUTPUT
+    emit_signature(sig,0);
+#else
     fputs((collection_result || optional_result)?"static Node *v_":text_result?"static Text *v_":"static int64_t v_",out); write_span(sig->function);
     fputs("(SeedMachine *s, unsigned depth",out);
     size_t slot=0;
@@ -187,6 +382,7 @@ static void scalar_declaration(SeedSignature *sig,int asynchronous,const char *f
         if(node_signature_type(sig->types.items[i])) fprintf(out,"AUTO_NODE local_%zu=argument_%zu;\n",slot,slot);
         ++slot;
     }
+#endif
 }
 
 static void multi_signature(Span n,Span parameter,Span type) {
@@ -200,6 +396,14 @@ static void multi_signature(Span n,Span parameter,Span type) {
     append(&sig->names,parameter);
     append(&sig->types,type);
     append(&locals,parameter);
+#ifdef VOILES_FUNCTION_HEADERS
+    seed_returns_bool=0;
+    FunctionHeader frame={.sig=sig};
+    SeedMachine machine={.context=&frame,.host=function_host};
+    int result=(int)voiles_function_headers_entry(&machine);
+    if(result==-8) error("重複形參");
+    if(result==-9) error("不支援的多參數型別");
+#else
     while(take(",")) {
         Span arg=name();
         if(contains(&locals,arg)) error("重複形參");
@@ -221,6 +425,10 @@ static void multi_signature(Span n,Span parameter,Span type) {
         text_result=uses_text=1;
         append(&text_results,n);
     } else expect("int");
+#endif
+#ifdef VOILES_SIGNATURE_OUTPUT
+    emit_signature(sig,0);
+#else
     fputs(text_result?"static Text *v_":"static int64_t v_",out);
     write_span(n);
     fputs("(SeedMachine *s,unsigned depth",out);
@@ -229,6 +437,7 @@ static void multi_signature(Span n,Span parameter,Span type) {
     fputs("){\nseed_enter(s,depth);\n",out);
     for(size_t i=0;i<sig->types.count;i++)
         if(is(sig->types.items[i],"str")) fprintf(out,"AUTO_TEXT local_%zu=argument_%zu;\n",i,i);
+#endif
 }
 
 static Span argument_label(void) {
@@ -294,80 +503,137 @@ static size_t argument_slot(ArgumentOrder *order,size_t position) {
     return order->slot;
 }
 
+typedef struct {
+    ArgumentOrder order;
+    Names borrowed;
+    size_t index, slot;
+} CallArguments;
+
+/* 先按來源位置取得引數，再依形參位置傳給被呼叫端。 */
+static int call_step(CallArguments *f,const char *key) {
+    const SeedSignature *sig=f->order.signature;
+    if(!strcmp(key,"next")) {
+        if(f->index==sig->names.count) return 0;
+        f->slot=f->index++;
+        return 1;
+    }
+    if(!strcmp(key,"resolve")) { f->slot=argument_slot(&f->order,f->slot); return 0; }
+    if(!strcmp(key,"invoke")) {
+        fputs("v_",out); write_span(sig->function); fputs("(s,depth+1",out);
+        f->index=0;
+        return 0;
+    }
+    size_t slot=f->slot;
+    if(!strcmp(key,"move_optional")) fprintf(out,",move_node(&arg_%zu)",slot);
+    else if(!strcmp(key,"move_collection")) fprintf(out,",move_node(arg_%zu)",slot);
+    else if(!strcmp(key,"move_text")) fprintf(out,",take(&arg_%zu)",slot);
+    else if(!strcmp(key,"copy")) fprintf(out,",arg_%zu",slot);
+    else if(!strcmp(key,"optional")) {
+        int mask=optional_signature_mask(sig->types.items[slot]);
+        if(public_cli && !single_source_io && !(mask&2) && (at("true") || at("false")) &&
+           return_site && return_site==last_emitted_site) {
+            cursor=return_site;
+            error("靜態錯誤: 需要已驗證的 int 返回值");
+        }
+        fprintf(out,"AUTO_NODE arg_%zu=NULL; {\n",slot);
+        optional_value(mask,OPTIONAL_ARGUMENT);
+        fprintf(out,"arg_%zu=move_node(&candidate); }\n",slot);
+    } else if(!strcmp(key,"collection")) {
+        int kind=collection_type_kind(sig->types.items[slot]);
+        Span n=name();
+        size_t id=collection_slot(n,2);
+        if(collection_kind(n)!=kind || !at(".")) {
+            reject_collection_return();
+            error("容器實參型別不符");
+        }
+        expect("."); expect("move"); expect("("); expect(")");
+#ifndef VOILES_BORROWS
+        record_node_state(locals.items[id],1);
+#endif
+        /* 先核對並求完全部引數，再真正移交所有權。 */
+        fprintf(out,"Node **arg_%zu=&local_%zu;\n",slot,id);
+    } else if(!strcmp(key,"float")) {
+        fprintf(out,"int64_t arg_%zu=",slot);
+        decimal_expression(); fputs(";\n",out);
+    } else if(!strcmp(key,"text")) {
+        fprintf(out,"AUTO_TEXT arg_%zu=",slot);
+        Span n=peek_word();
+        if(n.n && text_name(n)) {
+            const char *saved=cursor;
+            (void)name();
+            size_t id=text_id(n);
+            if(at(",") || at(")")) {
+                if(contains(&consuming,sig->function)) error("字串需要移交");
+                append(&f->borrowed,locals.items[id]);
+                fprintf(out,"retain(local_%zu)",id);
+            } else {
+                if(contains(&f->borrowed,locals.items[id])) value_failure("引數借用衝突");
+                cursor=saved;
+                text_expression();
+            }
+        } else text_expression();
+        fputs(";\n",out);
+    } else {
+        fprintf(out,"int64_t arg_%zu; {\n",slot);
+        if(!strcmp(key,"bool")) {
+            boolean_expression();
+            fprintf(out,"arg_%zu=done || part; }\n",slot);
+        } else {
+            native_sum(0);
+            fprintf(out,"arg_%zu=operand_0; }\n",slot);
+        }
+    }
+    return 0;
+}
+
+#ifdef VOILES_CALL_ARGUMENTS
+#include "seed_runtime.h"
+extern int64_t voiles_call_arguments_entry(SeedMachine *);
+static int64_t call_arguments_host(void *context,const char *op,const char *key) {
+    CallArguments *f=context;
+    if(!strcmp(op,"expect")) { expect(key); return 0; }
+    if(!strcmp(op,"at")) return at(key);
+    if(!strcmp(op,"call_step")) return call_step(f,key);
+    if(strcmp(op,"call_kind")) abort();
+    if(!strcmp(key,"first")) return f->index==1;
+    if(!strcmp(key,"scalar")) return f->order.signature->scalar;
+    Span type=f->order.signature->types.items[f->slot];
+    if(!strcmp(key,"optional")) return optional_signature_mask(type)!=0;
+    if(!strcmp(key,"collection")) return collection_type_kind(type)!=0;
+    return is(type,key);
+}
+#endif
+
 static void multi_call(SeedSignature *sig) {
     if(++call_depth>128) error("呼叫巢狀過深");
-    Names borrowed={0};
-    ArgumentOrder order={.signature=sig,.given=calloc(sig->names.count,1)};
-    if(sig->names.count && !order.given) error("記憶體不足");
+    CallArguments frame={.order={.signature=sig,.given=calloc(sig->names.count,1)}};
+    if(sig->names.count && !frame.order.given) error("記憶體不足");
     fputs("({\n",out);
-    for(size_t i=0;i<sig->names.count;i++) {
-        if(i) expect(",");
-        size_t slot=argument_slot(&order,i);
-        int kind=collection_type_kind(sig->types.items[slot]);
-        int mask=optional_signature_mask(sig->types.items[slot]);
-        if(mask) {
-            if(public_cli && !single_source_io && !(mask&2) && (at("true") || at("false")) &&
-               return_site && return_site==last_emitted_site) {
-                cursor=return_site;
-                error("靜態錯誤: 需要已驗證的 int 返回值");
-            }
-            fprintf(out,"AUTO_NODE arg_%zu=NULL; {\n",slot);
-            optional_value(mask,OPTIONAL_ARGUMENT);
-            fprintf(out,"arg_%zu=move_node(&candidate); }\n",slot);
-        } else if(kind) {
-            Span n=name();
-            size_t id=collection_slot(n,2);
-            if(collection_kind(n)!=kind || !at(".")) {
-                reject_collection_return();
-                error("容器實參型別不符");
-            }
-            expect("."); expect("move"); expect("("); expect(")");
-#ifndef VOILES_BORROWS
-            record_node_state(locals.items[id],1);
-#endif
-            /* 先核對並求完全部引數，再真正移交所有權。 */
-            fprintf(out,"Node **arg_%zu=&local_%zu;\n",slot,id);
-        } else if(is(sig->types.items[slot],"float")) {
-            fprintf(out,"int64_t arg_%zu=",slot);
-            decimal_expression(); fputs(";\n",out);
-        } else if(is(sig->types.items[slot],"str")) {
-            fprintf(out,"AUTO_TEXT arg_%zu=",slot);
-            Span n=peek_word();
-            if(n.n && text_name(n)) {
-                const char *saved=cursor;
-                (void)name();
-                size_t id=text_id(n);
-                if(at(",") || at(")")) {
-                    if(contains(&consuming,sig->function)) error("字串需要移交");
-                    append(&borrowed,locals.items[id]);
-                    fprintf(out,"retain(local_%zu)",id);
-                } else {
-                    if(contains(&borrowed,locals.items[id])) value_failure("引數借用衝突");
-                    cursor=saved;
-                    text_expression();
-                }
-            } else text_expression();
-            fputs(";\n",out);
-        } else {
-            fprintf(out,"int64_t arg_%zu; {\n",slot);
-            if(is(sig->types.items[slot],"bool")) {
-                boolean_expression();
-                fprintf(out,"arg_%zu=done || part; }\n",slot);
-            } else {
-                native_sum(0);
-                fprintf(out,"arg_%zu=operand_0; }\n",slot);
-            }
-        }
+#ifdef VOILES_CALL_ARGUMENTS
+    SeedMachine machine={.context=&frame,.host=call_arguments_host};
+    voiles_call_arguments_entry(&machine);
+#else
+    while(call_step(&frame,"next")) {
+        if(frame.index>1) expect(",");
+        call_step(&frame,"resolve");
+        Span type=sig->types.items[frame.slot];
+        call_step(&frame,optional_signature_mask(type)?"optional":collection_type_kind(type)?"collection":
+                  is(type,"float")?"float":is(type,"str")?"text":is(type,"bool")?"bool":"integer");
     }
     if(sig->scalar) (void)take(",");
     expect(")");
-    fputs("v_",out); write_span(sig->function); fputs("(s,depth+1",out);
-    for(size_t i=0;i<sig->types.count;i++)
-        fprintf(out,optional_signature_mask(sig->types.items[i])?",move_node(&arg_%zu)":collection_type_kind(sig->types.items[i])?",move_node(arg_%zu)":is(sig->types.items[i],"str")?",take(&arg_%zu)":",arg_%zu",i);
+    call_step(&frame,"invoke");
+    while(call_step(&frame,"next")) {
+        Span type=sig->types.items[frame.slot];
+        call_step(&frame,optional_signature_mask(type)?"move_optional":collection_type_kind(type)?"move_collection":
+                  is(type,"str")?"move_text":"copy");
+    }
+#endif
     fputs("); })",out);
-    free(order.given); free(borrowed.items);
+    free(frame.order.given); free(frame.borrowed.items);
     --call_depth;
 }
+
 
 /* 容器結果不能經純量入口隱含轉型。 */
 static int at_collection_call(void) {
