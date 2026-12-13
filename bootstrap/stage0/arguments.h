@@ -12,10 +12,12 @@ static size_t signature_count;
 static unsigned call_depth;
 static int none_result;
 
+static Span signature_name(const void *data,size_t i) {
+    return ((const SeedSignature *)data)[i].function;
+}
 static SeedSignature *signature_of(Span n) {
-    for(size_t i=0;i<signature_count;i++)
-        if(same(signatures[i].function,n)) return &signatures[i];
-    return NULL;
+    size_t i=first_name_scan(signature_count,n,signature_name,signatures,NULL,NULL);
+    return i==SIZE_MAX ? NULL : &signatures[i];
 }
 
 static void skip_block(void);

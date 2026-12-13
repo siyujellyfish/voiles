@@ -31,9 +31,12 @@ static void require_complete(Span owner) {
 static SeedRecord *factory(Span fn);
 
 
+static Span record_name(const void *data,size_t i) {
+    return ((const SeedRecord *)data)[i].name;
+}
 static SeedRecord *record_type(Span type) {
-    for(size_t i=0;i<record_count;i++) if(same(records[i].name,type)) return &records[i];
-    return NULL;
+    size_t i=first_name_scan(record_count,type,record_name,records,NULL,NULL);
+    return i==SIZE_MAX ? NULL : &records[i];
 }
 static Span local_record_type(Span declaration) {
     size_t i=declaration_index(&record_bindings,declaration);
@@ -50,7 +53,8 @@ static void require_live_record(Span declaration) {
 }
 static size_t field_index(const SeedRecord *record,Span n) {
     if(reading_imported_entry && (size_t)(record-records)<imported_records && n.n && n.p[0]=='_') value_failure("私有結構欄位");
-    for(size_t i=0;i<record->fields.count;i++) if(same(record->fields.items[i],n)) return i;
+    size_t i=first_name_index(&record->fields,n);
+    if(i!=SIZE_MAX) return i;
     error("未知結構欄位"); return 0;
 }
 static SeedRecord *allocate_record(Span n) {

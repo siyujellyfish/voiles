@@ -27,10 +27,9 @@ static int64_t signature_host(void *context,const char *op,const char *key) {
     if(!strcmp(key,"declared")) return contains(&functions,s->target);
     if(!strcmp(key,"has_signature")) return signature_of(s->target)!=NULL;
     if(!strcmp(key,"has_parameter")) {
-        size_t j=0;
-        while(j<unary_functions.count && !same(unary_functions.items[j],s->target)) ++j;
+        size_t j=first_name_index(&unary_functions,s->target);
         s->parameter=j;
-        return j<unary_functions.count;
+        return j!=SIZE_MAX;
     }
     if(!strcmp(key,"rust")) return rust;
     size_t i=s->cursor-1, j=s->parameter;

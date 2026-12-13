@@ -107,6 +107,39 @@ static void check_name_search(void) {
     assert(first_name_index(&empty,target)==SIZE_MAX);
 }
 
+/* 異質資料表只提供名稱讀取，首個命中位置仍由共用 voil 單元決定。 */
+static void check_structured_names(void) {
+    assert(!signature_count && !record_count);
+    signatures=calloc(LARGE,sizeof *signatures);
+    records=calloc(LARGE,sizeof *records);
+    assert(signatures && records);
+    signature_count=record_count=LARGE;
+    for(size_t i=0;i<LARGE;i++) {
+        signatures[i].function=entries[i];
+        records[i].name=entries[i];
+    }
+    size_t indices[]={0,BOUNDARY-1,BOUNDARY,BOUNDARY+1,LARGE-1};
+    for(size_t k=0;k<sizeof indices/sizeof *indices;k++) {
+        size_t i=indices[k];
+        assert(signature_of(entries[i])==&signatures[i]);
+        assert(record_type(entries[i])==&records[i]);
+    }
+    signatures[LARGE-1].function=records[LARGE-1].name=entries[BOUNDARY];
+    assert(signature_of(entries[BOUNDARY])==&signatures[BOUNDARY]);
+    assert(record_type(entries[BOUNDARY])==&records[BOUNDARY]);
+    assert(!signature_of(entries[LARGE-1]));
+    assert(!record_type(entries[LARGE-1]));
+    records[0].fields=(Names){.items=entries,.count=LARGE,.capacity=LARGE};
+    assert(field_index(&records[0],entries[BOUNDARY])==BOUNDARY);
+    assert(field_index(&records[0],entries[LARGE-1])==LARGE-1);
+    free(signatures);
+    free(records);
+    signatures=NULL;
+    records=NULL;
+    signature_count=record_count=0;
+    assert(!signature_of(entries[0]) && !record_type(entries[0]));
+}
+
 static void check_scope(void) {
     Names entry={.items=entries,.count=LARGE,.capacity=LARGE};
     Span expected[]={entries[0],entries[BOUNDARY-1],entries[BOUNDARY],
@@ -160,6 +193,7 @@ int main(void) {
     check_commit(BOUNDARY+1);
     check_field_commit();
     check_name_search();
+    check_structured_names();
     check_scope();
     check_join();
     puts("初始化分段邊界通過");
