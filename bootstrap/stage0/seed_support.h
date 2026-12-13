@@ -275,8 +275,9 @@ static void require_initialized(Span n) {
     if(pending_name(n)) {
         if(single_source_io) { cursor=n.p; error("靜態錯誤: 變數在所有可達路徑完成初始化前不可讀取"); }
         if(program_diagnostics && diagnostic.origin.token.p && !flow_diagnostic(diagnostic)) {
-            for(size_t i=delayed_names.count;i>0;i--) if(same(delayed_names.items[i-1],n)) {
-                cursor=delayed_sites.items[i-1].p;
+            size_t i=binding_index(&delayed_names,n,delayed_names.count,BY_NAME);
+            if(i!=SIZE_MAX) {
+                cursor=delayed_sites.items[i].p;
                 error("靜態錯誤: 此執行路徑需要初值");
             }
         }
@@ -602,8 +603,8 @@ static SeedRecord *visible_record(Span root) {
             SeedRecord *r=record_type(member);
             return r && (size_t)(r-records)<imported_records && member.p[0]!='_' ? r : NULL;
         }
-        for(size_t i=0;i<imported_aliases.count;i++) if(same(imported_aliases.items[i],root))
-            return record_type(imported_symbols.items[i]);
+        size_t i=first_name_index(&imported_aliases,root);
+        if(i!=SIZE_MAX) return record_type(imported_symbols.items[i]);
     }
     SeedRecord *r=record_type(root);
     return r && (!reading_imported_entry || (size_t)(r-records)>=imported_records) ? r : NULL;

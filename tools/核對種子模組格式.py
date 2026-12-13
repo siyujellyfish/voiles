@@ -130,3 +130,18 @@ with tempfile.TemporaryDirectory() as directory:
     compare(path, entries + 'lib.Box' + tail, True)
     compare(path, entries + 'Box' + tail, False, '匯入結構需要模組名稱')
     compare(path, entries + 'lib.Other' + tail, False, '結構元素型別不符')
+
+
+    # 多個具名匯入維持原表順序，結構別名與純量函式各自映射。
+    path.with_name('lib.voil').write_text(
+        'struct Box{var n:int}\nstruct Other{var n:int}\n'
+        'fn first()->int{return 40}\nfn second()->int{return 2}\n', encoding='utf-8')
+    prefix = 'import Box from lib as B\nimport Other from lib as O\n'
+    compare(path, prefix + 'fn main()->int{var a:B=B(n=40)\nvar b:O=O(n=2)\nreturn a.n+b.n}', True)
+    compare(path, prefix + 'fn main()->int{var a:B=O(n=42)\nreturn a.n}', False)
+    compare(path, 'import first from lib as a\nimport second from lib as b\nfn main()->int{return a()+b()}', True)
+
+    factory = 'struct Box{var n:int}\nfn make()->Box{var b:Box=Box(n=42)\nreturn b.move()}\n'
+    caller = 'fn main()->int{var b:Box=make()\nreturn b.n}'
+    compare(path, factory + caller, True)
+    compare(path, factory.replace('return b.move()', 'return b') + caller, False)
