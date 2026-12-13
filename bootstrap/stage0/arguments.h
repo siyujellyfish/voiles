@@ -271,15 +271,16 @@ static int64_t function_host(void *context,const char *op,const char *key) {
 extern int64_t voiles_signature_output_entry(SeedMachine *);
 typedef struct {
     SeedSignature *sig;
-    size_t index, slot;
+    size_t index, slot, limit;
     Span type;
-    int prototype;
+    int prototype, phase;
 } SignatureOutput;
 
 static int64_t signature_output_host(void *context,const char *op,const char *key) {
     SignatureOutput *f=context;
     SeedSignature *sig=f->sig;
     if(!strcmp(op,"output_fact")) {
+        if(!strcmp(key,"phase")) return f->phase;
         if(!strcmp(key,"prototype")) return f->prototype;
         if(!strcmp(key,"return_node")) return sig->scalar && (collection_result || optional_result);
         if(!strcmp(key,"return_text")) return text_result;
@@ -290,7 +291,7 @@ static int64_t signature_output_host(void *context,const char *op,const char *ke
     }
     if(strcmp(op,"output_step")) abort();
     if(!strcmp(key,"next")) {
-        if(f->index==sig->types.count) return 0;
+        if(f->index==f->limit) return 0;
         f->type=sig->types.items[f->index++];
         return 1;
     }
@@ -319,10 +320,28 @@ static int64_t signature_output_host(void *context,const char *op,const char *ke
     else abort();
     return 0;
 }
+static void signature_output_phase(SignatureOutput *f,int phase) {
+    f->phase=phase;
+    if(phase==1 || phase==3) {
+        while(f->index<f->sig->types.count) {
+            size_t remaining=f->sig->types.count-f->index;
+            f->limit=f->index+(remaining>2048 ? 2048 : remaining);
+            SeedMachine machine={.context=f,.host=signature_output_host};
+            if(voiles_signature_output_entry(&machine) || f->index!=f->limit) abort();
+        }
+    } else {
+        SeedMachine machine={.context=f,.host=signature_output_host};
+        if(voiles_signature_output_entry(&machine)) abort();
+    }
+}
 static void emit_signature(SeedSignature *sig,int prototype) {
     SignatureOutput frame={.sig=sig,.prototype=prototype};
-    SeedMachine machine={.context=&frame,.host=signature_output_host};
-    voiles_signature_output_entry(&machine);
+    if(!prototype) signature_output_phase(&frame,0);
+    signature_output_phase(&frame,1);
+    if(!prototype) {
+        signature_output_phase(&frame,2);
+        signature_output_phase(&frame,3);
+    }
 }
 #endif
 
@@ -537,14 +556,15 @@ static size_t argument_slot(ArgumentOrder *order,size_t position) {
 typedef struct {
     ArgumentOrder order;
     Names borrowed;
-    size_t index, slot;
+    size_t index, slot, limit;
+    int phase;
 } CallArguments;
 
 /* 先按來源位置取得引數，再依形參位置傳給被呼叫端。 */
 static int call_step(CallArguments *f,const char *key) {
     const SeedSignature *sig=f->order.signature;
     if(!strcmp(key,"next")) {
-        if(f->index==sig->names.count) return 0;
+        if(f->index==f->limit) return 0;
         f->slot=f->index++;
         return 1;
     }
@@ -626,6 +646,7 @@ static int64_t call_arguments_host(void *context,const char *op,const char *key)
     if(!strcmp(op,"at")) return at(key);
     if(!strcmp(op,"call_step")) return call_step(f,key);
     if(strcmp(op,"call_kind")) abort();
+    if(!strcmp(key,"phase")) return f->phase;
     if(!strcmp(key,"first")) return f->index==1;
     if(!strcmp(key,"scalar")) return f->order.signature->scalar;
     Span type=f->order.signature->types.items[f->slot];
@@ -633,16 +654,34 @@ static int64_t call_arguments_host(void *context,const char *op,const char *key)
     if(!strcmp(key,"collection")) return collection_type_kind(type)!=0;
     return is(type,key);
 }
+/* 跨段保留同一呼叫的 given、借用表、來源游標與形參位置。 */
+static void call_arguments_phase(CallArguments *f,int phase) {
+    f->phase=phase;
+    if(phase==1) {
+        SeedMachine machine={.context=f,.host=call_arguments_host};
+        if(voiles_call_arguments_entry(&machine)) abort();
+        return;
+    }
+    size_t count=f->order.signature->names.count;
+    while(f->index<count) {
+        size_t remaining=count-f->index;
+        f->limit=f->index+(remaining>2048 ? 2048 : remaining);
+        SeedMachine machine={.context=f,.host=call_arguments_host};
+        if(voiles_call_arguments_entry(&machine) || f->index!=f->limit) abort();
+    }
+}
 #endif
 
 static void multi_call(SeedSignature *sig) {
     if(++call_depth>128) error("呼叫巢狀過深");
-    CallArguments frame={.order={.signature=sig,.given=calloc(sig->names.count,1)}};
+    CallArguments frame={.order={.signature=sig,.given=calloc(sig->names.count,1)},
+                         .limit=sig->names.count};
     if(sig->names.count && !frame.order.given) error("記憶體不足");
     fputs("({\n",out);
 #ifdef VOILES_CALL_ARGUMENTS
-    SeedMachine machine={.context=&frame,.host=call_arguments_host};
-    voiles_call_arguments_entry(&machine);
+    call_arguments_phase(&frame,0);
+    call_arguments_phase(&frame,1);
+    call_arguments_phase(&frame,2);
 #else
     while(call_step(&frame,"next")) {
         if(frame.index>1) expect(",");

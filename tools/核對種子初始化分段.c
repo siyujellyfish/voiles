@@ -342,6 +342,55 @@ static void check_membership_and_partials(void) {
     assert(!pending_fields(shorter));
 }
 
+/* 使用真實初代解析及後代產碼，對照跨 2048 形參邊界的完整 C 文字。 */
+static void check_argument_output(void) {
+    const size_t count=2049;
+    SeedSignature sig={.function={"wide",4},.scalar=1,.result={"int",3},
+                       .names={.items=entries,.count=count,.capacity=count}};
+    for(size_t i=0;i<count;i++) append(&sig.types,(Span){"int",3});
+    size_t capacity=count*48+32;
+    char *input=malloc(capacity);
+    assert(input && !locals.count && !call_depth);
+    size_t used=0;
+    input[used++]='(';
+    for(size_t i=0;i<count;i++) {
+        int length=snprintf(input+used,capacity-used,"%s%s:int",i?",":"",spelling[i]);
+        assert(length>0 && (size_t)length<capacity-used);
+        used+=(size_t)length;
+    }
+    strcpy(input+used,")->int");
+    const char *saved_source=source,*saved_cursor=cursor;
+    FILE *saved_out=out;
+    out=tmpfile();
+    assert(out);
+    source=cursor=input;
+    scalar_declaration(&sig,0,input);
+    assert(!*cursor && locals.count==count);
+    release_names(&locals);
+    /* 反向具名求值，宣告順序傳入；跨段不能重新開始逗號或參數狀態。 */
+    used=0;
+    for(size_t i=count;i>0;i--) {
+        int length=snprintf(input+used,capacity-used,"%s%s=42",i==count?"":",",spelling[i-1]);
+        assert(length>0 && (size_t)length<capacity-used);
+        used+=(size_t)length;
+    }
+    strcpy(input+used,")");
+    source=cursor=input;
+    multi_call(&sig);
+    assert(!*cursor && !call_depth);
+    assert(!fflush(out));
+    rewind(out);
+    int byte;
+    while((byte=fgetc(out))!=EOF) assert(putchar(byte)!=EOF);
+    assert(!ferror(out) && !fclose(out));
+    puts("\n大型形參產碼比對完成");
+    out=saved_out;
+    source=saved_source;
+    cursor=saved_cursor;
+    free(input);
+    release_names(&sig.types);
+}
+
 static void check_scope(void) {
     Names entry={.items=entries,.count=LARGE,.capacity=LARGE};
     Span expected[]={entries[0],entries[BOUNDARY-1],entries[BOUNDARY],
@@ -445,6 +494,7 @@ int main(int argc,char **argv) {
     check_signature_passes();
     check_argument_mapping();
     check_membership_and_partials();
+    check_argument_output();
     check_scope();
     check_join();
     puts("初始化分段邊界通過");

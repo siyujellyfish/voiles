@@ -17,17 +17,22 @@ fn transfer()->int{
 }
 
 fn main()->int{
+    const phase:int = host.call_kind("phase")
     var status:int = 0
-    while(host.call_step("next") != 0){
-        if(host.call_kind("first") == 0){status = status + host.expect(",")}
-        status = status + host.call_step("resolve")
-        status = status + evaluate()
-    }
-    if(host.call_kind("scalar") != 0 and host.at(",") != 0){status = status + host.expect(",")}
-    status = status + host.expect(")")
-    status = status + host.call_step("invoke")
-    while(host.call_step("next") != 0){
-        status = status + transfer()
+    if(phase == 0){
+        while(host.call_step("next") != 0){
+            if(host.call_kind("first") == 0){status = status + host.expect(",")}
+            status = status + host.call_step("resolve")
+            status = status + evaluate()
+        }
+    }else if(phase == 1){
+        if(host.call_kind("scalar") != 0 and host.at(",") != 0){status = status + host.expect(",")}
+        status = status + host.expect(")")
+        status = status + host.call_step("invoke")
+    }else if(phase == 2){
+        while(host.call_step("next") != 0){
+            status = status + transfer()
+        }
     }
     return status
 }
