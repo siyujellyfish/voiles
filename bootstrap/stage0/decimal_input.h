@@ -23,21 +23,6 @@ static int decimal_name(Span n) {
     return 0;
 }
 
-static int decimal_operand(void) {
-    if(rust) return 0;
-    const char *saved=cursor;
-    while(take("-")) {}
-    space();
-    Span n=peek_word();
-    int found=is(n,"float") || decimal_name(n) || contains(&decimal_functions,n) || record_operand("float");
-    if(digit(*cursor)) {
-        while(digit(*cursor)) ++cursor;
-        found=*cursor=='.' && digit(cursor[1]);
-    }
-    cursor=saved;
-    return found;
-}
-
 #ifdef VOILES_DECIMAL_LITERAL
 #include "seed_runtime.h"
 extern int64_t voiles_decimal_literal_entry(SeedMachine *);
@@ -109,6 +94,24 @@ static void decimal_literal(void) {
     fprintf(out,"INT64_C(%" PRId64 ")",decimal_literal_value());
 }
 
+#ifdef VOILES_DECIMAL_EXPRESSION
+#include "decimal_expression.h"
+#else
+static int decimal_operand(void) {
+    if(rust) return 0;
+    const char *saved=cursor;
+    while(take("-")) {}
+    space();
+    Span n=peek_word();
+    int found=is(n,"float") || decimal_name(n) || contains(&decimal_functions,n) || record_operand("float");
+    if(digit(*cursor)) {
+        while(digit(*cursor)) ++cursor;
+        found=*cursor=='.' && digit(cursor[1]);
+    }
+    cursor=saved;
+    return found;
+}
+
 static void decimal_expression(void);
 static void decimal_atom(void) {
     if(++decimal_depth>128) error("十進位運算巢狀過深");
@@ -168,6 +171,21 @@ static void decimal_expression(void) {
     fputs("; sum; })",out);
 }
 
+static void decimal_signature(Span fn,Span first_parameter) {
+    expect(",");
+    Span second=name();
+    if(same(first_parameter,second)) error("重複參數");
+    expect(":"); expect("float"); expect(")"); expect("->"); expect("float");
+    append(&decimal_functions,fn);
+    append(&locals,first_parameter); append(&decimal_locals,first_parameter);
+    append(&locals,second); append(&decimal_locals,second);
+    decimal_result=1;
+    seed_returns_bool=0;
+    fputs("static int64_t v_",out); write_span(fn);
+    fputs("(SeedMachine *s,unsigned depth,int64_t local_0,int64_t local_1) {\nseed_enter(s,depth);\n",out);
+}
+#endif
+
 static int at_decimal_binding(void) {
     return !rust && declaration_probe()==DECL_FLOAT;
 }
@@ -192,18 +210,4 @@ static void decimal_binding(void) {
     fputs(";\n",out);
     append(&locals,n);
     append(&decimal_locals,n);
-}
-
-static void decimal_signature(Span fn,Span first_parameter) {
-    expect(",");
-    Span second=name();
-    if(same(first_parameter,second)) error("重複參數");
-    expect(":"); expect("float"); expect(")"); expect("->"); expect("float");
-    append(&decimal_functions,fn);
-    append(&locals,first_parameter); append(&decimal_locals,first_parameter);
-    append(&locals,second); append(&decimal_locals,second);
-    decimal_result=1;
-    seed_returns_bool=0;
-    fputs("static int64_t v_",out); write_span(fn);
-    fputs("(SeedMachine *s,unsigned depth,int64_t local_0,int64_t local_1) {\nseed_enter(s,depth);\n",out);
 }

@@ -1,0 +1,78 @@
+import host
+
+fn probe()->int{
+    if(host.real_fact("rust") != 0){return 0}
+    while(host.real_take("-") != 0){}
+    var status:int = host.real_step("peek")
+    if(host.real_fact("digit") != 0){return status + host.real_fact("fraction")}
+    if(host.real_fact("float") != 0 or host.real_fact("local") != 0 or host.real_fact("function") != 0){return 1}
+    return host.real_fact("field")
+}
+
+fn atom()->int{
+    if(host.real_fact("depth") > 128){return -1}
+    if(host.real_take("-") != 0){
+        return host.real_write("decimal_negate(") + host.real_step("atom") + host.real_write(")")
+    }
+    if(host.real_take("(") != 0){return host.real_step("expression") + host.expect(")")}
+    if(host.real_take("float") != 0){
+        if(host.real_fact("shadowed") != 0){return -2}
+        var special:int = host.expect(".")
+        if(host.real_take("nan") != 0){special = special + host.real_write("DEC_NAN")}
+        else{special = special + host.expect("infinity") + host.real_write("DEC_INF")}
+        return special + host.expect("(") + host.expect(")")
+    }
+    if(host.real_fact("digit") != 0){return host.real_step("literal")}
+    if(host.real_fact("field") != 0){return host.real_step("field")}
+    var status:int = host.real_step("name") + host.real_step("initialized")
+    if(host.real_fact("local") != 0){return status + host.real_step("local")}
+    if(host.real_fact("function") == 0){return -3}
+    status = status + host.expect("(") + host.real_write("v_") + host.real_step("symbol")
+    status = status + host.real_write("(s,depth+1,") + host.real_step("expression")
+    status = status + host.expect(",") + host.real_write(",") + host.real_step("expression")
+    return status + host.expect(")") + host.real_write(")")
+}
+
+fn product()->int{
+    var status:int = host.real_write("({ int64_t product=") + host.real_step("atom")
+    while(host.at("*") != 0 or host.at("/") != 0){
+        if(host.real_take("*") != 0){
+            status = status + host.real_write("; product=decimal_math(product,'*',")
+        }else{
+            status = status + host.expect("/") + host.real_write("; product=decimal_math(product,'/',")
+        }
+        status = status + host.real_step("atom") + host.real_write(",__FILE__)")
+    }
+    return status + host.real_write("; product; })")
+}
+
+fn expression()->int{
+    var status:int = host.real_step("runtime") + host.real_write("({ int64_t sum=") + host.real_step("product")
+    while(host.at("+") != 0 or host.at("-") != 0){
+        if(host.real_take("+") != 0){
+            status = status + host.real_write("; sum=decimal_math(sum,'+',")
+        }else{
+            status = status + host.expect("-") + host.real_write("; sum=decimal_math(sum,'-',")
+        }
+        status = status + host.real_step("product") + host.real_write(",__FILE__)")
+    }
+    return status + host.real_write("; sum; })")
+}
+
+fn signature()->int{
+    var status:int = host.expect(",") + host.real_step("name")
+    if(host.real_fact("duplicate") != 0){return -4}
+    status = status + host.expect(":") + host.expect("float") + host.expect(")")
+    status = status + host.expect("->") + host.expect("float") + host.real_step("register")
+    status = status + host.real_step("first") + host.real_step("second") + host.real_step("result")
+    status = status + host.real_write("static int64_t v_") + host.real_step("function")
+    return status + host.real_write("(SeedMachine *s,unsigned depth,int64_t local_0,int64_t local_1) {\nseed_enter(s,depth);\n")
+}
+
+fn main()->int{
+    if(host.real_fact("probe") != 0){return probe()}
+    if(host.real_fact("signature") != 0){return signature()}
+    if(host.real_fact("atom") != 0){return atom()}
+    if(host.real_fact("product") != 0){return product()}
+    return expression()
+}

@@ -53,6 +53,7 @@ units='
     record_binding:RECORD_BINDING
     ownership:OWNERSHIP
     decimal_literal:DECIMAL_LITERAL
+    decimal_expression:DECIMAL_EXPRESSION
     interpolation:INTERPOLATION
     optional_rules:OPTIONAL_RULES
     module_rules:MODULE_RULES
