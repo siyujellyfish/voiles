@@ -67,14 +67,51 @@ static inline void space(void) {
     }
     skip_source_trivia();
 }
-/* 已越過開頭引號。裸檔在實際換行處恢復，讓下一行仍能參與診斷。 */
-static int scan_quoted_end(int recover) {
+/* 已越過開頭引號。寬鬆探測停在結尾引號，嚴格種子模式保留原 ASCII 及跳脫限制。 */
+#ifdef VOILES_DIAGNOSTIC
+typedef struct { size_t budget; int recover, strict; } QuotedScan;
+static int64_t quoted_host(void *context,const char *op,const char *key) {
+    QuotedScan *q=context;
+    if(strcmp(op,"diagnostic_fact")) abort();
+    if(!strcmp(key,"delimiter_mode")) return q->strict ? 4 : 3;
+    if(!strcmp(key,"quote_next")) {
+        if(!q->budget) return 0;
+        --q->budget;
+        return 1;
+    }
+    if(!strcmp(key,"quote_byte")) return (unsigned char)*cursor;
+    if(!strcmp(key,"quote_recover")) return q->recover;
+    if(!strcmp(key,"quote_has_next")) return cursor[1]!=0;
+    if(!strcmp(key,"quote_escape")) return *cursor && strchr("nrt\\\"",*cursor)!=NULL;
+    if(!strcmp(key,"quote_advance")) { ++cursor; return 0; }
+    abort();
+}
+static int scan_quoted_mode(int recover,int strict) {
+    QuotedScan q={.recover=recover,.strict=strict};
+    for(;;) {
+        const char *before=cursor;
+        q.budget=2048;
+        SeedMachine machine={.context=&q,.host=quoted_host};
+        int64_t result=voiles_diagnostic_entry(&machine);
+        if(result>=1 && result<=4) return (int)result;
+        if(result || q.budget || cursor<=before) abort();
+    }
+}
+#endif
+static int scan_quoted_body(int recover) {
+#ifdef VOILES_DIAGNOSTIC
+    return scan_quoted_mode(recover,0)==1;
+#else
     while(*cursor && *cursor!='"') {
         if(recover && (*cursor=='\r' || *cursor=='\n')) return 0;
         if(*cursor=='\\' && cursor[1]) ++cursor;
         ++cursor;
     }
-    if(!*cursor) return 0;
+    return *cursor=='"';
+#endif
+}
+static int scan_quoted_end(int recover) {
+    if(!scan_quoted_body(recover)) return 0;
     ++cursor;
     return 1;
 }
@@ -210,6 +247,13 @@ static inline void string_literal(void) {
     const char *start=cursor;
     const char *limit=tokens ? source+current_token()->end : NULL;
     if (*cursor++!='"') { --cursor; error("需要字串"); }
+#ifdef VOILES_DIAGNOSTIC
+    int result=scan_quoted_mode(0,1);
+    if(result==2) error("字串未結束");
+    if(result==3) error("種子字串需要可列印 ASCII 或跳脫");
+    if(result==4) error("無效字串跳脫");
+    if(result!=1) abort();
+#else
     while(*cursor && *cursor!='"') {
         unsigned char c=(unsigned char)*cursor++;
         if(c<32 || c>126) error("種子字串需要可列印 ASCII 或跳脫");
@@ -219,6 +263,7 @@ static inline void string_literal(void) {
         }
     }
     if(!*cursor) error("字串未結束");
+#endif
     ++cursor;
     if(limit && cursor!=limit) error("字串記號未完整消耗");
     /* C11 的三字元組可能改寫字串；以分段輸出問號避免轉譯。 */

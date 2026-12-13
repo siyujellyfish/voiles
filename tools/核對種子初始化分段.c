@@ -644,6 +644,60 @@ static void check_delimiter_boundaries(void) {
     free(input);
 }
 
+/* 寬鬆掃描、嚴格產碼與小數探測均跨過分段，保留來源游標。 */
+static void check_quote_fraction(void) {
+    const char *saved_source=source,*saved_cursor=cursor;
+    FILE *saved_out=out;
+    char *input=malloc(LARGE+16);
+    assert(input && !tokens);
+    input[0]='"';
+    memset(input+1,'a',LARGE);
+    input[2048]='\\'; input[2049]='"';
+    input[8192]='\\'; input[8193]='\\';
+    input[16384]='?'; input[16385]='?';
+    strcpy(input+LARGE+1,"\";");
+    source=input; cursor=input+1;
+    assert(scan_quoted_body(0) && cursor==input+LARGE+1);
+    cursor=input+1;
+    assert(scan_quoted_end(1) && cursor==input+LARGE+2);
+    cursor=input;
+    default_value((Span){"str",3});
+    assert(cursor==input+LARGE+2);
+    cursor=input;
+    out=tmpfile();
+    assert(out);
+    string_literal();
+    assert(cursor==input+LARGE+2);
+    assert(!fflush(out));
+    rewind(out);
+    for(const char *c=input;c<input+LARGE+2;c++) {
+        if(*c=='?') { assert(fgetc(out)=='\\'); assert(putchar('\\')!=EOF); }
+        assert(fgetc(out)==(unsigned char)*c);
+        assert(putchar(*c)!=EOF);
+    }
+    assert(fgetc(out)==EOF && !ferror(out) && !fclose(out));
+    puts("\n長字串產碼一致");
+    out=saved_out;
+    source=cursor="abc\\\r\nnext\"";
+    assert(!scan_quoted_end(1) && *cursor=='\n');
+    source=cursor="abc\\";
+    assert(!scan_quoted_end(0) && !*cursor);
+    source=cursor="abc\nnext\"";
+    assert(!scan_quoted_body(1) && *cursor=='\n');
+    memset(input,'1',LARGE);
+    strcpy(input+LARGE,".2;");
+    source=cursor=input;
+    assert(decimal_operand() && cursor==source);
+    strcpy(input+LARGE,".x;");
+    assert(!decimal_operand() && cursor==source);
+    strcpy(input+LARGE,";");
+    assert(!decimal_operand() && cursor==source);
+    source=saved_source;
+    cursor=saved_cursor;
+    free(input);
+    puts("小數探測及字串游標通過");
+}
+
 static void check_scope(void) {
     Names entry={.items=entries,.count=LARGE,.capacity=LARGE};
     Span expected[]={entries[0],entries[BOUNDARY-1],entries[BOUNDARY],
@@ -755,6 +809,7 @@ int main(int argc,char **argv) {
     check_global_slots();
     check_shared_slots();
     check_delimiter_boundaries();
+    check_quote_fraction();
     check_scope();
     check_join();
     puts("初始化分段邊界通過");

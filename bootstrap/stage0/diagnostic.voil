@@ -51,12 +51,40 @@ fn merge_delimiters()->int{
     return status
 }
 
+# 字串探測與嚴格驗證均停在結尾引號，由呼叫端決定是否消耗。
+# 1 結尾，2 未閉合／換行恢復，3 非 ASCII，4 無效跳脫；0 分段續讀。
+fn quoted_scan(strict:int)->int{
+    var status:int = 0
+    while(host.diagnostic_fact("quote_next") != 0){
+        const byte:int = host.diagnostic_fact("quote_byte")
+        if(byte == 34){return 1}
+        if(byte == 0){return 2}
+        if(strict != 0){
+            status = status + host.diagnostic_fact("quote_advance")
+            if(byte < 32 or byte > 126){return 3}
+            if(byte == 92){
+                if(host.diagnostic_fact("quote_escape") == 0){return 4}
+                status = status + host.diagnostic_fact("quote_advance")
+            }
+        }else{
+            if(host.diagnostic_fact("quote_recover") != 0 and (byte == 10 or byte == 13)){return 2}
+            if(byte == 92 and host.diagnostic_fact("quote_has_next") != 0){
+                status = status + host.diagnostic_fact("quote_advance")
+            }
+            status = status + host.diagnostic_fact("quote_advance")
+        }
+    }
+    return status
+}
+
 # 先採用欄位專屬診斷，再依語句用途選擇一般或控制流程訊息。
 # 0 保留原始錯誤，1 欄位，2 一般語句，3 控制流程。
 fn main()->int{
     const mode:int = host.diagnostic_fact("delimiter_mode")
     if(mode == 1){return scan_delimiters()}
     if(mode == 2){return merge_delimiters()}
+    if(mode == 3){return quoted_scan(0)}
+    if(mode == 4){return quoted_scan(1)}
     if(host.diagnostic_fact("query_flow") != 0){return flow()}
     if(host.diagnostic_fact("field") != 0){return 1}
     if(host.diagnostic_fact("other") != 0){return 0}

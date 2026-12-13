@@ -480,3 +480,7 @@ S6-169-C3/C4 整合 HEAD d7c9265 全部必要 CI 已通過，合併至 66e9d91�
 decimal_literal.voil 擴充模式 1/2/3，移植整數及小數部分掃描、首非零位判斷、捨入尾端 sticky 掃描。每段最多 2048 位，C 保留逐位字元／指標、跨度、分段調度及原生診斷；保留整數第 403 位後溢位、原 leading zero／小數部分拒絕、全零及下溢行為。sticky 僅於既有捨入核心要求時掃描，使用獨立機器與尾端游標，不改變原 DecimalInput 或 round-half-even。既有獨立 Python decimal64 參考及兩代產碼比對增加 25 組（2047/2048/2049/8192/16385 位，全零、首非零、半數偶捨及尾端 sticky）。decimal_expression.h 的數值探測、其餘詞彙掃描及執行期十進位 C 尚未遷移。待最新 HEAD CI。
 
 S6-169-D1-B 原 HEAD 2696ddec 全部 CI 已通過，納入 #1113 最新整合 HEAD d7729e4，重新驗證。
+
+### S6-169-D1-C / D2-A 小數探測與共通字串巡覽
+
+ decimal_expression.voil 使用獨立 FractionProbe 分段巡覽整數前綴並確認小數點後有數字，保留不提交來源游標。diagnostic.voil 新增寬鬆／嚴格字串模式 3/4，移植 scan_quoted_end、string_literal 驗證及 record default_value 的三處 C 巡覽；共用停在結尾引號的 scan_quoted_body，呼叫端維持原結尾消耗、換行恢復、跳脫及診斷游標。每段最多 2048 事件，保留初代 C 備援、原產碼問號跳脫及既有精簡記號界線。直接宿主新增 decimal_expression 真實生成單元，測試 16385 位小數前綴與字串、跨段跳脫、CRLF、檔尾及完整 C 字串產碼。嚴格錯誤沿用既有回歸，新增專門拒絕矩陣仍待補；其他來源與精簡記號掃描未結案。最新 CI 尚待驗收。
