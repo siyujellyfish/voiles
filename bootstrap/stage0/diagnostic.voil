@@ -8,9 +8,55 @@ fn flow()->int{
     return host.diagnostic_fact("typed_local")
 }
 
+# 每次讀取一個來源事件，括號配對與恢復規則由語言單元決定。
+fn scan_delimiters()->int{
+    var status:int = 0
+    while(host.diagnostic_fact("scan_next") != 0){
+        if(host.diagnostic_fact("trivia_error") != 0){
+            status = status + host.diagnostic_fact("add_error")
+        }else if(host.diagnostic_fact("quote") != 0){
+            if(host.diagnostic_fact("scan_quote") == 0){
+                status = status + host.diagnostic_fact("add_error")
+            }
+        }else{
+            const symbol:int = host.diagnostic_fact("scan_symbol")
+            if(symbol == 123){
+                status = status + host.diagnostic_fact("add_open")
+            }else if(symbol == 125){
+                if(host.diagnostic_fact("has_open") != 0){
+                    status = status + host.diagnostic_fact("pop_open")
+                }else{status = status + host.diagnostic_fact("add_error")}
+            }
+        }
+    }
+    return status
+}
+
+# 兩份跨度各自有序；相同位置保留原本右側優先的規則。
+fn merge_delimiters()->int{
+    var status:int = 0
+    while(host.diagnostic_fact("merge_next") != 0){
+        if(host.diagnostic_fact("has_error") == 0 or (host.diagnostic_fact("has_left") != 0 and host.diagnostic_fact("left_first") != 0)){
+            status = status + host.diagnostic_fact("select_left")
+            status = status + host.diagnostic_fact("report_open")
+        }else{
+            status = status + host.diagnostic_fact("select_error")
+            if(host.diagnostic_fact("right_brace") != 0){
+                status = status + host.diagnostic_fact("report_close")
+            }else if(host.diagnostic_fact("comment") != 0){
+                status = status + host.diagnostic_fact("report_comment")
+            }else{status = status + host.diagnostic_fact("report_quote")}
+        }
+    }
+    return status
+}
+
 # 先採用欄位專屬診斷，再依語句用途選擇一般或控制流程訊息。
 # 0 保留原始錯誤，1 欄位，2 一般語句，3 控制流程。
 fn main()->int{
+    const mode:int = host.diagnostic_fact("delimiter_mode")
+    if(mode == 1){return scan_delimiters()}
+    if(mode == 2){return merge_delimiters()}
     if(host.diagnostic_fact("query_flow") != 0){return flow()}
     if(host.diagnostic_fact("field") != 0){return 1}
     if(host.diagnostic_fact("other") != 0){return 0}

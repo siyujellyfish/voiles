@@ -596,6 +596,54 @@ static void check_shared_slots(void) {
     reading_imported_entry=saved_entry;
 }
 
+/* 來源事件與診斷合併均跨段，逐行核對真實文字及行列。 */
+static void check_delimiter_line(FILE *stream,size_t row,const char *reason) {
+    char actual[256],expected[256];
+    assert(fgets(actual,sizeof actual,stream));
+    int length=snprintf(expected,sizeof expected,"%s:%zu:1: 語法錯誤: %s\n",file,row,reason);
+    assert(length>0 && (size_t)length<sizeof expected && !strcmp(actual,expected));
+    assert(fputs(actual,stdout)>=0);
+}
+static void check_delimiter_boundaries(void) {
+    const size_t count=2050;
+    const char *saved_source=source,*saved_cursor=cursor;
+    FILE *stream=tmpfile();
+    assert(stream && !tokens);
+    source=cursor="{ \"{}\" # }\r\n } \"escaped \\\" quote\"";
+    assert(!collect_single_delimiters(stream));
+    assert(!fflush(stream) && ftell(stream)==0);
+    assert(!fclose(stream));
+
+    const char prefix[]="}\r\n\"{}\"\r\n# { }\r\n";
+    const char pair[]="{\r\n\"broken\r\n";
+    size_t capacity=sizeof prefix+count*(sizeof pair-1)+4;
+    char *input=malloc(capacity);
+    assert(input);
+    size_t used=sizeof prefix-1;
+    memcpy(input,prefix,used);
+    for(size_t i=0;i<count;i++) {
+        memcpy(input+used,pair,sizeof pair-1);
+        used+=sizeof pair-1;
+    }
+    memcpy(input+used,"\"\"\"",4);
+    source=cursor=input;
+    stream=tmpfile();
+    assert(stream);
+    assert(collect_single_delimiters(stream)==2*count+2);
+    assert(!fflush(stream));
+    rewind(stream);
+    check_delimiter_line(stream,1,"不成對的區塊右大括號");
+    for(size_t i=0;i<count;i++) {
+        check_delimiter_line(stream,4+2*i,"區塊左大括號缺少右大括號");
+        check_delimiter_line(stream,5+2*i,"字串缺少結束雙引號");
+    }
+    check_delimiter_line(stream,4+2*count,"多行註解缺少結束標記");
+    assert(fgetc(stream)==EOF && !ferror(stream) && !fclose(stream));
+    source=saved_source;
+    cursor=saved_cursor;
+    free(input);
+}
+
 static void check_scope(void) {
     Names entry={.items=entries,.count=LARGE,.capacity=LARGE};
     Span expected[]={entries[0],entries[BOUNDARY-1],entries[BOUNDARY],
@@ -706,6 +754,7 @@ int main(int argc,char **argv) {
     check_record_layout();
     check_global_slots();
     check_shared_slots();
+    check_delimiter_boundaries();
     check_scope();
     check_join();
     puts("初始化分段邊界通過");
