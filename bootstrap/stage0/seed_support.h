@@ -435,7 +435,72 @@ extern int64_t seed_digit_binary(int64_t,int64_t);
 extern int64_t seed_digit_octal(int64_t,int64_t);
 extern int64_t seed_digit_decimal(int64_t,int64_t);
 extern int64_t seed_digit_hexadecimal(int64_t,int64_t);
+#endif
 
+#ifdef VOILES_INTEGER_VALUES
+#include "seed_runtime.h"
+extern int64_t voiles_integer_values_entry(SeedMachine *);
+typedef struct {
+    uint64_t value,limit;
+    const char *end;
+    unsigned base,digit;
+    size_t budget;
+    int mode,done,found;
+#ifdef VOILES_SEED_DIGITS
+    int64_t (*advance)(int64_t,int64_t);
+#endif
+} MagnitudeScan;
+
+/* 保留無號幅值的宿主表示，尤其 INT64_MAX+1 不得經有號回傳值截斷。
+   voil 控制逐字元巡覽、分隔符、停止、溢位及提交順序。 */
+static int64_t magnitude_host(void *context,const char *op,const char *key) {
+    MagnitudeScan *q=context;
+    if(strcmp(op,"int_fact")) abort();
+    if(!strcmp(key,"literal_mode")) return q->mode;
+    if(!strcmp(key,"literal_next")) {
+        if(q->done || !q->budget) return 0;
+        if(q->mode==2 && !(q->end ? cursor<q->end : digit(*cursor))) {
+            q->done=1;
+            return 0;
+        }
+        --q->budget;
+        unsigned char c=(unsigned char)*cursor;
+        q->digit=q->mode==2 ? (unsigned)(c-'0') :
+            digit(c) ? (unsigned)(c-'0') : c>='a' && c<='f' ? (unsigned)(c-'a'+10) :
+            c>='A' && c<='F' ? (unsigned)(c-'A'+10) : 16u;
+        return 1;
+    }
+    if(!strcmp(key,"literal_separator")) return *cursor=='_';
+    if(!strcmp(key,"literal_valid")) return q->digit<q->base;
+    if(!strcmp(key,"literal_found")) return q->found;
+    if(!strcmp(key,"literal_overflow")) return q->value>(q->limit-q->digit)/q->base;
+    if(!strcmp(key,"literal_consume")) ++cursor;
+    else if(!strcmp(key,"literal_stop")) q->done=1;
+    else if(!strcmp(key,"literal_commit")) {
+#ifdef VOILES_SEED_DIGITS
+        if(q->value>((uint64_t)INT64_MAX-q->digit)/q->base) q->value=q->limit;
+        else q->value=(uint64_t)q->advance((int64_t)q->value,q->digit);
+#else
+        q->value=q->value*q->base+q->digit;
+#endif
+        q->found=1;
+    } else abort();
+    return 0;
+}
+static int scan_magnitude(MagnitudeScan *q) {
+    while(!q->done) {
+        const char *before=cursor;
+        q->budget=2048;
+        SeedMachine machine={.context=q,.host=magnitude_host};
+        int64_t result=voiles_integer_values_entry(&machine);
+        if(result) return (int)result;
+        if(!q->done && (q->budget || cursor<=before)) abort();
+    }
+    return 0;
+}
+#endif
+
+#ifdef VOILES_SEED_DIGITS
 static uint64_t public_integer_magnitude(uint64_t limit) {
     const char *start=cursor;
     unsigned base=10;
@@ -448,6 +513,15 @@ static uint64_t public_integer_magnitude(uint64_t limit) {
         }
         if(base!=10) cursor+=2;
     }
+#ifdef VOILES_INTEGER_VALUES
+    MagnitudeScan q={.limit=limit,.base=base,.mode=1,.advance=advance};
+    int result=scan_magnitude(&q);
+    if(!result) return q.value;
+    cursor=start;
+    if(result==-1) error(single_source_io ? "靜態錯誤: 整數字面值超出有號 64 位元範圍" : "語法錯誤: 整數字面值無效或超出有號 64 位元範圍");
+    if(result==-2) error(single_source_io ? "靜態錯誤: 整數字面值格式不合法" : "語法錯誤: 整數字面值無效或超出有號 64 位元範圍");
+    abort();
+#else
     uint64_t value=0;
     int found=0;
     for(;;) {
@@ -470,6 +544,7 @@ static uint64_t public_integer_magnitude(uint64_t limit) {
         error(single_source_io ? "靜態錯誤: 整數字面值格式不合法" : "語法錯誤: 整數字面值無效或超出有號 64 位元範圍");
     }
     return value;
+#endif
 }
 #endif
 static inline uint64_t unsigned_literal(void) {
@@ -478,9 +553,20 @@ static inline uint64_t unsigned_literal(void) {
 #ifdef VOILES_SEED_DIGITS
     if(public_cli && !tokens) return public_integer_magnitude(INT64_MAX);
 #endif
-    uint64_t v=0;
     if(*cursor=='0' && digit(cursor[1])) error("種子只支援標準十進位拼字");
     const char *limit=tokens ? source+current_token()->end : NULL;
+#ifdef VOILES_INTEGER_VALUES
+    MagnitudeScan q={.limit=INT64_MAX,.base=10,.mode=2,.end=limit
+#ifdef VOILES_SEED_DIGITS
+                     ,.advance=seed_digit_decimal
+#endif
+    };
+    int result=scan_magnitude(&q);
+    if(result==-1) error("整數溢位");
+    if(result) abort();
+    return q.value;
+#else
+    uint64_t v=0;
     while(limit ? cursor<limit : digit(*cursor)) {
         unsigned d=(unsigned)(*cursor++-'0');
         if(v>((uint64_t)INT64_MAX-d)/10) error("整數溢位");
@@ -491,6 +577,7 @@ static inline uint64_t unsigned_literal(void) {
 #endif
     }
     return v;
+#endif
 }
 #include "single_expr.h"
 #include "records.h"

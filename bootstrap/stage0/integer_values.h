@@ -11,6 +11,7 @@ typedef struct {
 
 static int integer_fact(IntegerFrame *f,const char *key) {
     Span n=f->n;
+    if(!strcmp(key,"literal_mode")) return 0;
     if(!strcmp(key,"declare")) return f->mode==INT_DECLARE;
     if(!strcmp(key,"commit")) return f->mode==INT_COMMIT;
     if(!strcmp(key,"read")) return f->mode==INT_READ;

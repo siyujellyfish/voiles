@@ -115,7 +115,38 @@ fn atom()->int{
     return status + host.int_step("call")
 }
 
+# 公開字面值在非法尾字元停止；種子模式按精簡記號邊界停止。
+# 種子溢位診斷使用已消耗數字後的游標，公開模式則由宿主復原起點。
+fn public_magnitude()->int{
+    var status:int = 0
+    while(host.int_fact("literal_next") != 0){
+        if(host.int_fact("literal_separator") != 0){
+            status = status + host.int_fact("literal_consume")
+        }else if(host.int_fact("literal_valid") == 0){
+            if(host.int_fact("literal_found") == 0){return -2}
+            return status + host.int_fact("literal_stop")
+        }else{
+            if(host.int_fact("literal_overflow") != 0){return -1}
+            status = status + host.int_fact("literal_commit") + host.int_fact("literal_consume")
+        }
+    }
+    return status
+}
+
+fn seed_magnitude()->int{
+    var status:int = 0
+    while(host.int_fact("literal_next") != 0){
+        status = status + host.int_fact("literal_consume")
+        if(host.int_fact("literal_overflow") != 0){return -1}
+        status = status + host.int_fact("literal_commit")
+    }
+    return status
+}
+
 fn main()->int{
+    const literal:int = host.int_fact("literal_mode")
+    if(literal == 1){return public_magnitude()}
+    if(literal == 2){return seed_magnitude()}
     if(host.int_fact("declare") != 0){return declare()}
     if(host.int_fact("commit") != 0){return commit()}
     if(host.int_fact("read") != 0){return read()}
