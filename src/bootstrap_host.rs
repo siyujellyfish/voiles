@@ -2639,7 +2639,7 @@ fn is_module_name(name: &str) -> bool {
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
-// 精簡模式可以略過換行，兩種模式都只能略過完整的行註解。
+// 精簡模式可以略過換行，兩種模式都只能略過完整的行註解或多行註解。
 // 如果記號起點落在註解內，即使其內容看似合法名稱也要拒絕。
 fn valid_token_gap(bytes: &[u8], mut cursor: usize, start: usize) -> bool {
     while cursor < start {
@@ -2649,6 +2649,13 @@ fn valid_token_gap(bytes: &[u8], mut cursor: usize, start: usize) -> bool {
                 while cursor < bytes.len() && !matches!(bytes[cursor], b'\r' | b'\n') {
                     cursor += 1;
                 }
+            }
+            b'"' if bytes[cursor..].starts_with(b"\"\"\"") => {
+                cursor += 3;
+                let Some(end) = bytes[cursor..].windows(3).position(|s| s == b"\"\"\"") else {
+                    return false;
+                };
+                cursor += end + 3;
             }
             _ => return false,
         }
@@ -2675,6 +2682,8 @@ pub fn compile_bootstrap_tokens(path: &Path, rows: &str) -> Result<String, Strin
         let (code, start, end) = (number()?, number()?, number()?);
         if fields.next().is_some() || ended || start < previous { return Err(invalid()); }
         if start > input.len() || !valid_token_gap(input.as_bytes(), previous, start) { return Err(invalid()); }
+        // 拒絕把註解開頭重新切成空字串或符號。
+        if input.as_bytes()[start..].starts_with(b"\"\"\"") { return Err(invalid()); }
         let raw = input.get(start..end).ok_or_else(invalid)?;
         let kind = match code {
             1 | 2 if raw.starts_with(|c:char| c.is_ascii_alphabetic() || c == '_')

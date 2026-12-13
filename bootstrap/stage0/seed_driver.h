@@ -436,6 +436,39 @@ static enum SeedMode seed_mode(int argc,char **argv) {
 }
 #endif
 
+/* 裸檔按來源順序報告未配對大括號與未閉合註解。
+   共用種子記號邊界，字串與兩種註解內的括號均不參與配對。 */
+static void check_single_delimiters(void) {
+    Names open={0};
+    int failed=0;
+    for(;;) {
+        int gap=scan_source_trivia();
+        if(gap<0 || !*cursor) {
+            for(size_t i=0;i<open.count;++i)
+                report_at(file,source,open.items[i].p,"語法錯誤: 區塊左大括號缺少右大括號");
+            failed|=open.count!=0;
+            if(gap<0) {
+                report_at(file,source,cursor,"語法錯誤: 多行註解缺少結束標記");
+                failed=1;
+            }
+            break;
+        }
+        const char *site=cursor;
+        int symbol=scan_seed_symbol(NULL);
+        if(symbol=='{') append(&open,(Span){site,1});
+        else if(symbol=='}') {
+            if(open.count) --open.count;
+            else {
+                report_at(file,source,site,"語法錯誤: 不成對的區塊右大括號");
+                failed=1;
+            }
+        }
+    }
+    free(open.items);
+    if(failed) exit(1);
+    cursor=source;
+}
+
 int main(int argc,char **argv) {
     public_cli=getenv("VOILES_PUBLIC_CLI")!=NULL;
     enum SeedMode mode=seed_mode(argc,argv);
@@ -475,6 +508,7 @@ int main(int argc,char **argv) {
         if(!ext || strcmp(ext,".voil")) { fputs("入口必須使用 .voil 副檔名\n",stderr); return 2; }
     }
     file=input; char *data=load(file); source=cursor=data;
+    if(single_source_io) check_single_delimiters();
     if(argc==5) {
         char *rows=load(argv[4]);
         read_tokens(rows);

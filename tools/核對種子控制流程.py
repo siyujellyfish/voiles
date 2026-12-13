@@ -241,6 +241,22 @@ fn ready()->bool{return self.ok}
         for public in (False, True):
             probe(body, False, public=public)
     probe('if(true){var s:str="}', False, compact=False, reason='字串未結束')
+    for body in [
+        '"""fn bad(x:int,x:int)->int { ( } #\r\n中\r}}"""\nreturn 42',
+        '""""""return"""跨行\n單引號 " 雙引號 "" 結束"""42',
+        'if(true){""" } else { """return 42}else{return 0}',
+        'var text:str="a\\"b"\n"""# {"""\nreturn 42',
+    ]:
+        for public in (False, True):
+            probe(body, public=public)
+    probe('var n:int=42\n"""不吞掉實際換行"""return n', public=True)
+    probe('var n:int=42"""不插入\n語句換行"""return n', False, public=True, reason='語句之間必須換行')
+    probe('try{return await bad()} except EvaluationError{return 42}',
+          prefix='async fn bad()->int{return 1/0}')
+    probe('try{try{return await bad()} except EvaluationError{return 1/0}} '
+          'except EvaluationError{return 42}', prefix='async fn bad()->int{return 1/0}')
+    for tail in ('"""', '"""abc""', '"""中\r\n# }'):
+        probe(tail, False, reason=':3:1: 語法錯誤: 多行註解缺少結束標記')
     for depth in (190, 191):
         probe('while(false){' * depth + '}' * depth + '\nreturn 42', depth == 190,
               execute=False, reason='' if depth == 190 else '迴圈巢狀過深')
@@ -262,10 +278,12 @@ fn ready()->bool{return self.ok}
 
     if lexer:
         # 即使註解文字形似關鍵字，也不能把其中一段冒充原始記號。
-        path.write_text('#fn ( }\r\nfn main()->int{ # " }\rreturn 42\n}#尾端', encoding='utf-8')
+        path.write_text('#fn ( }\r\n"""fn fake() { #\n}"""fn main()->int{ # " }\rreturn 42\n}#尾端',
+                        encoding='utf-8')
         rows = path.with_suffix('.tokens')
         data = subprocess.check_output([lexer, path, '--compact'], encoding='utf-8', timeout=10)
-        for tokens, accepted in [(data, True), ('1 1 3\n' + data, False), (data.split('\n', 1)[1], False)]:
+        for tokens, accepted in [(data, True), ('1 1 3\n' + data, False), ('1 12 14\n' + data, False),
+                                 ('4 9 11\n' + data, False), (data.split('\n', 1)[1], False)]:
             rows.write_text(tokens, encoding='utf-8')
             result = subprocess.run([rebuilt, 'emit-c', path, '--tokens', rows],
                                     capture_output=True, encoding='utf-8', timeout=20)

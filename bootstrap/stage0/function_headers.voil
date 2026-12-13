@@ -52,7 +52,90 @@ fn text_parameters()->int{
     return status + host.expect("int")
 }
 
+# 未由預掃描登錄的簽章，包含初代宿主與結構工廠。
+fn first_parameter()->int{
+    if(host.function_fact("shared") != 0){return -2}
+    if(host.function_fact("main") != 0){return -1}
+    var status:int = host.function_step("parameter") + host.expect(":")
+    if(host.function_fact("async") != 0){status = status + host.function_step("wait_raw")}
+    if(host.function_fact("rust") == 0 and host.scan_take("float") != 0){return 1}
+    if(host.scan_take("list") != 0){
+        status = status + host.function_step("save")
+        status = status + host.expect("[") + host.expect("int") + host.expect("]")
+        if(host.at(",") != 0){return host.function_step("restore") + 2}
+        if(host.function_fact("rust") != 0){return -3}
+        status = status + host.function_step("list")
+    }else if(host.function_fact("rust") == 0 and host.scan_take("str") != 0){
+        status = status + host.function_step("text")
+    }else if(host.scan_take("int") == 0){
+        status = status + host.function_step("type")
+        if(host.function_fact("rust") != 0 or host.function_fact("record") == 0){return -4}
+        status = status + host.function_step("record")
+    }
+    if(host.function_fact("async") != 0){status = status + host.function_step("wait_tail")}
+    if(host.function_fact("rust") == 0 and host.at(",") != 0){return 3}
+    return status + host.expect(")") + host.function_step("unary")
+}
+
+fn ordinary_result()->int{
+    var status:int = host.function_step("shared") + host.expect("->")
+    if(host.scan_take("bool") != 0){
+        if(host.function_fact("async") != 0){status = status + host.function_step("wait_bool")}
+        if(host.function_fact("main") != 0){
+            if(host.function_fact("single") != 0){return -5}
+            return -6
+        }
+        return status + host.function_step("boolean")
+    }
+    if(host.function_fact("rust") == 0){
+        if(host.scan_take("str") != 0){
+            if(host.function_fact("async") != 0){status = status + host.function_step("wait_text")}
+            if(host.function_fact("main") != 0){return -7}
+            return status + host.function_step("text_result")
+        }
+        if(host.function_fact("factory") != 0){
+            if(host.function_fact("async") != 0){status = status + host.function_step("wait_factory")}
+            if(host.function_fact("parameter") != 0 or host.function_fact("main") != 0){return -8}
+            return status + host.function_step("factory")
+        }
+    }
+    return status + host.expect("int")
+}
+
+fn declaration()->int{
+    var status:int = host.function_step("reset")
+    if(host.function_fact("single") != 0 and host.at("fn") == 0){return -9}
+    if(host.function_fact("previous_factory") != 0){status = status + host.function_step("clear_factory")}
+    if(host.function_fact("rust") == 0 and host.scan_take("async") != 0){
+        status = status + host.function_step("async")
+    }
+    status = status + host.expect("fn") + host.function_step("name")
+    if(host.function_fact("single") != 0){
+        status = status + host.function_step("save") + host.expect("(") + host.function_step("space")
+        if(host.at(")") == 0){return -10}
+        status = status + host.function_step("restore")
+    }
+    if(host.function_fact("async") != 0){status = status + host.function_step("wait_entry")}
+    if(host.function_fact("alias") != 0 or host.function_fact("type_name") != 0 or host.function_fact("known") != 0){return -11}
+    status = status + host.function_step("register")
+    if(host.function_fact("rust") == 0 and host.function_fact("host") == 0){
+        status = status + host.function_step("flags")
+        if(host.function_fact("single") != 0){
+            if(host.function_fact("global") != 0){return -12}
+            status = status + host.function_step("globals")
+        }
+        if(host.function_fact("scalar") != 0){return 4}
+    }
+    status = status + host.expect("(")
+    if(host.scan_take(")") == 0){
+        const route:int = first_parameter()
+        if(route != 0){return route}
+    }
+    return status + ordinary_result()
+}
+
 fn main()->int{
+    if(host.function_fact("entry") != 0){return declaration()}
     if(host.function_fact("mixed") != 0){return text_parameters()}
     if(host.function_fact("main") != 0){return -1}
     if(host.function_fact("shared") != 0){return -2}

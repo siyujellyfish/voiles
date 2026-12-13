@@ -103,22 +103,39 @@ fn scan(data:list[int],lines:bool,stream:bool)->list[Token]{
                 if(i < size){ with data[i] as look{ next = look } }
             }
         } else if(b == 34){
-            kind = 4
-            var closed:bool = false
-            var escaped:bool = false
-            while(i < size and not closed){
-                var c:int = 0
-                with data[i] as current{ c = current }
-                if(c == 10 or c == 13){ closed = true
-                    kind = 8
-                } else {
-                    i = i + 1
-                    if(escaped){ escaped = false }
-                    else if(c == 92){ escaped = true }
-                    else if(c == 34){ closed = true }
-                }
+            var multiline:bool = false
+            if(next == 34 and i + 1 < size){
+                const offset:int = i + 1
+                with data[offset] as third{ if(third == 34){ multiline = true } }
             }
-            if(not closed){ kind = 8 }
+            if(multiline){
+                i = i + 2
+                var quotes:int = 0
+                while(i < size and quotes < 3){
+                    with data[i] as current{
+                        if(current == 34){ quotes = quotes + 1 } else { quotes = 0 }
+                    }
+                    i = i + 1
+                }
+                if(quotes == 3){ kind = 0 } else { kind = 8 }
+            } else {
+                kind = 4
+                var closed:bool = false
+                var escaped:bool = false
+                while(i < size and not closed){
+                    var c:int = 0
+                    with data[i] as current{ c = current }
+                    if(c == 10 or c == 13){ closed = true
+                        kind = 8
+                    } else {
+                        i = i + 1
+                        if(escaped){ escaped = false }
+                        else if(c == 92){ escaped = true }
+                        else if(c == 34){ closed = true }
+                    }
+                }
+                if(not closed){ kind = 8 }
+            }
         } else if(b == 45 and next == 62){
             i = i + 1
             kind = 6
