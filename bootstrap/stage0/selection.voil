@@ -1,5 +1,22 @@
 import host
 
+fn bind_element()->int{
+    const kind:int = host.selection_action("select")
+    if(kind == 1){return host.selection_action("boolean")}
+    var status:int = host.selection_action("borrow")
+    if(kind == 2){
+        status = status + host.selection_action("record")
+        while(host.selection_action("more") != 0){
+            status = status + host.selection_action("field")
+        }
+        return status
+    }
+    if(kind == 3){return status + host.selection_action("optional") + host.selection_action("node")}
+    if(kind == 4){return status + host.selection_action("list") + host.selection_action("node")}
+    if(kind == 5){return status + host.selection_action("integer")}
+    return -2
+}
+
 fn main()->int{
     var status:int = 0
     if(host.selection_action("dictionary") != 0){
@@ -8,7 +25,8 @@ fn main()->int{
         status = host.selection_action("index")
     }
     if(host.selection_action("alias") == 0){return -1}
-    status = status + host.selection_action("bind")
+    status = status + bind_element()
+    if(status != 0){return status}
     const terminal:int = host.selection_action("body")
     return terminal + status + host.selection_action("leave")
 }
