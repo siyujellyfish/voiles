@@ -287,10 +287,14 @@ static void require_initialized(Span n) {
         value_failure("讀取前必須初始化");
     }
 }
+/* 區域宣告及結構欄位共用首次提交；讀寫權限仍由各自的語意規則檢查。 */
+static void complete_pending(Names *pending,Span n) {
+    LocalQuery q={.kind=COMPLETE_INIT,.target=n,.input=pending,.output=pending};
+    if(local_rule(q)) abort();
+}
 static void mark_initialized(Span n) {
     if(!pending_name(n)) return;
-    LocalQuery q={.kind=COMPLETE_INIT,.target=n,.input=&uninitialized,.output=&uninitialized};
-    if(local_rule(q)) abort();
+    complete_pending(&uninitialized,n);
 }
 static Names bool_vars, bool_consts;
 static inline Span peek_word(void) {

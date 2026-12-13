@@ -49,6 +49,30 @@ static void check_commit(size_t index) {
     release_names(&uninitialized);
 }
 
+/* 欄位的名稱比較採拼字，不是指標身分；保留第一個相符項目的既有交換尾項次序。 */
+static void check_field_commit(void) {
+    Names pending={0};
+    fill(&pending,LARGE);
+    char same_name[24];
+    memcpy(same_name,entries[BOUNDARY].p,entries[BOUNDARY].n+1);
+    Span field={same_name,entries[BOUNDARY].n};
+    complete_field(&pending,field);
+    assert(pending.count==LARGE-1);
+    for(size_t i=0;i<LARGE-1;i++)
+        assert(pending.items[i].p==entries[i==BOUNDARY ? LARGE-1 : i].p);
+    complete_field(&pending,field);
+    assert(pending.count==LARGE-1);
+    release_names(&pending);
+    Span duplicate[]={entries[0],field,entries[BOUNDARY],entries[1]};
+    for(size_t i=0;i<sizeof duplicate/sizeof *duplicate;i++) append(&pending,duplicate[i]);
+    complete_field(&pending,entries[BOUNDARY]);
+    Span expected[]={entries[0],entries[1],entries[BOUNDARY]};
+    expect_order(pending,expected,3);
+    release_names(&pending);
+    complete_field(&pending,field);
+    assert(pending.count==0 && uninitialized.count==0);
+}
+
 static void check_scope(void) {
     Names entry={.items=entries,.count=LARGE,.capacity=LARGE};
     Span expected[]={entries[0],entries[BOUNDARY-1],entries[BOUNDARY],
@@ -100,6 +124,7 @@ int main(void) {
     check_commit(BOUNDARY-1);
     check_commit(BOUNDARY);
     check_commit(BOUNDARY+1);
+    check_field_commit();
     check_scope();
     check_join();
     puts("初始化分段邊界通過");

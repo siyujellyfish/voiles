@@ -98,6 +98,19 @@ cases.extend([
     (wide_pending + "if(false){\n" + wide_left + "}else{\n" + wide_right.removesuffix("q0=42\n") + "}\nreturn q0", False),
 ])
 
+
+# 欄位與區域初始化共用事件提交，但義務仍各自獨立。
+triple = "struct Triple{var left:int\nvar middle:int\nvar right:int}\n"
+for body, valid in [
+    ('var v:Triple=Triple()\nv.middle=20\nv.right=2\nv.left=20\nreturn v.left+v.middle+v.right', True),
+    ('var v:Triple=Triple()\nv.middle=20\nv.right=2\nreturn v.right', False),
+    ('var v:Triple=Triple()\nv.middle=20\nv.middle=2\nreturn 42', False),
+    ('var v:Triple=Triple()\nif(true){v.left=42}\nreturn 42', False),
+    ('var left:int\nvar v:Triple=Triple()\nv.left=20\nv.middle=20\nv.right=2\nleft=20\nreturn left+v.middle+v.right', True),
+    ('var left:int\nvar v:Triple=Triple()\nv.left=20\nv.middle=20\nv.right=2\nreturn left', False),
+]:
+    cases.append((body, valid, triple))
+
 # 同一型別同時經過函式簽章預掃描與區域宣告。
 for element in ('int', 'bool', 'list[int]', 'Optional[int]', 'Optional[int,bool]',
                 'Optional[str]', 'Optional[int,str]', 'Optional[bool,str]',
