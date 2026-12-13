@@ -53,11 +53,23 @@ static void validate_span(SeedToken t) {
     }
 }
 
-static void skip_source_trivia(void) {
+/* 註解內部的換行不分隔語句。 */
+static int skip_source_trivia(void) {
+    int newline=0;
     for(;;) {
-        cursor+=strspn(cursor," \t\r\n");
-        if(*cursor!='#') return;
-        cursor+=strcspn(cursor,"\r\n");
+        cursor+=strspn(cursor," \t");
+        if(*cursor=='\r' || *cursor=='\n') {
+            newline=1;
+            ++cursor;
+            continue;
+        }
+        if(*cursor=='#') {
+            cursor+=strcspn(cursor,"\r\n");
+        } else if(!strncmp(cursor,"\"\"\"",3)) {
+            const char *end=strstr(cursor+3,"\"\"\"");
+            if(!end) error("語法錯誤: 多行註解缺少結束標記");
+            cursor=end+3;
+        } else return newline;
     }
 }
 

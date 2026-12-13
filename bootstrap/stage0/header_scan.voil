@@ -15,7 +15,7 @@ fn result_type()->int{
     return host.scan_type("node")
 }
 
-fn main()->int{
+fn header()->int{
     if(host.scan_take("(") == 0){return 0}
     var more:int = 1
     while(more != 0 and host.at(")") == 0){
@@ -29,4 +29,29 @@ fn main()->int{
     if(count == 0 and host.scan_step("node") == 0 and host.scan_step("none") == 0){return 0}
     if(count > 1 and host.scan_step("records") != 0 and host.scan_step("first_list") != 0){return 0}
     return host.at("{")
+}
+
+fn declaration()->int{
+    var status:int = host.scan_step("begin")
+    const accepted:int = header()
+    if(accepted < 0){return accepted}
+    if(accepted == 0){return host.scan_step("discard")}
+    if(host.scan_step("known") != 0){return -2}
+    if(host.scan_step("text") != 0){status = status + host.scan_step("remember_text")}
+    return status + host.scan_step("commit")
+}
+
+fn main()->int{
+    if(host.scan_step("rust") != 0 or host.at("import") != 0){return 0}
+    while(host.scan_step("end") == 0){
+        if(host.scan_take("fn") != 0){
+            const status:int = declaration()
+            if(status != 0){return status}
+        }else if(host.at("{") != 0){
+            if(host.scan_step("block") != 0){return -3}
+        }else{
+            if(host.scan_step("symbol") == 0){return -3}
+        }
+    }
+    return 0
 }

@@ -43,13 +43,24 @@ static int node_signature_type(Span t) {
     return collection_type_kind(t) || optional_signature_mask(t);
 }
 
+static void store_signature(SeedSignature sig) {
+    SeedSignature *next=realloc(signatures,(signature_count+1)*sizeof *next);
+    if(!next) error("記憶體不足");
+    signatures=next;
+    signatures[signature_count++]=sig;
+}
+
 #ifdef VOILES_HEADER_SCAN
 #include "seed_runtime.h"
 extern int64_t voiles_header_scan_entry(SeedMachine *);
-typedef struct { SeedSignature *sig; Span parameter, type; } HeaderScan;
+typedef struct {
+    SeedSignature sig;
+    Span parameter, type;
+    const char *saved;
+} HeaderScan;
 static int64_t header_scan_host(void *context,const char *op,const char *key) {
     HeaderScan *f=context;
-    SeedSignature *sig=f->sig;
+    SeedSignature *sig=&f->sig;
     if(!strcmp(op,"at")) return at(key);
     if(!strcmp(op,"scan_take")) return take(key);
     if(!strcmp(op,"scan_type")) {
@@ -59,6 +70,30 @@ static int64_t header_scan_host(void *context,const char *op,const char *key) {
         return f->type.n!=0;
     }
     if(strcmp(op,"scan_step")) abort();
+    if(!strcmp(key,"rust")) return rust;
+    if(!strcmp(key,"end")) { space(); return !*cursor; }
+    if(!strcmp(key,"block")) { skip_block(); return 0; }
+    if(!strcmp(key,"symbol")) return scan_seed_symbol("字串未結束");
+    if(!strcmp(key,"begin")) {
+        f->saved=cursor;
+        *sig=(SeedSignature){.function=name(),.scalar=1};
+        append(&source_function_names,sig->function);
+        return 0;
+    }
+    if(!strcmp(key,"discard")) {
+        free(sig->names.items);
+        free(sig->types.items);
+        cursor=f->saved;
+        return 0;
+    }
+    if(!strcmp(key,"known")) return signature_of(sig->function)!=NULL;
+    if(!strcmp(key,"text")) return is(f->type,"str");
+    if(!strcmp(key,"remember_text")) { append(&text_results,sig->function); return 0; }
+    if(!strcmp(key,"commit")) {
+        sig->result=f->type;
+        store_signature(*sig);
+        return 0;
+    }
     if(!strcmp(key,"name")) { f->parameter=name(); return 1; }
     if(!strcmp(key,"duplicate")) return contains(&sig->names,f->parameter);
     if(!strcmp(key,"append")) {
@@ -73,8 +108,19 @@ static int64_t header_scan_host(void *context,const char *op,const char *key) {
     if(!strcmp(key,"first_list")) return sig->types.count && is(sig->types.items[0],"list[int]");
     abort();
 }
-#endif
-
+static void scan_scalar_signatures(void) {
+    source_function_names.count=0;
+    const char *saved=cursor;
+    HeaderScan frame={0};
+    SeedMachine machine={.context=&frame,.host=header_scan_host};
+    switch(voiles_header_scan_entry(&machine)) {
+        case 0: cursor=saved; return;
+        case -1: error("重複形參"); break;
+        case -2: error("重複函式"); break;
+        default: abort();
+    }
+}
+#else
 /* Collect only ordinary scalar headers. The real parser still validates
    each declaration and body; the table makes forward calls typed before
    argument emission. Resource signatures keep their existing path. */
@@ -82,14 +128,6 @@ static int scan_scalar_header(void) {
     const char *saved=cursor;
     SeedSignature sig={.function=name(),.scalar=1};
     append(&source_function_names,sig.function);
-#ifdef VOILES_HEADER_SCAN
-    HeaderScan frame={.sig=&sig};
-    SeedMachine machine={.context=&frame,.host=header_scan_host};
-    int result=(int)voiles_header_scan_entry(&machine);
-    if(result<0) error("重複形參");
-    if(!result) goto skip;
-    sig.result=frame.type;
-#else
     if(!take("(")) goto skip;
     do {
         if(at(")")) break;
@@ -119,12 +157,8 @@ static int scan_scalar_header(void) {
     if(collection_type_kind(sig.result)>=RECORD_LIST_BASE && sig.types.count>1 &&
        is(sig.types.items[0],"list[int]")) goto skip;
     if(!at("{")) goto skip;
-#endif
     if(signature_of(sig.function)) error("重複函式");
-    SeedSignature *next=realloc(signatures,(signature_count+1)*sizeof *next);
-    if(!next) error("記憶體不足");
-    signatures=next;
-    signatures[signature_count++]=sig;
+    store_signature(sig);
     if(is(sig.result,"str")) append(&text_results,sig.function);
     return 1;
 skip:
@@ -142,22 +176,12 @@ static void scan_scalar_signatures(void) {
         if(!*cursor) break;
         if(take("fn")) { (void)scan_scalar_header(); continue; }
         if(*cursor=='{') { skip_block(); continue; }
-        if(tokens) { cursor=source+current_token()->end; continue; }
-        if(*cursor=='"') {
-            ++cursor;
-            while(*cursor && *cursor!='"') {
-                if(*cursor=='\\' && cursor[1]) ++cursor;
-                ++cursor;
-            }
-            if(!*cursor) error("字串未結束");
-            ++cursor;
-        } else if(word(*cursor)) {
-            while(word(*cursor)) ++cursor;
-        } else ++cursor;
+        (void)scan_seed_symbol("字串未結束");
     }
     cursor=saved;
 }
 
+#endif
 #include "await_rules.h"
 
 #ifdef VOILES_FUNCTION_HEADERS
@@ -177,6 +201,7 @@ static int64_t function_host(void *context,const char *op,const char *key) {
     if(!strcmp(op,"at")) return at(key);
     if(!strcmp(op,"scan_take")) return take(key);
     if(!strcmp(op,"function_fact")) {
+        if(!strcmp(key,"entry")) return 0;
         if(!strcmp(key,"mixed")) return !sig->scalar;
         if(!strcmp(key,"main")) return is(sig->function,"main");
         if(!strcmp(key,"shared")) return shared_text.count!=0;

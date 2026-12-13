@@ -241,31 +241,40 @@ static void set_handler(unsigned handler) {
 
 /* 每個 try 各自保存入口快照，解析 except 前先還原外層處理器。 */
 typedef struct {
-    unsigned handler;
-    Names normal;
+    unsigned handler, outer;
+    Names entry, normal;
     int body_returns, handler_returns;
     Span kind;
     size_t base;
 } HandlerFrame;
 
 static int handler_action(HandlerFrame *frame,const char *key) {
-    if(!strcmp(key,"body")) {
+    if(!strcmp(key,"enter")) {
         statement_site();
         expect("try");
-        unsigned outer=active_handler;
+        frame->outer=active_handler;
         frame->handler=++handler_count;
         fputs("{\n",out);
         set_handler(frame->handler);
-        Names entry=copy_pending();
+        frame->entry=copy_pending();
+        return 0;
+    }
+    if(!strcmp(key,"body")) {
         frame->body_returns=collection_scope_block(locals.count);
+        return frame->body_returns;
+    }
+    if(!strcmp(key,"restore")) {
         frame->normal=copy_pending();
-        restore_pending(entry);
-        set_handler(outer);
+        restore_pending(frame->entry);
+        set_handler(frame->outer);
+        return 0;
+    }
+    if(!strcmp(key,"except")) {
         diagnostic.role=VALUE_OTHER;
         expect("except");
         frame->kind=name();
         frame->base=locals.count;
-        return frame->body_returns;
+        return 0;
     }
     if(!strcmp(key,"evaluation") || !strcmp(key,"conversion")) {
         fprintf(out,"goto done_%u; handle_%u: { if(fault_kind!=%s) { PROPAGATE; }\n",
@@ -281,13 +290,16 @@ static int handler_action(HandlerFrame *frame,const char *key) {
         fprintf(out,"AUTO_TEXT local_%zu=text(fault_message(),strlen(fault_message()),SEED_SITE);\n",frame->base);
         return 1;
     }
-    if(strcmp(key,"catch")) abort();
-    fputs("fault_site=NULL;\n",out);
-    frame->handler_returns=collection_scope_block(frame->base);
+    if(!strcmp(key,"catch")) {
+        fputs("fault_site=NULL;\n",out);
+        frame->handler_returns=collection_scope_block(frame->base);
+        return frame->handler_returns;
+    }
+    if(strcmp(key,"merge")) abort();
     merge_pending(frame->normal,frame->body_returns,frame->handler_returns);
     locals.count=frame->base;
     fprintf(out,"} done_%u: ; }\n",frame->handler);
-    return frame->handler_returns;
+    return 0;
 }
 
 #ifdef VOILES_HANDLERS
@@ -306,12 +318,16 @@ static int parse_handler(HandlerFrame *frame) {
 }
 #else
 static int parse_handler(HandlerFrame *frame) {
+    handler_action(frame,"enter");
     int normal=handler_action(frame,"body");
+    handler_action(frame,"restore");
+    handler_action(frame,"except");
     if(is(frame->kind,"EvaluationError")) handler_action(frame,"evaluation");
     else if(is(frame->kind,"TypeConversationError")) handler_action(frame,"conversion");
     else return -1;
     if(at("as") && !handler_action(frame,"bind")) return -2;
     int caught=handler_action(frame,"catch");
+    handler_action(frame,"merge");
     return normal && caught;
 }
 #endif

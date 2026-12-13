@@ -122,3 +122,23 @@ with tempfile.TemporaryDirectory() as directory:
         main = f'fn main()->int{{return f({args})}}'
         for lines, accepted in [((fn, main), valid), ((main, fn), False)]:
             verify_signature(lines, accepted)
+
+    # 先掃描所有簽章再解析函式體。略過完整註解、字串、巢狀區塊及非函式宣告。
+    for function in [
+        'fn f(n:int)->int{if(true){return n}else{return 0}}',
+        'fn """fn f(n:int)->int{}""" f(n:int)->int{return n}',
+        'fn f(n:int)->int{var s:str="fn f(x:int,x:int)->int{ " \nreturn n}',
+        'fn f(n:int)->int{if(n==0){return 42}else{return f(n-n)}}',
+    ]:
+        verify_signature(('fn main()->int{return f(42)}', function), True)
+    for function in [
+        'fn f(n:int,n:int)->int{return n}',
+        'fn f(n:int)->int{return n}\nfn f(n:int)->int{return 0}',
+        'fn f(n:int)->int{return n}\nfn g(n:int)->int{return missing(n)}',
+        'fn f(n:int)->int{return n}\nfn g(n:int)->int{if(true){return n}',
+    ]:
+        verify_signature((function, 'fn main()->int{return 42}'), False)
+    verify_signature(('fn answer()->bool{return true}', 'fn text()->str{return "*"}',
+                      'fn main()->int{return 42}'), True)
+    verify_signature(('fn f(n:int)->int{if(n==0){return 42}else{return g(n-n)}}',
+                      'fn g(n:int)->int{return f(n)}', 'fn main()->int{return f(1)}'), True)

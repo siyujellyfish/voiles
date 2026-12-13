@@ -7,12 +7,16 @@ fn select_handler()->int{
 }
 
 fn main()->int{
+    var status:int = host.handler_action("enter")
     const normal:int = host.handler_action("body")
+    status = status + host.handler_action("restore")
+    status = status + host.handler_action("except")
     if(select_handler() < 0){return -1}
     if(host.at("as") != 0){
         if(host.handler_action("bind") == 0){return -2}
     }
     const caught:int = host.handler_action("catch")
-    if(normal != 0 and caught != 0){return 1}
-    return 0
+    status = status + host.handler_action("merge")
+    if(normal != 0 and caught != 0){return status + 1}
+    return status
 }

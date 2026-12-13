@@ -137,8 +137,21 @@ static inline void finish_declaration(void) {
     if(!*cursor || *cursor=='}') return;
     const char *p=cursor;
     while(p>source && (p[-1]==' ' || p[-1]=='\t')) --p;
-    if(p>source && p[-1]!='\r' && p[-1]!='\n')
-        error("語法錯誤: 語句之間必須換行");
+    if(p==source || p[-1]=='\r' || p[-1]=='\n') return;
+    /* 預讀可能已越過註解。從宣告起點重新找出最後一段空白，
+       不能逆向配對引號，字串內也可能有跳脫引號。 */
+    if(p-source>=3 && !memcmp(p-3,"\"\"\"",3) && diagnostic.input==source && diagnostic.site) {
+        const char *end=cursor;
+        cursor=diagnostic.site;
+        int separated=0;
+        while(cursor<end) {
+            (void)scan_seed_symbol("字串未結束");
+            separated=skip_source_trivia();
+        }
+        cursor=end;
+        if(separated) return;
+    }
+    error("語法錯誤: 語句之間必須換行");
 }
 static inline void expect(const char *s) {
     if(!take(s)) {
@@ -864,10 +877,9 @@ static inline void single_global(void) {
     append(&single_globals,binding);
     if(mutable) append(&single_mutable,binding);
     if(boolean) append(&single_booleans,binding);
-    if(*cursor && *cursor!='\n' && *cursor!='\r' && *cursor!='#') {
-        const char *end=cursor+strspn(cursor," \t");
-        if(*end && *end!='\r' && *end!='\n' && *end!='#') { cursor=end; error("語法錯誤: 頂層宣告必須以換行分隔"); }
-    }
+    const char *end=cursor;
+    if(!skip_source_trivia() && *cursor) error("語法錯誤: 頂層宣告必須以換行分隔");
+    cursor=end;
 }
 
 static void load_single_globals(void) {
@@ -899,7 +911,15 @@ static inline void single_decl_type(void) {
 #endif
     cursor=saved;
 }
+#ifdef VOILES_FUNCTION_HEADERS
+#include "function_entry.h"
+#endif
 static inline void begin_function(void) {
+#ifdef VOILES_FUNCTION_HEADERS
+    FunctionEntry entry={0};
+    if(read_function_entry(&entry)) return;
+    Span n=entry.n, parameter=entry.parameter, param_type=entry.type;
+#else
     diagnostic=(DiagnosticSite){0};
     delayed_names.count=delayed_sites.count=0;
     single_outer_return=0;
@@ -983,6 +1003,7 @@ static inline void begin_function(void) {
         returned_record=record_type(name()); set_handler(0);
         append(&factories,n); append(&factory_types,returned_record->name);
     } else expect("int");
+#endif
     if(returned_record) fprintf(out,"static SeedRecord%zu v_",(size_t)(returned_record-records));
     else fputs(rust?"fn v_":text_result?"static Text *v_":"static int64_t v_",out);
     write_span(n);
