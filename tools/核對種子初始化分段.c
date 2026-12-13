@@ -1,5 +1,6 @@
 /* 直接驗證真實宿主與重建 voil 單元，不讓來源語句解析預算遮蔽集合邊界。 */
 #include <assert.h>
+#include <time.h>
 #define main seed_unused_main
 #include "seed.c"
 #undef main
@@ -304,6 +305,43 @@ static void check_argument_mapping(void) {
     free(other);
 }
 
+/* 同拼字不代表同一宣告；部分初始化表須保留首筆來源身分。 */
+static void check_membership_and_partials(void) {
+    Names table={.items=entries,.count=LARGE,.capacity=LARGE};
+    Names empty={0};
+    assert(!contains(&empty,entries[0]));
+    assert(contains(&table,entries[BOUNDARY-1]));
+    assert(contains(&table,entries[BOUNDARY]));
+    assert(contains(&table,entries[LARGE-1]));
+    assert(!contains(&table,(Span){"absent",6}));
+    char duplicate[24];
+    memcpy(duplicate,entries[BOUNDARY].p,entries[BOUNDARY].n+1);
+    Span spelling_only={duplicate,entries[BOUNDARY].n};
+    assert(contains(&table,spelling_only));
+    assert(!partial_count && !pending_fields(entries[0]));
+    partials=calloc(LARGE,sizeof *partials);
+    assert(partials);
+    partial_count=LARGE;
+    for(size_t i=0;i<LARGE;i++) partials[i].owner=entries[i];
+    assert(!pending_fields(spelling_only));
+    assert(pending_fields(entries[BOUNDARY-1])==&partials[BOUNDARY-1].pending);
+    assert(pending_fields(entries[BOUNDARY])==&partials[BOUNDARY].pending);
+    assert(pending_fields(entries[LARGE-1])==&partials[LARGE-1].pending);
+    /* 原規則只比對來源指標；跨度長度與後續同身分項目不能改變結果。 */
+    Span shorter={entries[BOUNDARY].p,1};
+    partials[LARGE-1].owner=shorter;
+    assert(pending_fields(shorter)==&partials[BOUNDARY].pending);
+    assert(!pending_fields(entries[LARGE-1]));
+    append(&partials[BOUNDARY].pending,entries[0]);
+    assert(pending_fields(shorter)->count==1);
+    assert(!partials[LARGE-1].pending.count);
+    release_names(&partials[BOUNDARY].pending);
+    free(partials);
+    partials=NULL;
+    partial_count=0;
+    assert(!pending_fields(shorter));
+}
+
 static void check_scope(void) {
     Names entry={.items=entries,.count=LARGE,.capacity=LARGE};
     Span expected[]={entries[0],entries[BOUNDARY-1],entries[BOUNDARY],
@@ -342,7 +380,44 @@ static void check_join(void) {
     release_names(&output);
 }
 
-int main(void) {
+/* 同一資料表及同一工作負載比較原生 C 與重建單元。
+   時間只記錄到 stderr，stdout 的命中數必須完全一致。 */
+static void benchmark_membership(void) {
+    const size_t sizes[]={1,64,1024,BOUNDARY,LARGE};
+    const char *const labels[]={"first","middle","last","missing"};
+    enum { TRIALS=3, QUERIES=64 };
+#ifdef VOILES_LOCAL_RULES
+    const char *implementation="voil";
+#else
+    const char *implementation="c";
+#endif
+    for(size_t k=0;k<sizeof sizes/sizeof *sizes;k++) {
+        size_t count=sizes[k];
+        Names table={.items=entries,.count=count,.capacity=count};
+        char missing[24];
+        Span tail=entries[count-1];
+        memcpy(missing,tail.p,tail.n+1);
+        missing[0]='x';
+        Span queries[]={entries[0],entries[count/2],tail,{missing,tail.n}};
+        for(size_t kind=0;kind<4;kind++) {
+            for(int trial=0;trial<TRIALS;trial++) {
+                volatile unsigned hits=0;
+                clock_t start=clock();
+                for(int i=0;i<QUERIES;i++) hits+=(unsigned)contains(&table,queries[kind]);
+                clock_t end=clock();
+                assert(hits==(kind==3 ? 0 : QUERIES));
+                printf("%zu,%s,%d,%u\n",count,labels[kind],trial,hits);
+                if(start!=(clock_t)-1 && end!=(clock_t)-1 && end>=start)
+                    fprintf(stderr,"membership,%s,%zu,%s,%d,%d,%.3f\n",
+                            implementation,count,labels[kind],trial,QUERIES,
+                            1000000.0*(double)(end-start)/(double)CLOCKS_PER_SEC);
+                else fprintf(stderr,"membership,%s,%zu,%s,%d,%d,unavailable\n",
+                             implementation,count,labels[kind],trial,QUERIES);
+            }
+        }
+    }
+}
+int main(int argc,char **argv) {
     file="pending-boundary";
     source=cursor="";
     for(size_t i=0;i<LARGE;i++) {
@@ -350,6 +425,11 @@ int main(void) {
         assert(length>0 && (size_t)length<sizeof spelling[i]);
         entries[i]=(Span){spelling[i],(size_t)length};
     }
+    if(argc==2 && !strcmp(argv[1],"--benchmark-membership")) {
+        benchmark_membership();
+        return 0;
+    }
+    assert(argc==1);
     const size_t sizes[]={0,1,BOUNDARY-1,BOUNDARY,BOUNDARY+1,LARGE};
     for(size_t i=0;i<sizeof sizes/sizeof *sizes;i++) check_copy(sizes[i]);
     check_commit(BOUNDARY-1);
@@ -364,6 +444,7 @@ int main(void) {
     check_graph_passes();
     check_signature_passes();
     check_argument_mapping();
+    check_membership_and_partials();
     check_scope();
     check_join();
     puts("初始化分段邊界通過");

@@ -184,10 +184,8 @@ static inline Span name(void) {
     if(keyword(result)) value_failure("關鍵字不能作為名稱");
     return result;
 }
-static inline int contains(const Names *names,Span n) {
-    for(size_t i=0;i<names->count;i++) if(same(names->items[i],n)) return 1;
-    return 0;
-}
+/* 共通名稱巡覽在 binding_state.h 定義。 */
+static inline int contains(const Names *names,Span n);
 static inline void append(Names *names,Span n) {
     if(names->count==names->capacity) {
         if(names->capacity>SIZE_MAX/2/sizeof(Span)) error("名稱表過大");

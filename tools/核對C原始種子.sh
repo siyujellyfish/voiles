@@ -570,6 +570,10 @@ env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror -DVOILES_LOCAL_RUL
 "$work/pending-original" > "$work/pending-original.out"
 "$work/pending-rebuilt" > "$work/pending-rebuilt.out"
 cmp "$work/pending-original.out" "$work/pending-rebuilt.out"
+# 同一 CI runner、同一工作負載，CPU 時間僅供量測，命中結果仍須一致。
+"$work/pending-original" --benchmark-membership > "$work/membership-original.out"
+"$work/pending-rebuilt" --benchmark-membership > "$work/membership-rebuilt.out"
+cmp "$work/membership-original.out" "$work/membership-rebuilt.out"
 
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子十進位常值.py" "$work/standalone-parser" "$work/seed/compiler" "$work/seed/lexer"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子模組格式.py" "$work/standalone-parser" "$work/seed/compiler"

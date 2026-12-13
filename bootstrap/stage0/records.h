@@ -20,9 +20,12 @@ typedef struct { Span owner; Names pending; } Partial;
 static Partial *partials;
 static size_t partial_count;
 
+static Span partial_owner(const void *data,size_t i) {
+    return ((const Partial *)data)[i].owner;
+}
 static Names *pending_fields(Span owner) {
-    for(size_t i=0;i<partial_count;i++) if(partials[i].owner.p==owner.p) return &partials[i].pending;
-    return NULL;
+    size_t i=first_identity_scan(partial_count,owner,partial_owner,partials);
+    return i==SIZE_MAX ? NULL : &partials[i].pending;
 }
 static void require_complete(Span owner) {
     Names *pending=pending_fields(owner);
