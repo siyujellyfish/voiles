@@ -60,6 +60,7 @@ units='
     imports:IMPORTS
     shared_declarations:SHARED_DECLARATIONS
     module_entry:MODULE_ENTRY
+    list_body:LIST_BODY
     method_body:METHOD_BODY
     loops:LOOPS
     branches:BRANCHES

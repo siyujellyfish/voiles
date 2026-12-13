@@ -87,3 +87,35 @@ with tempfile.TemporaryDirectory() as directory:
     compare(path, entry + '\nfn extra()->int{return 0}\n', False, '入口後有多餘宣告')
     module.write_text('struct Other{var n:int}\n' + scanner, encoding='utf-8')
     compare(path, entry.replace('scanner.Token', 'scanner.Other'), False, '清單返回型別不符')
+
+    # 由實際掃描器覆蓋清單函式的旗標、借用、追加與移交。
+    compare(path, scanner, True)
+    for original, replacement, reason in [
+        ('stream:bool', 'lines:bool', '重複形參'),
+        ('list[Token]', 'list[Unknown]', '掃描器清單需要純整數結構'),
+        ('len(data)', 'len(other)', '需要整數清單'),
+        ('var i:int', 'const i:int', '需要可變整數'),
+        ('with data[i]', 'with other[i]', '需要輸入清單'),
+        ('as first{ b = first', 'as first{ first = b', '需要可變整數'),
+        ('var tokens:', 'const tokens:', '需要唯一的頂層結果清單'),
+        ('var tokens:list[Token]', 'var tokens:list[Other]', '返回清單型別不符'),
+        ('tokens.append(Token', 'tokens.append(Other', '追加元素型別不符'),
+        ('kind=kind,start=start', 'kind=kind,kind=start', '重複欄位'),
+        ('start=start,end=i', 'start=start', '需要完整欄位'),
+        ('{kind} {start}', '{kind},{start}', '需要空白分隔'),
+        ('stdout(row)', 'stdout(other)', '需要輸出剛建立的字串'),
+        ('return tokens.move()', 'return data.move()', '需要移交結果清單'),
+        ('return tokens.move()', 'return tokens.move() extra', '清單移交後需要結束函式'),
+        ('return tokens.move()', '', '缺少清單返回'),
+    ]:
+        if original not in scanner:
+            raise AssertionError(original)
+        compare(path, scanner.replace(original, replacement, 1), False, reason)
+
+    prefix = 'struct T{var x:int}\nfn scan(data:list[int],flag:bool)->list[T]{\nvar result:list[T]=[]\n'
+    suffix = '\nreturn result.move()\n}\n'
+    compare(path, prefix + 'with data[0] as x{var y:int=x}\nvar y:int=1\nresult.append(T(x=y))' + suffix, True)
+    compare(path, prefix + 'if(flag){var y:int=1}\ny=2' + suffix, False, '需要可變整數')
+    for depth in [191, 192]:
+        body = 'if(flag){' * depth + '}' * depth
+        compare(path, prefix + body + suffix, depth == 191, '' if depth == 191 else '區塊過深')
