@@ -4,7 +4,7 @@ static int64_t local_fact(void *context,const char *op,const char *key) {
     LocalQuery *q=context;
     Span n=q->name;
     if(!strcmp(op,"next_pending")) {
-        if(q->index>=q->input->count) return 0;
+        if(q->index>=q->input->count || (q->kind==COMPLETE_INIT && q->index==q->limit)) return 0;
         q->name=q->input->items[q->index++];
         return 1;
     }
@@ -12,6 +12,12 @@ static int64_t local_fact(void *context,const char *op,const char *key) {
     if(!strcmp(op,"clear_pending")) { q->output->count=0; return 0; }
     if(strcmp(op,"local_fact")) abort();
     if(!strcmp(key,"lookup")) return 0;
+    if(!strcmp(key,"complete")) return q->kind==COMPLETE_INIT;
+    if(!strcmp(key,"matches_pending")) return same(n,q->target);
+    if(!strcmp(key,"remove_pending")) {
+        q->output->items[q->index-1]=q->output->items[--q->output->count];
+        return 0;
+    }
     if(!strcmp(key,"classify")) return q->kind==TYPE_OF_SLOT;
     if(!strcmp(key,"set")) return q->kind==JOIN_PATHS || q->kind==LEAVE_SCOPE;
     if(!strcmp(key,"scope")) return q->kind==LEAVE_SCOPE;
@@ -40,11 +46,29 @@ static int64_t local_fact(void *context,const char *op,const char *key) {
     abort();
 }
 static int local_rule(LocalQuery q) {
+    if(q.kind==COMPLETE_INIT) {
+        while(q.index<q.input->count) {
+            size_t remaining=q.input->count-q.index;
+            q.limit=q.index+(remaining>8192 ? 8192 : remaining);
+            SeedMachine machine={.host=local_fact,.context=&q};
+            int64_t result=voiles_local_rules_entry(&machine);
+            if(result==1) return 0;
+            if(result!=0 || q.index!=q.limit) abort();
+        }
+        return 0;
+    }
     SeedMachine machine={.host=local_fact,.context=&q};
     return (int)voiles_local_rules_entry(&machine);
 }
 #else
 static int local_rule(LocalQuery q) {
+    if(q.kind==COMPLETE_INIT) {
+        for(size_t i=0;i<q.input->count;i++) if(same(q.input->items[i],q.target)) {
+            q.output->items[i]=q.output->items[--q.output->count];
+            break;
+        }
+        return 0;
+    }
     if(q.kind==TYPE_OF_SLOT) {
         Span d=locals.items[q.index];
         if(declaration_in(&optional_ints,d)) return SLOT_OPTIONAL;
