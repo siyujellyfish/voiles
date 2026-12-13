@@ -519,6 +519,83 @@ static void check_record_layout(void) {
     record_count=0;
 }
 
+/* 全域載入跨多段，布林不占整數槽位，義務只清空一次。
+   可變性以來源身分登錄，避免同拼字的其他宣告被誤合併。 */
+static void check_global_slots(void) {
+    assert(!single_globals.count && !single_booleans.count && !single_mutable.count);
+    assert(!single_pending.count && !locals.count && !bool_vars.count && !bool_consts.count);
+    assert(!mutable_slots.count && !uninitialized.count);
+    fill(&single_globals,LARGE);
+    const size_t flags[]={0,2047,2048,LARGE-1};
+    for(size_t i=0;i<sizeof flags/sizeof *flags;i++) append(&single_booleans,entries[flags[i]]);
+    append(&single_mutable,entries[0]);
+    append(&single_mutable,entries[2048]);
+    append(&single_mutable,entries[2049]);
+    append(&single_pending,entries[0]);
+    append(&single_pending,entries[2049]);
+    char duplicate[24];
+    memcpy(duplicate,entries[2049].p,entries[2049].n+1);
+    Span distinct={duplicate,entries[2049].n};
+    append(&mutable_slots,distinct);
+    append(&mutable_slots,entries[0]);
+    append(&uninitialized,(Span){"old",3});
+    for(int repeat=0;repeat<2;repeat++) {
+        locals.count=bool_vars.count=bool_consts.count=0;
+        load_single_globals();
+        Span vars[]={entries[0],entries[2048]};
+        Span constants[]={entries[2047],entries[LARGE-1]};
+        Span obligations[]={entries[0],entries[2049]};
+        Span mutable_expected[]={distinct,entries[0],entries[2048],entries[2049]};
+        expect_order(bool_vars,vars,2);
+        expect_order(bool_consts,constants,2);
+        expect_order(uninitialized,obligations,2);
+        expect_order(mutable_slots,mutable_expected,4);
+        assert(locals.count==LARGE-4);
+        size_t j=0;
+        for(size_t i=1;i<LARGE-1;i++) {
+            if(i==2047 || i==2048) continue;
+            assert(locals.items[j++].p==entries[i].p);
+        }
+        assert(j==locals.count);
+    }
+    release_names(&single_globals);
+    release_names(&single_booleans);
+    release_names(&single_mutable);
+    release_names(&single_pending);
+    release_names(&locals);
+    release_names(&bool_vars);
+    release_names(&bool_consts);
+    release_names(&mutable_slots);
+    load_single_globals();
+    assert(!uninitialized.count);
+    release_names(&uninitialized);
+}
+static void check_shared_slots(void) {
+    assert(!shared_text.count && !locals.count);
+    size_t saved_count=imported_text_count;
+    int saved_entry=reading_imported_entry;
+    fill(&shared_text,LARGE);
+    for(int hidden=0;hidden<2;hidden++) {
+        reading_imported_entry=hidden;
+        imported_text_count=2049;
+        append(&locals,(Span){"existing",8});
+        load_shared_slots();
+        assert(locals.count==LARGE+1 && is(locals.items[0],"existing"));
+        for(size_t i=0;i<LARGE;i++) {
+            Span actual=locals.items[i+1];
+            if(hidden && i<imported_text_count) assert(!actual.n && actual.p && !*actual.p);
+            else assert(actual.p==entries[i].p && actual.n==entries[i].n);
+        }
+        locals.count=0;
+    }
+    release_names(&shared_text);
+    load_shared_slots();
+    assert(!locals.count);
+    release_names(&locals);
+    imported_text_count=saved_count;
+    reading_imported_entry=saved_entry;
+}
+
 static void check_scope(void) {
     Names entry={.items=entries,.count=LARGE,.capacity=LARGE};
     Span expected[]={entries[0],entries[BOUNDARY-1],entries[BOUNDARY],
@@ -627,6 +704,8 @@ int main(int argc,char **argv) {
     check_mixed_header(2050);
     check_record_construction();
     check_record_layout();
+    check_global_slots();
+    check_shared_slots();
     check_scope();
     check_join();
     puts("初始化分段邊界通過");

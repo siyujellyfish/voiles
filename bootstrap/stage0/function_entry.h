@@ -73,8 +73,7 @@ static int64_t function_entry_host(void *context,const char *op,const char *key)
         append(&locals,e->parameter);
         append(&unary_functions,e->n);
     } else if(!strcmp(key,"shared")) {
-        for(size_t i=0;i<shared_text.count;++i)
-            append(&locals,reading_imported_entry && i<imported_text_count ? (Span){"",0} : shared_text.items[i]);
+        load_shared_slots();
     } else if(!strcmp(key,"wait_bool")) check_await(WAIT_RESULT,(Span){"bool",4});
     else if(!strcmp(key,"boolean")) { seed_returns_bool=1; append(&seed_bool_functions,e->n); }
     else if(!strcmp(key,"wait_text")) check_await(WAIT_TEXT,(Span){"str",3});

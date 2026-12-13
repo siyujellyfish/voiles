@@ -61,8 +61,37 @@ fn slot_type()->int{
     return -1
 }
 
+fn load_globals()->int{
+    var status:int = 0
+    while(host.local_fact("load_next") != 0){
+        const mutable:int = host.local_fact("load_mutable")
+        if(host.local_fact("load_boolean") != 0){
+            if(mutable != 0){status = status + host.local_fact("load_var_bool")}
+            else{status = status + host.local_fact("load_const_bool")}
+        }else{status = status + host.local_fact("load_int")}
+        if(mutable != 0 and host.local_fact("load_registered") == 0){
+            status = status + host.local_fact("load_register")
+        }
+        if(host.local_fact("load_pending") != 0){
+            status = status + host.local_fact("load_obligation")
+        }
+    }
+    return status
+}
+
+fn load_shared()->int{
+    var status:int = 0
+    while(host.local_fact("load_next") != 0){
+        if(host.local_fact("load_hidden") != 0){status = status + host.local_fact("load_placeholder")}
+        else{status = status + host.local_fact("load_int")}
+    }
+    return status
+}
+
 fn main()->int{
     const kind:int = host.local_fact("lookup")
+    if(kind == 5){return load_globals()}
+    if(kind == 6){return load_shared()}
     if(kind != 0){return lookup(kind)}
     if(host.local_fact("complete") != 0){return complete_init()}
     if(host.local_fact("copy") != 0){return copy_pending()}
