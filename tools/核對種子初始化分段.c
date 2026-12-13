@@ -391,6 +391,103 @@ static void check_argument_output(void) {
     release_names(&sig.types);
 }
 
+/* 混合形參第一項已由普通函式頭解析，後續 2048／2049 項
+   分別命中段末及跨段；比較完整簽章與字串資源初始化產碼。 */
+static void check_mixed_header(size_t count) {
+    assert(count==2049 || count==2050);
+    assert(!signature_count && !signatures && !locals.count && !multi_parameters.count);
+    assert(!text_locals.count && !text_results.count);
+    size_t capacity=count*48+32;
+    char *input=malloc(capacity);
+    assert(input);
+    size_t used=0;
+    for(size_t i=1;i<count;i++) {
+        const char *type=(i==2047 || i==2048 || i==2049)?"str":"int";
+        int length=snprintf(input+used,capacity-used,",%s:%s",spelling[i],type);
+        assert(length>0 && (size_t)length<capacity-used);
+        used+=(size_t)length;
+    }
+    strcpy(input+used,")->str");
+    const char *saved_source=source,*saved_cursor=cursor;
+    FILE *saved_out=out;
+    int saved_text=uses_text,saved_result=text_result,saved_bool=seed_returns_bool;
+    uses_text=text_result=seed_returns_bool=0;
+    out=tmpfile();
+    assert(out);
+    source=cursor=input;
+    Span function={"mixed_wide",10};
+    multi_signature(function,entries[0],(Span){"",0});
+    assert(!*cursor && signature_count==1);
+    assert(locals.count==count && multi_parameters.count==count);
+    assert(signatures[0].names.count==count && signatures[0].types.count==count);
+    assert(text_locals.count==count-2047 && text_result && uses_text && !seed_returns_bool);
+    assert(text_results.count==1 && same(text_results.items[0],function));
+    for(size_t i=0;i<count;i++) {
+        assert(same(signatures[0].names.items[i],entries[i]));
+        assert(same(locals.items[i],entries[i]));
+        assert(same(multi_parameters.items[i],entries[i]));
+        if(i) assert(is(signatures[0].types.items[i],i>=2047?"str":"int"));
+        else assert(!signatures[0].types.items[i].n);
+    }
+    for(size_t i=0;i<text_locals.count;i++) assert(same(text_locals.items[i],entries[2047+i]));
+    assert(!fflush(out));
+    rewind(out);
+    int byte;
+    while((byte=fgetc(out))!=EOF) assert(putchar(byte)!=EOF);
+    assert(!ferror(out) && !fclose(out));
+    printf("\n混合形參邊界 %zu 通過\n",count);
+    release_names(&signatures[0].names);
+    release_names(&signatures[0].types);
+    free(signatures);
+    signatures=NULL;
+    signature_count=0;
+    release_names(&locals);
+    release_names(&multi_parameters);
+    release_names(&text_locals);
+    release_names(&text_results);
+    out=saved_out;
+    source=saved_source;
+    cursor=saved_cursor;
+    uses_text=saved_text;
+    text_result=saved_result;
+    seed_returns_bool=saved_bool;
+    free(input);
+}
+
+/* 不經來源表規模限制，直接驗證建構分段與最後完整性檢查。 */
+static void check_record_construction(void) {
+    SeedRecord record={.fields={.items=entries,.count=LARGE,.capacity=LARGE}};
+    record.defaults.items=calloc(LARGE,sizeof *record.defaults.items);
+    assert(record.defaults.items);
+    record.defaults.count=record.defaults.capacity=LARGE;
+    Names supplied={0},pending={0};
+    append(&supplied,entries[0]);
+    append(&supplied,entries[2048]);
+    append(&supplied,entries[LARGE-1]);
+    RecordQuery q={.op=CONSTRUCT_RECORD,.type=&record,.supplied=&supplied,.pending=&pending,.mutable=1};
+    assert(record_rule(q)==0);
+    assert(pending.count==LARGE-3);
+    size_t index=0;
+    for(size_t i=0;i<LARGE;i++) {
+        if(i==0 || i==2048 || i==LARGE-1) continue;
+        assert(pending.items[index++].p==entries[i].p);
+    }
+    release_names(&pending);
+    q.mutable=0;
+    assert(record_rule(q)==2 && pending.count==LARGE-3);
+    release_names(&pending);
+    q.element=1;
+    assert(record_rule(q)==1 && !pending.count);
+    q.element=0;
+    record.fields.count=3;
+    q.supplied=&record.fields;
+    assert(record_rule(q)==0 && !pending.count);
+    record.fields.count=0;
+    assert(record_rule(q)==0 && !pending.count);
+    free(record.defaults.items);
+    release_names(&supplied);
+}
+
 static void check_scope(void) {
     Names entry={.items=entries,.count=LARGE,.capacity=LARGE};
     Span expected[]={entries[0],entries[BOUNDARY-1],entries[BOUNDARY],
@@ -495,6 +592,9 @@ int main(int argc,char **argv) {
     check_argument_mapping();
     check_membership_and_partials();
     check_argument_output();
+    check_mixed_header(2049);
+    check_mixed_header(2050);
+    check_record_construction();
     check_scope();
     check_join();
     puts("初始化分段邊界通過");

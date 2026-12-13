@@ -12,7 +12,9 @@ fn complete_fields()->int{
             }
         }
     }
-    if(host.record_fact("partial") != 0 and host.record_fact("mutable") == 0){return 2}
+    if(host.record_fact("last_segment") != 0){
+        if(host.record_fact("partial") != 0 and host.record_fact("mutable") == 0){return 2}
+    }
     return status
 }
 

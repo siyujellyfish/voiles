@@ -36,7 +36,7 @@ fn result_type()->int{
 
 fn text_parameters()->int{
     var status:int = 0
-    while(host.scan_take(",") != 0){
+    while(host.function_fact("more") != 0 and host.scan_take(",") != 0){
         if(host.function_step("unique") == 0){return -8}
         status = status + host.expect(":")
         status = status + host.function_step("read_type")
@@ -45,8 +45,10 @@ fn text_parameters()->int{
         }else if(host.function_fact("int") == 0){return -9}
         status = status + host.function_step("append")
     }
-    status = status + host.expect(")")
-    status = status + host.expect("->")
+    return status
+}
+fn text_result()->int{
+    var status:int = host.expect(")") + host.expect("->")
     if(host.at("bool") != 0){return status + host.function_step("return_bool")}
     if(host.at("str") != 0){return status + host.function_step("return_text")}
     return status + host.expect("int")
@@ -136,14 +138,22 @@ fn declaration()->int{
 
 fn main()->int{
     if(host.function_fact("entry") != 0){return declaration()}
-    if(host.function_fact("mixed") != 0){return text_parameters()}
-    if(host.function_fact("main") != 0){return -1}
-    if(host.function_fact("shared") != 0){return -2}
-    var status:int = host.expect("(")
-    while(host.function_step("next") != 0){
-        if(host.function_fact("first") == 0){status = status + host.expect(",")}
-        const checked:int = parameter()
-        if(checked != 0){return checked}
+    const phase:int = host.function_fact("phase")
+    if(phase == 3){return text_parameters()}
+    if(phase == 4){return text_result()}
+    if(phase == 0){
+        if(host.function_fact("main") != 0){return -1}
+        if(host.function_fact("shared") != 0){return -2}
+        return host.expect("(")
+    }
+    var status:int = 0
+    if(phase == 1){
+        while(host.function_step("next") != 0){
+            if(host.function_fact("first") == 0){status = status + host.expect(",")}
+            const checked:int = parameter()
+            if(checked != 0){return checked}
+        }
+        return status
     }
     if(host.at(",") != 0){status = status + host.expect(",")}
     return status + host.expect(")") + host.expect("->") + result_type()
