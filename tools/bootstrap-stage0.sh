@@ -49,6 +49,7 @@ units='
     statements:STATEMENTS
     flow:FLOW
     record_rules:RECORD_RULES
+    record_fields:RECORD_FIELDS
     ownership:OWNERSHIP
     decimal_literal:DECIMAL_LITERAL
     interpolation:INTERPOLATION
