@@ -372,6 +372,27 @@ static int initializer_kind(int mask) {
 }
 #endif
 
+static void candidate_diagnostic(int result,const char *declaration) {
+    if(result && declaration && public_cli && !single_source_io) {
+        cursor=declaration;
+        error("靜態錯誤: 容器需要具型別常值或有效的整筆移動來源");
+    }
+    if(result==1) error("Optional 已移交");
+    if(result==4) error("不可跨作用域移交 Optional");
+    if(result) error("Optional 候選型別或所有權不符");
+}
+#ifdef VOILES_BORROWS
+static void candidate_access(Span n,size_t slot,int access,int mask,const char *declaration) {
+    CollectionAccess query={n,slot,access,mask};
+    SeedMachine machine={.context=&query,.host=collection_fact};
+    int result=(int)voiles_collection_entry(&machine);
+    candidate_diagnostic(result,declaration);
+}
+#endif
+#ifdef VOILES_OPTIONAL_OUTPUT
+static void restore_optional(size_t slot);
+#include "optional_output.h"
+#else
 static void optional_value_at(int mask,enum OptionalUse use,const char *declaration) {
     int kind=initializer_kind(mask);
     if(kind==INIT_MISSING) fputs("AUTO_NODE candidate=node(MISSING,0,SEED_SITE);\n",out);
@@ -393,25 +414,16 @@ static void optional_value_at(int mask,enum OptionalUse use,const char *declarat
                 case OPTIONAL_ITEM: abort();
             }
         }
-        CollectionAccess query={n,slot,access,mask};
-        SeedMachine machine={.context=&query,.host=collection_fact};
-        int result=(int)voiles_collection_entry(&machine);
-        if(result && declaration && public_cli && !single_source_io) {
-            cursor=declaration;
-            error("靜態錯誤: 容器需要具型別常值或有效的整筆移動來源");
-        }
-        if(result==1) error("Optional 已移交");
-        if(result==4) error("不可跨作用域移交 Optional");
-        if(result) error("Optional 候選型別或所有權不符");
+        candidate_access(n,slot,access,mask,declaration);
 #else
-        (void)declaration;
         int source=optional_mask(n);
-        if(node_moved(locals.items[slot])) error("Optional 已移交");
-        if(!moving && ((source&~mask) || (source&4))) error("Optional 不可複製");
-        if(moving && (source!=mask || declaration_in(&borrowed_nodes,locals.items[slot]) ||
-           (use==OPTIONAL_DECLARATION && slot<collection_move_floor) ||
-           (use==OPTIONAL_ARGUMENT && nesting>1 && slot<scope_base[nesting-1].ints)))
-            error("Optional 候選型別或所有權不符");
+        int result=0;
+        if(node_moved(locals.items[slot])) result=1;
+        else if(!moving && ((source&~mask) || (source&4))) result=5;
+        else if(moving && (source!=mask || declaration_in(&borrowed_nodes,locals.items[slot]))) result=5;
+        else if(moving && ((use==OPTIONAL_DECLARATION && slot<collection_move_floor) ||
+                (use==OPTIONAL_ARGUMENT && nesting>1 && slot<scope_base[nesting-1].ints))) result=4;
+        candidate_diagnostic(result,declaration);
 #endif
         if(moving) {
 #ifndef VOILES_BORROWS
@@ -435,6 +447,7 @@ static void optional_value_at(int mask,enum OptionalUse use,const char *declarat
     }
 }
 
+#endif
 static void optional_value(int mask,enum OptionalUse use) { optional_value_at(mask,use,NULL); }
 static void restore_optional(size_t slot) {
 #ifdef VOILES_BORROWS
@@ -446,8 +459,10 @@ static void restore_optional(size_t slot) {
 #endif
 }
 
+#ifndef VOILES_OPTIONAL_OUTPUT
 static void optional_node(int mask) { optional_value(mask,OPTIONAL_ITEM); }
 
+#endif
 static int at_optional_binding(void) {
     return !rust && !host_imported && declaration_probe()==DECL_OPTIONAL;
 }
@@ -469,6 +484,10 @@ static void optional_binding(void) {
     if(!mask) error("未支援 Optional 候選集合");
     expect("=");
 #endif
+#ifdef VOILES_OPTIONAL_OUTPUT
+    run_candidate((CandidateFrame){.binding=1,.mutable=mutable,.target=locals.count,.name=n,
+                                   .use=OPTIONAL_DECLARATION,.mask=mask,.declaration=declaration});
+#else
     uses_nodes=uses_text=1;
     size_t id=locals.count;
     fprintf(out,"AUTO_NODE local_%zu=NULL; {\n",id);
@@ -480,6 +499,7 @@ static void optional_binding(void) {
     fprintf(out,"put_node(&local_%zu,move_node(&candidate)); }\n",id);
     append(&locals,n); register_optional(n,mask);
     if(mutable) append(&mutable_slots,n);
+#endif
 }
 
 typedef struct { size_t id; int kind, literal, lookup; } ItemFrame;
@@ -800,41 +820,39 @@ static int collection_scope_block(size_t floor) {
 #include "ownership.h"
 
 typedef struct {
-    size_t id, base, bool_base;
+    size_t id, base, bool_base, field;
     int kind;
     Span alias;
 } SelectionFrame;
 
-static void bind_selection(SelectionFrame *f) {
-    int kind=f->kind;
+static int selection_binding(SelectionFrame *f,const char *key) {
     Span alias=f->alias;
-    size_t base=f->base;
-    append(&selections,locals.items[f->id]);
-    f->bool_base=bool_consts.count;
-    int selected=ownership_rule((OwnershipQuery){.kind=kind});
-    if(selected==SELECT_BOOL) {
+    if(!strcmp(key,"select")) {
+        append(&selections,locals.items[f->id]);
+        f->bool_base=bool_consts.count;
+        return ownership_rule((OwnershipQuery){.kind=f->kind});
+    }
+    if(!strcmp(key,"boolean")) {
         append(&bool_consts,alias);
         fputs("int64_t b_",out); write_span(alias);
         fputs("=scalar(selected,SEED_SITE);\n",out);
-    } else {
+    } else if(!strcmp(key,"borrow")) {
         append(&locals,alias);
         append(&borrowed_nodes,alias);
-        if(selected==SELECT_RECORD) {
-            SeedRecord *r=&records[kind-RECORD_LIST_BASE];
-            append(&record_bindings,alias); append(&binding_types,r->name);
-            fprintf(out,"SeedRecord%u local_%zu={0};\n",(unsigned)(r-records),base);
-            for(size_t i=0;i<r->fields.count;i++)
-                fprintf(out,"local_%zu.f%zu=selected->items[%zu].value->number;\n",base,i,i);
-        } else if(selected==SELECT_OPTIONAL) {
-            register_optional(alias,element_mask(kind));
-            fprintf(out,"Node *local_%zu=selected;\n",base);
-        } else if(selected==SELECT_LIST) {
-            append(&integer_lists,alias);
-            fprintf(out,"Node *local_%zu=selected;\n",base);
-        } else if(selected==SELECT_INT) {
-            fprintf(out,"int64_t local_%zu=scalar(selected,SEED_SITE);\n",base);
-        } else abort();
-    }
+    } else if(!strcmp(key,"record")) {
+        SeedRecord *r=&records[f->kind-RECORD_LIST_BASE];
+        append(&record_bindings,alias); append(&binding_types,r->name);
+        fprintf(out,"SeedRecord%u local_%zu={0};\n",(unsigned)(r-records),f->base);
+    } else if(!strcmp(key,"more")) return f->field<records[f->kind-RECORD_LIST_BASE].fields.count;
+    else if(!strcmp(key,"field")) {
+        size_t i=f->field++;
+        fprintf(out,"local_%zu.f%zu=selected->items[%zu].value->number;\n",f->base,i,i);
+    } else if(!strcmp(key,"optional")) register_optional(alias,element_mask(f->kind));
+    else if(!strcmp(key,"list")) append(&integer_lists,alias);
+    else if(!strcmp(key,"node")) fprintf(out,"Node *local_%zu=selected;\n",f->base);
+    else if(!strcmp(key,"integer")) fprintf(out,"int64_t local_%zu=scalar(selected,SEED_SITE);\n",f->base);
+    else abort();
+    return 0;
 }
 
 static int selection_action(SelectionFrame *f,const char *key) {
@@ -851,14 +869,13 @@ static int selection_action(SelectionFrame *f,const char *key) {
         expect("]"); expect("as");
         f->alias=name();
         return local_allowed(DECLARE_UNIQUE,f->alias);
-    } else if(!strcmp(key,"bind")) bind_selection(f);
-    else if(!strcmp(key,"body")) return collection_scope_block(f->base);
+    } else if(!strcmp(key,"body")) return collection_scope_block(f->base);
     else if(!strcmp(key,"leave")) {
         locals.count=f->base;
         bool_consts.count=f->bool_base;
         --selections.count;
         fputs("}\n",out);
-    } else abort();
+    } else return selection_binding(f,key);
     return 0;
 }
 
@@ -877,7 +894,19 @@ static int parse_selection(SelectionFrame *f) {
 static int parse_selection(SelectionFrame *f) {
     selection_action(f,dict_kind(f->kind)?"key":"index");
     if(!selection_action(f,"alias")) return -1;
-    selection_action(f,"bind");
+    int selected=selection_binding(f,"select");
+    if(selected==SELECT_BOOL) selection_binding(f,"boolean");
+    else {
+        selection_binding(f,"borrow");
+        if(selected==SELECT_RECORD) {
+            selection_binding(f,"record");
+            while(selection_binding(f,"more")) selection_binding(f,"field");
+        } else if(selected==SELECT_OPTIONAL || selected==SELECT_LIST) {
+            selection_binding(f,selected==SELECT_OPTIONAL?"optional":"list");
+            selection_binding(f,"node");
+        } else if(selected==SELECT_INT) selection_binding(f,"integer");
+        else abort();
+    }
     int terminal=selection_action(f,"body");
     selection_action(f,"leave");
     return terminal;
@@ -893,6 +922,7 @@ static int native_with(void) {
     fputs("{\n",out);
     frame.kind=collection_kind(n);
     int terminal=parse_selection(&frame);
+    if(terminal==-2) abort();
     if(terminal<0) error("重複元素名稱");
     return terminal;
 }

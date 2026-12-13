@@ -162,11 +162,15 @@ static void native_assignment(void) {
     }
     SeedRecord *record=record_type(local_record_type(locals.items[id]));
     if(optional_int_name(n)) {
+#ifdef VOILES_OPTIONAL_OUTPUT
+        run_candidate((CandidateFrame){.assignment=1,.target=id,.mask=optional_mask(n),.use=OPTIONAL_ITEM});
+#else
         expect("=");
         fputs("{\n",out);
         optional_node(optional_mask(n));
         restore_optional(id);
         fprintf(out,"put_node(&local_%zu,move_node(&candidate)); }\n",id);
+#endif
     } else if(record) {
         record_write(id);
     } else if(text_name(n)) {

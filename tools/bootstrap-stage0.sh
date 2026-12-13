@@ -89,6 +89,7 @@ units='
     collection_syntax:COLLECTION_SYNTAX
     container_types:CONTAINER_TYPES
     initializers:INITIALIZERS
+    optional_output:OPTIONAL_OUTPUT
     selection:SELECTION
     conditions:CONDITIONS
     patterns:PATTERNS

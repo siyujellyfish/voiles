@@ -252,6 +252,39 @@ for bad in ['var x:str="0"', 'var x:float=1.0', 'var x:Optional[int]=1',
     cases.append((owner + bad + '\nreturn s[x][0]', False))
 
 
+# 移交後先求值再恢復目標，借用別名只在 with 區塊內有效。
+for kind, value, read in [
+    ('int', '42', 'return x'),
+    ('str', '"*"', 'return x[0][0]'),
+    ('bool', 'true', 'return 42'),
+    ('float', '4.2', 'return 42'),
+]:
+    prefix = f'var x:Optional[{kind}]={value}\nvar old:Optional[{kind}]=x.move()\n'
+    cases.extend([
+        (prefix + f'x={value}\nif(x!=none){{{read}}}\nreturn 0', True),
+        (prefix + 'x=none\nif(x!=none){return 0}\nreturn 42', True),
+        (prefix + 'x=x\nreturn 0', False),
+        (prefix + 'if(x!=none){return 0}\nreturn 42', False),
+        (prefix + f'var again:Optional[{kind}]=x.move()\nreturn 0', False),
+    ])
+
+relay_text = 'fn relay(v:Optional[str])->Optional[str]{return v.move()}\n'
+text_arg = 'var a:Optional[str]="*"\n'
+cases.extend([
+    (text_arg + 'var b:Optional[str]=relay(a.move())\nif(b!=none){return b[0][0]}\nreturn 0', True, relay_text),
+    (text_arg + 'var b:Optional[str]=relay(a)\nreturn 0', False, relay_text),
+    ('var a:Optional[int]=42\nvar b:Optional[int,bool]=a\nreturn 42', True),
+    ('var a:Optional[int,bool]=42\nvar b:Optional[int]=a\nreturn 0', False),
+    ('var a:Optional[int]=42\nvar b:Optional[int,bool]=a.move()\nreturn 0', False),
+    ('var a:list[Optional[int]]=[42]\nwith a[0] as x {var y:Optional[int]=x.move()}\nreturn 0', False),
+    ('var a:list[bool]=[true]\nwith a[0] as flag {var n:int=1}\nvar flag:int=42\nreturn flag', True),
+    ('var a:list[bool]=[true]\nwith a[0] as flag {var n:int=1}\nif(flag){return 0}\nreturn 42', False),
+    ('var d:dict{str,Optional[int]}={"x":42}\nwith d["x"] as x {if(x!=none){return x}}\nreturn 0', True),
+    ('var d:dict{str,list[int]}={"x":[42]}\nwith d["x"] as row {row.append(1)}\nreturn 0', False),
+    (rows + 'with rows[0] as v {var n:int=v.n}\nvar v:int=42\nreturn v', True),
+])
+
+
 def invoke(compiler, mode, path):
     result = subprocess.run([compiler, mode, path], capture_output=True, encoding='utf-8', timeout=20)
     return result.returncode, result.stdout, result.stderr

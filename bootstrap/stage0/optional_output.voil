@@ -1,0 +1,60 @@
+import host
+
+fn local_value()->int{
+    var status:int = host.candidate_step("source")
+    if(host.at(".") == 0){
+        return status + host.candidate_step("copy") + host.candidate_step("keep")
+    }
+    status = status + host.expect(".") + host.expect("move") + host.expect("(") + host.expect(")")
+    if(host.candidate_fact("item") != 0){return -1}
+    if(host.candidate_fact("declaration") != 0){
+        status = status + host.candidate_step("move_declaration")
+    }else if(host.candidate_fact("argument") != 0){
+        status = status + host.candidate_step("move_argument")
+    }else{
+        status = status + host.candidate_step("move_return")
+    }
+    return status + host.candidate_step("move")
+}
+
+fn value()->int{
+    const kind:int = host.candidate_fact("kind")
+    if(kind == 1){return host.candidate_write("AUTO_NODE candidate=node(MISSING,0,SEED_SITE);\n")}
+    if(kind == 2){
+        return host.candidate_write("AUTO_NODE candidate=") + host.candidate_step("call") + host.candidate_write(";\n")
+    }
+    if(kind == 3){return local_value()}
+    if(kind == 4){
+        return host.candidate_write("AUTO_NODE candidate=text_node(") + host.candidate_step("text") + host.candidate_write(",SEED_SITE);\n")
+    }
+    if(kind == 5){
+        return host.candidate_write("AUTO_NODE candidate=node(DECIMAL,") + host.candidate_step("decimal") + host.candidate_write(",SEED_SITE);\n")
+    }
+    if(kind == 6){
+        return host.candidate_write("int64_t value=") + host.candidate_step("boolean") + host.candidate_write(";\nAUTO_NODE candidate=node(BOOLEAN,value,SEED_SITE);\n")
+    }
+    if(kind == 7){
+        return host.candidate_step("integer") + host.candidate_write("AUTO_NODE candidate=node(INTEGER,operand_0,SEED_SITE);\n")
+    }
+    return -2
+}
+
+fn main()->int{
+    if(host.candidate_fact("binding") != 0){
+        var status:int = host.candidate_step("declare")
+        if(host.candidate_fact("public") != 0 and host.candidate_fact("allows_bool") == 0){
+            if(host.at("true") != 0 or host.at("false") != 0){return -3}
+        }
+        status = status + value()
+        if(status != 0){return status}
+        status = host.candidate_step("commit") + host.candidate_step("bind")
+        if(host.candidate_fact("mutable") != 0){status = status + host.candidate_step("writable")}
+        return status
+    }
+    if(host.candidate_fact("assignment") != 0){
+        const result:int = host.expect("=") + host.candidate_write("{\n") + value()
+        if(result != 0){return result}
+        return host.candidate_step("restore") + host.candidate_step("commit")
+    }
+    return value()
+}
