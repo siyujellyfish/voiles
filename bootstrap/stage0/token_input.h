@@ -54,6 +54,47 @@ static void validate_span(SeedToken t) {
 }
 
 /* 註解內部的換行不分隔語句。 */
+#ifdef VOILES_DIAGNOSTIC
+typedef struct { size_t budget; int newline; } TriviaScan;
+static int64_t trivia_host(void *context,const char *op,const char *key) {
+    TriviaScan *q=context;
+    if(strcmp(op,"diagnostic_fact")) abort();
+    if(!strcmp(key,"delimiter_mode")) return 6;
+    if(!strcmp(key,"trivia_next")) {
+        if(!q->budget) return 4;
+        --q->budget;
+        cursor+=strspn(cursor," \t");
+        if(*cursor=='\r' || *cursor=='\n') return 1;
+        if(*cursor=='#') return 2;
+        if(!strncmp(cursor,"\"\"\"",3)) return 3;
+        return 0;
+    }
+    if(!strcmp(key,"trivia_newline")) { q->newline=1; ++cursor; return 0; }
+    if(!strcmp(key,"trivia_line")) { cursor+=strcspn(cursor,"\r\n"); return 0; }
+    if(!strcmp(key,"trivia_block")) {
+        const char *end=strstr(cursor+3,"\"\"\"");
+        if(!end) return 0;
+        cursor=end+3;
+        return 1;
+    }
+    if(!strcmp(key,"trivia_separated")) return q->newline;
+    abort();
+}
+static int scan_source_trivia(void) {
+    /* 普通記號及水平空白的快速路徑，不需要建立語意機器。 */
+    cursor+=strspn(cursor," \t");
+    if(*cursor!='\r' && *cursor!='\n' && *cursor!='#' && strncmp(cursor,"\"\"\"",3)) return 0;
+    TriviaScan q={0};
+    for(;;) {
+        const char *before=cursor;
+        q.budget=2048;
+        SeedMachine machine={.context=&q,.host=trivia_host};
+        int64_t result=voiles_diagnostic_entry(&machine);
+        if(result>=-1 && result<=1) return (int)result;
+        if(result!=2 || q.budget || cursor<=before) abort();
+    }
+}
+#else
 static int scan_source_trivia(void) {
     int newline=0;
     for(;;) {
@@ -72,6 +113,7 @@ static int scan_source_trivia(void) {
         } else return newline;
     }
 }
+#endif
 
 static int skip_source_trivia(void) {
     int result=scan_source_trivia();

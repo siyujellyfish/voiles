@@ -277,6 +277,32 @@ static inline int host_arity(Span n) {
     error("未知宿主函式");
     return -1;
 }
+#ifdef VOILES_DIAGNOSTIC
+typedef struct { const char *next,*end; size_t budget; } QuotedOutput;
+static int64_t quoted_output_host(void *context,const char *op,const char *key) {
+    QuotedOutput *q=context;
+    if(strcmp(op,"diagnostic_fact")) abort();
+    if(!strcmp(key,"delimiter_mode")) return 7;
+    if(!strcmp(key,"output_next")) {
+        if(q->next==q->end || !q->budget) return 0;
+        --q->budget;
+        return 1;
+    }
+    if(!strcmp(key,"output_question")) return *q->next=='?';
+    if(!strcmp(key,"output_escape")) { fputc('\\',out); return 0; }
+    if(!strcmp(key,"output_byte")) { fputc(*q->next++,out); return 0; }
+    abort();
+}
+static void emit_quoted_c(const char *start,const char *end) {
+    QuotedOutput q={.next=start,.end=end};
+    while(q.next<q.end) {
+        const char *before=q.next;
+        q.budget=2048;
+        SeedMachine machine={.context=&q,.host=quoted_output_host};
+        if(voiles_diagnostic_entry(&machine) || q.next<=before || (q.next<q.end && q.budget)) abort();
+    }
+}
+#endif
 static inline void string_literal(void) {
     space();
     const char *start=cursor;
@@ -304,10 +330,14 @@ static inline void string_literal(void) {
     /* C11 的三字元組可能改寫字串；以分段輸出問號避免轉譯。 */
     if(rust) write_span((Span){start,(size_t)(cursor-start)});
     else {
+#ifdef VOILES_DIAGNOSTIC
+        emit_quoted_c(start,cursor);
+#else
         for(const char *p=start;p<cursor;p++) {
             if(*p=='?') fputc('\\',out);
             fputc(*p,out);
         }
+#endif
     }
 }
 static inline int starts(const char *token) {
