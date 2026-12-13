@@ -444,3 +444,5 @@ S6-165～166-F 整合 HEAD 7931dfa 全部必要 CI 已通過，合併至 a9df843
 ### S6-169-A 種子 C 宿主可重複盤點
 
 新增 tools/盤點種子宿主.py，讀取 bootstrap-stage0.sh 的真實單元與編譯開關，透過 cc -E -fdirectives-only 分別追蹤 seed.c、stage.c、compiler_host.c/position_host.c、text_tables.c 的有效來源行。逐一列出 stage0 全部 .c/.h/.def 檔案（包含未使用的檔案）、來源行數、for/while 候選及各組態有效行；排除註解及 C 字串內的產碼。內建小型條件編譯測試，加入 C 種子驗收腳本的測試端，不進入無 Python 自舉環境。這是可重現的詞彙巡覽清冊而非完整語意分類或遷移比例：未展開巨集、函式呼叫鏈與非迴圈語意仍需人工核查，src/struct_stage 的執行期 C 及 Rust 資料轉換另列後續盤點。待 CI 取得實際清冊及逐項分類。
+
+S6-167～168 整合 HEAD d1d9f03 全部必要 CI 已通過，合併至 3dc6dc2。S6-169-A 原 HEAD 39a356c 全部 CI 已通過，run 49098832880/job 151032031791 實測 65 個 stage0 voil 單元、50 個 C/H/DEF 檔案、65 個編譯開關（含版本），有效 for/while 來源行：初代 148、parser 151、compiler 76、資料表 1。各組態重疊，不可相加為剩餘語意數。納入正式 S6-168 主線重新驗證。
