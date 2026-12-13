@@ -240,16 +240,12 @@ static inline int starts(const char *token) {
 }
 /* Outstanding initialization obligations on the current control-flow path. */
 static Names uninitialized, entry_pending[192], delayed_names, delayed_sites;
-static Names copy_pending(void) {
-    Names copy={0};
-    for(size_t i=0;i<uninitialized.count;i++) append(&copy,uninitialized.items[i]);
-    return copy;
-}
+static Names copy_pending(void);
 static void restore_pending(Names state) {
     free(uninitialized.items);
     uninitialized=state;
 }
-typedef enum { DECLARE_INT, DECLARE_COLLECTION, DECLARE_UNIQUE, WRITE_BOOL, PENDING_READ, JOIN_PATHS, LEAVE_SCOPE, TYPE_OF_SLOT, COMPLETE_INIT } LocalRule;
+typedef enum { DECLARE_INT, DECLARE_COLLECTION, DECLARE_UNIQUE, WRITE_BOOL, PENDING_READ, JOIN_PATHS, LEAVE_SCOPE, TYPE_OF_SLOT, COMPLETE_INIT, COPY_PENDING } LocalRule;
 typedef struct {
     LocalRule kind;
     Span name;

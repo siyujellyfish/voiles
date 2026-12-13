@@ -9,6 +9,14 @@ fn complete_init()->int{
     return 0
 }
 
+fn copy_pending()->int{
+    var status:int = 0
+    while(host.next_pending() != 0){
+        status = status + host.keep_pending()
+    }
+    return status
+}
+
 fn pending_set()->int{
     var status:int = 0
     if(host.local_fact("current_exits") != 0){status = host.clear_pending()}
@@ -47,6 +55,7 @@ fn main()->int{
     const kind:int = host.local_fact("lookup")
     if(kind != 0){return lookup(kind)}
     if(host.local_fact("complete") != 0){return complete_init()}
+    if(host.local_fact("copy") != 0){return copy_pending()}
     if(host.local_fact("classify") != 0){return slot_type()}
     if(host.local_fact("set") != 0){return pending_set()}
     if(host.local_fact("pending") != 0){

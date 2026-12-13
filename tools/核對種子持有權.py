@@ -77,6 +77,27 @@ cases.extend([
     (pending + assignments.removesuffix("p0=42\n") + "return p0", False),
 ])
 
+
+# 複製作用域入口義務與合流時，已退出路徑不應污染續行路徑。
+for body, valid in [
+    ('var a:int\nif(false){return 0}else{a=42}\nreturn a', True),
+    ('var a:int\nif(true){a=42}else{return 0}\nreturn a', True),
+    ('var a:int\nif(false){return 0}\nreturn a', False),
+    ('var a:int\nif(false){a=1}else{if(false){return 0}else{a=42}}\nreturn a', True),
+    ('var a:int\nif(true){a=42}\nreturn a', False),
+    ('var a:int\nif(true){var b:int\nb=42\na=b}else{a=0}\nreturn a', True),
+]:
+    cases.append((body, valid))
+
+# 同時保留大量入口義務；分支以相反順序完成，合流不遺漏任何宣告。
+wide_pending = "".join(f"var q{i}:int\n" for i in range(129))
+wide_left = "".join(f"q{i}=42\n" for i in range(129))
+wide_right = "".join(f"q{i}=42\n" for i in reversed(range(129)))
+cases.extend([
+    (wide_pending + "if(false){\n" + wide_left + "}else{\n" + wide_right + "}\nreturn q0", True),
+    (wide_pending + "if(false){\n" + wide_left + "}else{\n" + wide_right.removesuffix("q0=42\n") + "}\nreturn q0", False),
+])
+
 # 同一型別同時經過函式簽章預掃描與區域宣告。
 for element in ('int', 'bool', 'list[int]', 'Optional[int]', 'Optional[int,bool]',
                 'Optional[str]', 'Optional[int,str]', 'Optional[bool,str]',
