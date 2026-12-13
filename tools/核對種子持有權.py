@@ -165,6 +165,60 @@ cases.extend([
 ])
 
 
+# 同一接收者可用參數型別區分方法，回傳型別不參與查找。
+overloads = """struct Gauge{
+var n:int=40
+var flag:bool=true
+fn read()->int{return self.n + 2}
+fn read(k:int)->int{return self.n + k}
+fn read(k:bool)->bool{return k}
+fn ready()->bool{return self.flag}
+fn set(k:bool)->bool{self.flag=k
+return self.flag}
+}
+"""
+gauge = 'var g:Gauge=Gauge()\n'
+for body, valid in [
+    ('return g.read()', True),
+    ('return g.read(2)', True),
+    ('var k:int=2\nreturn g.read(k)', True),
+    ('if(g.read(true)){return 42}else{return 0}', True),
+    ('var b:bool=false\nif(g.read(b)){return 0}else{return 42}', True),
+    ('if(g.ready()){return g.read()}else{return 0}', True),
+    ('if(g.set(false)){return 0}else{return 42}', True),
+    ('if(g.flag){return g.n+2}else{return 0}', True),
+    ('var h:Gauge=g.move()\nreturn h.read()', True),
+    ('var h:Gauge=g.move()\nreturn g.read()', False),
+    ('return g.read(true)', False),
+    ('return g.ready()', False),
+    ('return g.unknown()', False),
+    ('return g.read(1,2)', False),
+    ('return g.read(1+1)', False),
+    ('return g.read(2', False),
+    ('return g.set()', False),
+    ('return g.flag', False),
+]:
+    cases.append((gauge + body, valid, overloads))
+
+cases.extend([
+    ('var g:Gauge=Gauge()\nvar c:Cell=Cell(n=40)\nreturn g.read()+c.read()-42', True, overloads),
+    ('const g:Gauge=Gauge()\nreturn g.read(2)', True, overloads),
+    ('const g:Gauge=Gauge()\nif(g.set(true)){return 42}else{return 0}', False, overloads),
+])
+for methods in [
+    'fn f()->int{return 1}\nfn f()->bool{return true}',
+    'fn f(x:int)->int{return x}\nfn f(y:int)->int{return y}',
+    'fn f(x:str)->int{return 1}',
+    'fn f(x:float)->int{return 1}',
+    'fn f(x:int,y:int)->int{return x}',
+    'fn f()->str{return 1}',
+    'fn f(x:int)->bool{return x}',
+    'fn f()->bool{return self.n}',
+    'fn f()->int{self.n=2\nreturn self.n}',
+]:
+    cases.append(('return 0', False, 'struct Bad{const n:int=1\n' + methods + '}\n'))
+
+
 def invoke(compiler, mode, path):
     result = subprocess.run([compiler, mode, path], capture_output=True, encoding='utf-8', timeout=20)
     return result.returncode, result.stdout, result.stderr

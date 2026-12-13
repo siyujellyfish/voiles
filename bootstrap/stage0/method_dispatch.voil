@@ -1,0 +1,83 @@
+import host
+
+fn declare_method()->int{
+    var status:int = host.dispatch_step("site") + host.expect("fn") + host.dispatch_step("name") + host.expect("(")
+    if(host.dispatch_take(")") == 0){
+        status = status + host.dispatch_step("parameter") + host.expect(":") + host.dispatch_step("type")
+        if(host.dispatch_fact("bool") == 0 and host.dispatch_fact("int") == 0){return -1}
+        status = status + host.expect(")")
+    }
+    if(host.dispatch_fact("found") != 0){return -2}
+    status = status + host.expect("->")
+    if(host.dispatch_take("bool") != 0){status = status + host.dispatch_step("boolean_result")}
+    else{status = status + host.expect("int")}
+    status = status + host.expect("{") + host.dispatch_step("header")
+    if(host.dispatch_fact("argument") != 0){status = status + host.dispatch_write(",int64_t arg")}
+    status = status + host.dispatch_write("){ (void)self;\n") + host.dispatch_step("body")
+    return status + host.dispatch_write("return value; } }\n") + host.expect("}") + host.dispatch_step("register")
+}
+
+fn resolve()->int{
+    var status:int = host.expect("(")
+    if(host.at(")") == 0){
+        if(host.at("true") != 0 or host.at("false") != 0 or host.dispatch_fact("bool_local") != 0){
+            status = status + host.dispatch_step("bool")
+        }else{
+            status = status + host.dispatch_step("int")
+        }
+    }
+    if(host.dispatch_fact("found") == 0){return -3}
+    return status
+}
+
+fn invoke()->int{
+    var status:int = resolve()
+    if(status != 0){return status}
+    status = status + host.dispatch_step("validate") + host.dispatch_step("call")
+    if(host.dispatch_fact("argument") != 0){
+        status = status + host.dispatch_write(",")
+        if(host.dispatch_fact("bool") != 0){
+            status = status + host.dispatch_step("boolean")
+        }else if(host.dispatch_fact("digit") != 0){
+            status = status + host.dispatch_step("literal")
+        }else{
+            status = status + host.dispatch_step("local")
+        }
+    }
+    if(host.dispatch_take(")") == 0){return -4}
+    return status + host.dispatch_write("))")
+}
+
+fn probe()->int{
+    if(host.dispatch_take(".") == 0){return 0}
+    var status:int = host.dispatch_step("name")
+    if(host.at("(") != 0){
+        status = status + resolve()
+        if(status != 0){return status}
+        if(host.dispatch_fact("returns_bool") != 0 and host.dispatch_fact("want_bool") != 0){return 1}
+        return 0
+    }
+    return status + host.dispatch_step("slot") + host.dispatch_fact("matches")
+}
+
+fn main()->int{
+    if(host.dispatch_fact("declare") != 0){return declare_method()}
+    if(host.dispatch_fact("probe") != 0){return probe()}
+    var status:int = host.dispatch_step("live")
+    const integer:int = host.dispatch_fact("want_int")
+    if(integer != 0){status = status + host.expect(".")}
+    status = status + host.dispatch_step("complete")
+    if(integer == 0){status = status + host.expect(".")}
+    status = status + host.dispatch_step("name")
+    if(host.at("(") != 0){return status + invoke()}
+    status = status + host.dispatch_step("slot")
+    if(integer != 0 and host.dispatch_fact("string") != 0){
+        status = status + host.dispatch_step("byte") + host.dispatch_step("index")
+        return status + host.dispatch_write(",") + host.dispatch_step("index") + host.dispatch_write(",SEED_SITE)")
+    }
+    if(host.dispatch_fact("matches") == 0){
+        if(integer != 0){return -5}
+        return -6
+    }
+    return status + host.dispatch_step("read")
+}

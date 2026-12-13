@@ -64,6 +64,7 @@ units='
     module_entry:MODULE_ENTRY
     list_body:LIST_BODY
     method_body:METHOD_BODY
+    method_dispatch:METHOD_DISPATCH
     loops:LOOPS
     branches:BRANCHES
     digit_exports:DIGIT_EXPORTS

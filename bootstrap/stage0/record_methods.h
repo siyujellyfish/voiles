@@ -137,6 +137,15 @@ static void parse_method_body(MethodBody *b) {
 }
 #endif
 
+static void register_method(Method m) {
+    Method *next=realloc(methods,(method_count+1)*sizeof *next);
+    if(!next) error("記憶體不足");
+    methods=next; methods[method_count++]=m;
+}
+
+#ifdef VOILES_METHOD_DISPATCH
+#include "method_dispatch.h"
+#else
 static void record_method(SeedRecord *r) {
     space(); method_site=cursor;
     expect("fn");
@@ -157,9 +166,7 @@ static void record_method(SeedRecord *r) {
     parse_method_body(&body);
     fputs("return value; } }\n",out);
     expect("}");
-    Method *next=realloc(methods,(method_count+1)*sizeof *next);
-    if(!next) error("記憶體不足");
-    methods=next; methods[method_count++]=m;
+    register_method(m);
 }
 
 static size_t resolve_method(SeedRecord *r,Span n) {
@@ -215,3 +222,4 @@ static void record_scalar(const char *type) {
     if(!is(r->types.items[slot],type)) error("欄位型別不符");
     fprintf(out,"local_%zu.f%zu",id,slot);
 }
+#endif
