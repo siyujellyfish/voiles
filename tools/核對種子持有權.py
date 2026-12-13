@@ -299,6 +299,21 @@ cases.extend([
     ('if(true){var v:str="*"}\nvar v:Cell=Cell(n=40)\nreturn v.read()', True),
 ])
 
+# 分支失效掃描依宣告身分與來源順序，互不相關的持有者不應互相污染。
+two_views = 'var s:str="*"\nvar t:str="*"\nconst a:str=s.borrow()\nconst b:str=t.borrow()\n'
+for body, valid in [
+    ('if(false){s="x"}\nreturn b[0][0]', True),
+    ('if(false){t="x"}\nreturn a[0][0]', True),
+    ('if(false){s="x"}\nreturn a[0][0]', False),
+    ('if(false){t="x"}\nreturn b[0][0]', False),
+    ('if(false){s="x"}else{t="x"}\nreturn a[0][0]', False),
+    ('if(false){s="x"}else{t="x"}\nreturn b[0][0]', False),
+    ('if(false){s="x"\nt="x"\nreturn 0}\nreturn a[0][0]+b[0][0]-42', True),
+    ('if(false){if(true){s="x"}else{s="y"}}\nreturn b[0][0]', True),
+    ('if(false){if(true){s="x"}else{s="y"}}\nreturn a[0][0]', False),
+]:
+    cases.append((two_views + body, valid))
+
 # 移交後先求值再恢復目標，借用別名只在 with 區塊內有效。
 for kind, value, read in [
     ('int', '42', 'return x'),
