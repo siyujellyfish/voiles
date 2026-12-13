@@ -28,6 +28,13 @@ def literals(count):
                    '0.' + '0' * 397 + '1', '0.' + '0' * 397 + '2'):
         for suffix in ('4', '5', '5000', '50001', '6'):
             yield prefix + suffix
+    # 精確分段邊界、首非零位、guard 後 sticky 與全零來源。
+    for size in (2047, 2048, 2049, 8192, 16385):
+        yield '0.' + '0' * size
+        yield '0.' + '0' * size + '1'
+        yield '1.2345678901234545' + '0' * size
+        yield '1.2345678901234545' + '0' * size + '1'
+        yield '1.2345678901234555' + '0' * size + '1'
     for digit in '459':
         yield '9' * 16 + digit + '0' * 368 + '.0'
     yield '1' + '0' * 385 + '.0'
