@@ -2,7 +2,7 @@
 #ifdef VOILES_SIGNATURES
 #include "seed_runtime.h"
 extern int64_t voiles_signatures_entry(SeedMachine *);
-typedef struct { size_t cursor, parameter; Span target; } SignatureCursor;
+typedef struct { size_t cursor, parameter, limit; Span target; int phase; } SignatureCursor;
 
 static int64_t signature_host(void *context,const char *op,const char *key) {
     SignatureCursor *s=context;
@@ -13,12 +13,14 @@ static int64_t signature_host(void *context,const char *op,const char *key) {
         else if(!strcmp(key,"unary")) table=&unary_calls;
         else if(!strcmp(key,"nullary")) table=&nullary_calls;
         else abort();
-        if(s->cursor==table->count) { s->cursor=0; return 0; }
+        if(s->cursor==s->limit) return 0;
+        if(s->cursor>=table->count) abort();
         s->target=table->items[s->cursor++];
         return 1;
     }
     if(strcmp(op,"signature_fact")) abort();
     if(!strcmp(key,"argument")) return 0;
+    if(!strcmp(key,"phase")) return s->phase;
     if(!strcmp(key,"main")) return contains(&functions,(Span){"main",4});
     if(!strcmp(key,"lists")) return list_functions.count!=0;
     if(!strcmp(key,"bool_result")) return contains(&seed_bool_functions,s->target);
@@ -43,9 +45,24 @@ static int64_t signature_host(void *context,const char *op,const char *key) {
     abort();
 }
 static int verify_signatures(void) {
-    SignatureCursor s={0};
-    SeedMachine machine={.host=signature_host,.context=&s};
-    return (int)voiles_signatures_entry(&machine);
+    /* 完整一個規則階段才開始下一個；不可因分段改變多錯誤的優先次序。 */
+    const size_t counts[]={seed_bool_calls.count,calls.count,unary_calls.count,
+                           calls.count,nullary_calls.count,0,calls.count,calls.count};
+    int module=0;
+    for(int phase=0;phase<8;phase++) {
+        SignatureCursor s={.phase=phase};
+        do {
+            size_t remaining=counts[phase]-s.cursor;
+            s.limit=s.cursor+(remaining>2048 ? 2048 : remaining);
+            SeedMachine machine={.host=signature_host,.context=&s};
+            int64_t result=voiles_signatures_entry(&machine);
+            if(result>0) return (int)result;
+            if(result==-1 && phase==5) module=1;
+            else if(result!=0) abort();
+            if(s.cursor!=s.limit) abort();
+        } while(s.cursor<counts[phase]);
+    }
+    return -module;
 }
 #else
 static int verify_signatures(void) {

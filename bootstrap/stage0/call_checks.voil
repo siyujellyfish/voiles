@@ -20,26 +20,39 @@ fn read_prefix()->int{
     return status
 }
 
-fn main()->int{
-    const mode:int = host.call_fact("mode")
-    if(mode == 1){return build_edges()}
-    if(mode == 2){return read_prefix()}
+fn check_calls()->int{
     var marked:int = 0
     while(host.next_call() != 0){
         if(host.call_fact("awaited") != host.call_fact("async")){return 1}
         if(host.call_fact("reads_text") != 0 and host.call_fact("consumes") != 0){return 2}
         if(host.call_fact("awaited") != 0){marked = marked + host.mark_caller()}
     }
-    while(marked > 0){
-        marked = marked - 1
-        while(host.next_incoming() != 0){
-            marked = marked + host.mark_caller()
-        }
+    return 0
+}
+
+fn propagate()->int{
+    var marked:int = 0
+    while(host.call_fact("queue_next") != 0){
+        if(host.next_incoming() != 0){marked = marked + host.mark_caller()}
     }
+    return 0
+}
+
+fn check_borrows()->int{
     while(host.next_call() != 0){
         if(host.call_fact("awaited") != 0 or host.call_fact("target_waits") != 0){
             if(host.call_fact("active_view") != 0 or host.call_fact("future_read") != 0){return 3}
         }
     }
     return 0
+}
+
+fn main()->int{
+    const mode:int = host.call_fact("mode")
+    if(mode == 1){return build_edges()}
+    if(mode == 2){return read_prefix()}
+    if(mode == 3){return check_calls()}
+    if(mode == 4){return propagate()}
+    if(mode == 5){return check_borrows()}
+    return -1
 }

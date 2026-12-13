@@ -215,6 +215,62 @@ static void check_method_boundaries(void) {
     assert(find_method(key)==0);
 }
 
+/* 讓檢查階段與佇列本身跨越多段，而不是只測試建圖。 */
+static void check_graph_passes(void) {
+    fill(&functions,2);
+    append(&async_functions,entries[1]);
+    call_checks.items=calloc(LARGE,sizeof *call_checks.items);
+    assert(call_checks.items);
+    call_checks.count=call_checks.capacity=LARGE;
+    for(size_t i=0;i<LARGE;i++) {
+        call_checks.items[i].caller=0;
+        call_checks.items[i].target=entries[0];
+    }
+    call_checks.items[0].target=entries[1];
+    call_checks.items[0].awaited=1;
+    for(int scenario=0;scenario<3;scenario++) {
+        CallNode nodes[2]={{.incoming=SIZE_MAX},{.incoming=SIZE_MAX}};
+        CallGraph graph={.nodes=nodes,.node_count=2};
+        call_checks.items[BOUNDARY].active_view=scenario!=0;
+        call_checks.items[LARGE-1].awaited=scenario==2;
+        build_call_edges(&graph);
+        int result=check_graph(&graph);
+        assert(result==(scenario==2 ? 1 : scenario==1 ? 3 : 0));
+        if(scenario==1) assert(graph.current==BOUNDARY);
+        if(scenario==2) assert(graph.current==LARGE-1);
+        if(!result) assert(nodes[0].waits && graph.front==graph.back);
+    }
+    free(call_checks.items);
+    memset(&call_checks,0,sizeof call_checks);
+    release_names(&async_functions);
+    release_names(&functions);
+}
+static void check_signature_passes(void) {
+    Span main_name={"main",4};
+    append(&functions,main_name);
+    append(&functions,entries[0]);
+    append(&functions,entries[1]);
+    append(&seed_bool_functions,entries[1]);
+    for(size_t i=0;i<LARGE;i++) {
+        append(&calls,entries[0]);
+        append(&seed_bool_calls,entries[1]);
+    }
+    assert(verify_signatures()==0);
+    calls.items[0]=entries[1];
+    seed_bool_calls.items[LARGE-1]=entries[0];
+    /* 較後區段的 bool 驗證必須優先於較早區段的 scalar 驗證。 */
+    assert(verify_signatures()==1);
+    seed_bool_calls.items[LARGE-1]=entries[1];
+    assert(verify_signatures()==2);
+    calls.items[0]=entries[0];
+    calls.items[LARGE-1]=entries[2];
+    assert(verify_signatures()==9);
+    release_names(&calls);
+    release_names(&seed_bool_calls);
+    release_names(&seed_bool_functions);
+    release_names(&functions);
+}
+
 static void check_scope(void) {
     Names entry={.items=entries,.count=LARGE,.capacity=LARGE};
     Span expected[]={entries[0],entries[BOUNDARY-1],entries[BOUNDARY],
@@ -272,6 +328,8 @@ int main(void) {
     check_call_edges();
     check_alias_prefix();
     check_method_boundaries();
+    check_graph_passes();
+    check_signature_passes();
     check_scope();
     check_join();
     puts("初始化分段邊界通過");
