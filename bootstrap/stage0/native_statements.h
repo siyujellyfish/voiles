@@ -561,33 +561,36 @@ typedef struct {
     Span optional, binding;
     int present, then_exits, else_exits;
     Names yes, no, then_pending;
-    size_t next_yes, next_no;
+    size_t next_yes, next_no, next_alias;
 } BranchFrame;
 
 /* 兩臂從同一組借用出發。保留來源順序，合流時只取每個外層別名的第一個失效點。 */
-static void collect_aliases(BranchFrame *b) {
-    for(size_t i=b->start;i<invalid_aliases.count;i++) {
-        Span alias=invalid_aliases.items[i];
-        if(!declaration_in(&locals,alias)) continue;
-        if(b->count==b->capacity) {
-            if(b->capacity>SIZE_MAX/2/sizeof(AliasChange)) error("借用狀態表過大");
-            size_t capacity=b->capacity ? b->capacity*2 : 8;
-            AliasChange *next=realloc(b->changes,capacity*sizeof *next);
-            if(!next) error("記憶體不足");
-            b->changes=next;
-            b->capacity=capacity;
-        }
-        b->changes[b->count++]=(AliasChange){alias,invalidations[i]};
+static void save_alias(BranchFrame *b,size_t i) {
+    if(b->count==b->capacity) {
+        if(b->capacity>SIZE_MAX/2/sizeof(AliasChange)) error("借用狀態表過大");
+        size_t capacity=b->capacity ? b->capacity*2 : 8;
+        AliasChange *next=realloc(b->changes,capacity*sizeof *next);
+        if(!next) error("記憶體不足");
+        b->changes=next;
+        b->capacity=capacity;
     }
+    b->changes[b->count++]=(AliasChange){invalid_aliases.items[i],invalidations[i]};
+}
+static void apply_alias(BranchFrame *b,size_t i) {
+    AliasChange change=b->changes[i];
+    append_invalidation(change.alias,change.cause);
+}
+#ifndef VOILES_BRANCHES
+static void collect_aliases(BranchFrame *b) {
+    for(size_t i=b->start;i<invalid_aliases.count;i++)
+        if(declaration_in(&locals,invalid_aliases.items[i])) save_alias(b,i);
 }
 static void merge_aliases(BranchFrame *b) {
-    for(size_t i=0;i<b->count;i++) {
-        AliasChange change=b->changes[i];
-        if(!declaration_in(&invalid_aliases,change.alias))
-            append_invalidation(change.alias,change.cause);
-    }
+    for(size_t i=0;i<b->count;i++)
+        if(!declaration_in(&invalid_aliases,b->changes[i].alias)) apply_alias(b,i);
     free(b->changes);
 }
+#endif
 
 static int flow_if(void);
 
@@ -623,10 +626,27 @@ static int branch_action(BranchFrame *b,const char *key) {
         return b->else_exits;
     }
     if(!strcmp(key,"loop")) return loop_depth!=0;
-    if(!strcmp(key,"keep_aliases")) { collect_aliases(b); return 0; }
+#ifdef VOILES_BRANCHES
+    if(!strcmp(key,"scan_aliases")) { b->next_alias=b->start; return 0; }
+    if(!strcmp(key,"next_alias")) {
+        if(b->next_alias==invalid_aliases.count) return 0;
+        ++b->next_alias;
+        return 1;
+    }
+    if(!strcmp(key,"outer_alias")) return declaration_in(&locals,invalid_aliases.items[b->next_alias-1]);
+    if(!strcmp(key,"save_alias")) { save_alias(b,b->next_alias-1); return 0; }
+    if(!strcmp(key,"scan_saved")) { b->next_alias=0; return 0; }
+    if(!strcmp(key,"next_saved")) {
+        if(b->next_alias==b->count) return 0;
+        ++b->next_alias;
+        return 1;
+    }
+    if(!strcmp(key,"expired_alias")) return declaration_in(&invalid_aliases,b->changes[b->next_alias-1].alias);
+    if(!strcmp(key,"apply_alias")) { apply_alias(b,b->next_alias-1); return 0; }
+    if(!strcmp(key,"release_aliases")) { free(b->changes); b->changes=NULL; return 0; }
+#endif
     if(!strcmp(key,"reset_aliases")) { invalid_aliases.count=b->start; return 0; }
     if(!strcmp(key,"merge")) {
-        merge_aliases(b);
         fputs("} }\n",out);
         merge_pending(b->then_pending,b->then_exits,b->else_exits);
         return 0;
@@ -671,6 +691,7 @@ static int parse_branches(BranchFrame *b) {
         if(!b->else_exits || loop_depth) collect_aliases(b);
         invalid_aliases.count=b->start;
     }
+    merge_aliases(b);
     branch_action(b,"merge");
     for(size_t i=0;i<b->yes.count;i++)
         join_collection(b->yes.items[i],b->else_exits || declaration_in(&b->no,b->yes.items[i]));
