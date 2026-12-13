@@ -3,7 +3,7 @@ typedef enum { CONSTRUCT_RECORD, MOVE_RECORD, CALL_METHOD, WRITE_FIELD } RecordO
 typedef struct {
     RecordOperation op;
     SeedRecord *type;
-    size_t id, index;
+    size_t id, index, limit;
     Names *supplied, *pending;
     Span field;
     int element, mutable, same_result, writes;
@@ -17,7 +17,8 @@ extern int64_t voiles_record_rules_entry(SeedMachine *);
 static int64_t record_host(void *context,const char *op,const char *key) {
     RecordQuery *q=context;
     if(!strcmp(op,"record_next")) {
-        if(q->index>=q->type->fields.count) return 0;
+        if(q->index==q->limit) return 0;
+        if(q->index>=q->type->fields.count) abort();
         q->field=q->type->fields.items[q->index++];
         return 1;
     }
@@ -29,6 +30,7 @@ static int64_t record_host(void *context,const char *op,const char *key) {
     }
     if(strcmp(op,"record_fact")) abort();
     if(!strcmp(key,"construct")) return q->op==CONSTRUCT_RECORD;
+    if(!strcmp(key,"last_segment")) return q->limit==q->type->fields.count;
     if(!strcmp(key,"move")) return q->op==MOVE_RECORD;
     if(!strcmp(key,"method")) return q->op==CALL_METHOD;
     if(!strcmp(key,"supplied")) return contains(q->supplied,q->field);
@@ -45,6 +47,17 @@ static int64_t record_host(void *context,const char *op,const char *key) {
     abort();
 }
 static int record_rule(RecordQuery q) {
+    if(q.op==CONSTRUCT_RECORD) {
+        do {
+            size_t remaining=q.type->fields.count-q.index;
+            q.limit=q.index+(remaining>2048 ? 2048 : remaining);
+            SeedMachine machine={.context=&q,.host=record_host};
+            int64_t result=voiles_record_rules_entry(&machine);
+            if(result) return (int)result;
+            if(q.index!=q.limit) abort();
+        } while(q.index<q.type->fields.count);
+        return 0;
+    }
     SeedMachine machine={.context=&q,.host=record_host};
     return (int)voiles_record_rules_entry(&machine);
 }

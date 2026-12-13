@@ -391,6 +391,40 @@ static void check_argument_output(void) {
     release_names(&sig.types);
 }
 
+/* 不經來源表規模限制，直接驗證建構分段與最後完整性檢查。 */
+static void check_record_construction(void) {
+    SeedRecord record={.fields={.items=entries,.count=LARGE,.capacity=LARGE}};
+    record.defaults.items=calloc(LARGE,sizeof *record.defaults.items);
+    assert(record.defaults.items);
+    record.defaults.count=record.defaults.capacity=LARGE;
+    Names supplied={0},pending={0};
+    append(&supplied,entries[0]);
+    append(&supplied,entries[2048]);
+    append(&supplied,entries[LARGE-1]);
+    RecordQuery q={.op=CONSTRUCT_RECORD,.type=&record,.supplied=&supplied,.pending=&pending,.mutable=1};
+    assert(record_rule(q)==0);
+    assert(pending.count==LARGE-3);
+    size_t index=0;
+    for(size_t i=0;i<LARGE;i++) {
+        if(i==0 || i==2048 || i==LARGE-1) continue;
+        assert(pending.items[index++].p==entries[i].p);
+    }
+    release_names(&pending);
+    q.mutable=0;
+    assert(record_rule(q)==2 && pending.count==LARGE-3);
+    release_names(&pending);
+    q.element=1;
+    assert(record_rule(q)==1 && !pending.count);
+    q.element=0;
+    record.fields.count=3;
+    q.supplied=&record.fields;
+    assert(record_rule(q)==0 && !pending.count);
+    record.fields.count=0;
+    assert(record_rule(q)==0 && !pending.count);
+    free(record.defaults.items);
+    release_names(&supplied);
+}
+
 static void check_scope(void) {
     Names entry={.items=entries,.count=LARGE,.capacity=LARGE};
     Span expected[]={entries[0],entries[BOUNDARY-1],entries[BOUNDARY],
@@ -495,6 +529,7 @@ int main(int argc,char **argv) {
     check_argument_mapping();
     check_membership_and_partials();
     check_argument_output();
+    check_record_construction();
     check_scope();
     check_join();
     puts("初始化分段邊界通過");

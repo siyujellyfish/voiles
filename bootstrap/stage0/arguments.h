@@ -195,9 +195,9 @@ static void scan_scalar_signatures(void) {
 extern int64_t voiles_function_headers_entry(SeedMachine *);
 typedef struct {
     SeedSignature *sig;
-    size_t index;
+    size_t index, limit;
     Span n, type;
-    int asynchronous;
+    int asynchronous, phase;
 } FunctionHeader;
 
 static int64_t function_host(void *context,const char *op,const char *key) {
@@ -208,6 +208,8 @@ static int64_t function_host(void *context,const char *op,const char *key) {
     if(!strcmp(op,"scan_take")) return take(key);
     if(!strcmp(op,"function_fact")) {
         if(!strcmp(key,"entry")) return 0;
+        if(!strcmp(key,"phase")) return h->phase;
+        if(!strcmp(key,"more")) return h->index<h->limit;
         if(!strcmp(key,"mixed")) return !sig->scalar;
         if(!strcmp(key,"main")) return is(sig->function,"main");
         if(!strcmp(key,"shared")) return shared_text.count!=0;
@@ -219,7 +221,8 @@ static int64_t function_host(void *context,const char *op,const char *key) {
     }
     if(strcmp(op,"function_step")) abort();
     if(!strcmp(key,"next")) {
-        if(h->index==sig->names.count) return 0;
+        if(h->index==h->limit) return 0;
+        if(h->index>=sig->names.count) abort();
         h->type=sig->types.items[h->index++];
         return 1;
     }
@@ -235,6 +238,7 @@ static int64_t function_host(void *context,const char *op,const char *key) {
         append(&sig->names,h->n);
         append(&sig->types,h->type);
         append(&locals,h->n);
+        ++h->index;
     } else if(!strcmp(key,"result")) { h->type=sig->result; seed_returns_bool=0; }
     else if(!strcmp(key,"wait_parameter")) check_await(WAIT_PARAMETER,h->type);
     else if(!strcmp(key,"wait_result")) check_await(WAIT_RESULT,h->type);
@@ -263,6 +267,34 @@ static int64_t function_host(void *context,const char *op,const char *key) {
     }
     else abort();
     return 0;
+}
+static int function_header_phase(FunctionHeader *h,int phase) {
+    h->phase=phase;
+    SeedMachine machine={.context=h,.host=function_host};
+    return (int)voiles_function_headers_entry(&machine);
+}
+static int scalar_header(FunctionHeader *h) {
+    int result=function_header_phase(h,0);
+    if(result) return result;
+    while(h->index<h->sig->names.count) {
+        size_t remaining=h->sig->names.count-h->index;
+        h->limit=h->index+(remaining>2048 ? 2048 : remaining);
+        result=function_header_phase(h,1);
+        if(result) return result;
+        if(h->index!=h->limit) abort();
+    }
+    return function_header_phase(h,2);
+}
+/* 混合形參由來源增長，段末不消耗下一個逗號。 */
+static int mixed_header(FunctionHeader *h) {
+    do {
+        if(h->index>SIZE_MAX-2048) abort();
+        h->limit=h->index+2048;
+        int result=function_header_phase(h,3);
+        if(result) return result;
+        if(h->index!=h->limit && at(",")) abort();
+    } while(at(","));
+    return function_header_phase(h,4);
 }
 #endif
 
@@ -348,8 +380,7 @@ static void emit_signature(SeedSignature *sig,int prototype) {
 static void scalar_declaration(SeedSignature *sig,int asynchronous,const char *function_site) {
 #ifdef VOILES_FUNCTION_HEADERS
     FunctionHeader frame={.sig=sig,.asynchronous=asynchronous};
-    SeedMachine machine={.context=&frame,.host=function_host};
-    int result=(int)voiles_function_headers_entry(&machine);
+    int result=scalar_header(&frame);
     if(result==-1) {
 #else
     if(is(sig->function,"main")) {
@@ -449,8 +480,7 @@ static void multi_signature(Span n,Span parameter,Span type) {
 #ifdef VOILES_FUNCTION_HEADERS
     seed_returns_bool=0;
     FunctionHeader frame={.sig=sig};
-    SeedMachine machine={.context=&frame,.host=function_host};
-    int result=(int)voiles_function_headers_entry(&machine);
+    int result=mixed_header(&frame);
     if(result==-8) error("重複形參");
     if(result==-9) error("不支援的多參數型別");
 #else
