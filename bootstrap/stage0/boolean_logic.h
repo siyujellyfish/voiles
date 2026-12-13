@@ -43,30 +43,6 @@ static int logic_fact(LogicFrame *f,const char *key) {
     abort();
 }
 
-/* Quoted content is one unit even when scanning without compact tokens. */
-static int scan_condition_symbol(void) {
-    space();
-    unsigned char c=(unsigned char)*cursor;
-    if(!c) return 0;
-    if(tokens) cursor=source+current_token()->end;
-    else {
-        ++cursor;
-        if(c=='"') {
-            while(*cursor && *cursor!='"') {
-                if(*cursor=='\\' && cursor[1]) ++cursor;
-                ++cursor;
-            }
-            if(!*cursor) error("字串尚未結束");
-            ++cursor;
-        } else if(first(c)) {
-            while(word(*cursor)) ++cursor;
-        } else if(digit(c)) {
-            while(digit(*cursor)) ++cursor;
-        }
-    }
-    return c;
-}
-
 static int64_t logic_host(void *context,const char *op,const char *key) {
     LogicFrame *f=context;
     if(!strcmp(op,"logic_fact")) return logic_fact(f,key);
@@ -82,7 +58,7 @@ static int64_t logic_host(void *context,const char *op,const char *key) {
         return 1;
     }
     if(strcmp(op,"logic_step")) abort();
-    if(!strcmp(key,"scan")) return scan_condition_symbol();
+    if(!strcmp(key,"scan")) return scan_seed_symbol("字串尚未結束");
     if(!strcmp(key,"record")) record_scalar("bool");
     else if(!strcmp(key,"value")) emit_bool_value();
     else if(!strcmp(key,"call")) scalar_call(name(),1);

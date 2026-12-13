@@ -53,10 +53,18 @@ static void validate_span(SeedToken t) {
     }
 }
 
+static void skip_source_trivia(void) {
+    for(;;) {
+        cursor+=strspn(cursor," \t\r\n");
+        if(*cursor!='#') return;
+        cursor+=strcspn(cursor,"\r\n");
+    }
+}
+
 static void read_tokens(const char *rows) {
     size_t length=strlen(source), capacity=0;
     for(;;) {
-        cursor+=strspn(cursor," \t\r\n");
+        skip_source_trivia();
         size_t kind=token_number(&rows,' ');
         size_t start=token_number(&rows,' ');
         size_t end=token_number(&rows,'\n');

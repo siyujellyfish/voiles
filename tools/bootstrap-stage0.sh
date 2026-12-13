@@ -53,6 +53,9 @@ units='
     statements:STATEMENTS
     assignments:ASSIGNMENTS
     flow:FLOW
+    flow_scan:FLOW_SCAN
+    body_scope:BODY_SCOPE
+    branch_body:BRANCH_BODY
     record_rules:RECORD_RULES
     record_fields:RECORD_FIELDS
     record_binding:RECORD_BINDING

@@ -5,6 +5,9 @@ static int writable_slot(size_t index) {
     return 0;
 }
 
+#ifdef VOILES_FLOW_SCAN
+#include "flow_scan.h"
+#else
 /* Look ahead over balanced blocks without interpreting braces in strings. */
 static void skip_block(void) {
     unsigned depth=0;
@@ -79,6 +82,8 @@ static int has_continuation(void) {
     return more;
 }
 
+#endif
+
 static int delayed_declaration(void) {
     return at("var") && (declaration_probe()&DECL_DELAYED);
 }
@@ -119,6 +124,7 @@ static void merge_pending(Names other,int other_exits,int current_exits) {
     join_pending(&uninitialized,&other,other_exits,current_exits);
     free(other.items);
 }
+#ifndef VOILES_FLOW_SCAN
 static int at_native_statement(void) {
     if(rust) return 0;
     if(standard_call_ahead()==STANDARD_INT || delayed_declaration() || at_none_call()) return 1;
@@ -143,6 +149,8 @@ static int at_native_statement(void) {
     cursor=saved;
     return found;
 }
+
+#endif
 
 #ifndef VOILES_ASSIGNMENTS
 static void native_assignment(void) {
@@ -622,6 +630,7 @@ static int parse_branches(BranchFrame *b) {
 }
 #endif
 
+#ifndef VOILES_BRANCH_BODY
 static int flow_if(void) {
     statement_site(); condition_site=last_emitted_site;
     if_condition_start();
@@ -644,12 +653,17 @@ static int flow_if(void) {
     return exits;
 }
 
+#endif
+
 static int flow_block(void) {
     return flow_branch(NULL);
 }
 
 #include "flow.h"
 
+#ifdef VOILES_BRANCH_BODY
+#include "branch_body.h"
+#else
 static int flow_branch(Names *changes) {
     int exits=0;
     size_t previous_moves=moved_text.count;
@@ -690,6 +704,8 @@ static int flow_branch(Names *changes) {
     invalid_aliases.count=expired;
     return exits;
 }
+
+#endif
 
 typedef struct {
     size_t base, expired;

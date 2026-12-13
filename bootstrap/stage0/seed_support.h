@@ -62,12 +62,35 @@ static inline void space(void) {
         cursor=source+current_token()->start;
         return;
     }
-    for (;;) {
-        cursor += strspn(cursor," \t\r\n");
-        if (*cursor!='#') return;
-        cursor += strcspn(cursor,"\r\n");
-    }
+    skip_source_trivia();
 }
+/* Quoted content is one unit even when scanning without compact tokens. */
+static inline int scan_seed_symbol(const char *unterminated) {
+    space();
+    unsigned char c=(unsigned char)*cursor;
+    if(!c) return 0;
+    if(tokens) cursor=source+current_token()->end;
+    else {
+        ++cursor;
+        if(c=='"') {
+            while(*cursor && *cursor!='"') {
+                if(*cursor=='\\' && cursor[1]) ++cursor;
+                ++cursor;
+            }
+            if(!*cursor) {
+                if(unterminated) error(unterminated);
+                return c;
+            }
+            ++cursor;
+        } else if(first(c)) {
+            while(word(*cursor)) ++cursor;
+        } else if(digit(c)) {
+            while(digit(*cursor)) ++cursor;
+        }
+    }
+    return c;
+}
+
 static inline int take(const char *token) {
     space();
     size_t size=strlen(token);
@@ -1084,8 +1107,30 @@ static inline void term_chain(const char *local) {
 }
 static const char *comparison_op[192];
 static int implicit_body[192], continuation;
-static const char *single_body_start[192];
 static void inspect_flow_body(void);
+static void push_body_scope(void) {
+    entry_pending[nesting]=copy_pending();
+    scope_base[nesting].node_moves=node_changes.count;
+    scope_base[nesting].moves=moved_records.count;
+    scope_base[nesting].text_moves=moved_text.count;
+    scope_base[nesting].expired=invalid_aliases.count;
+    scope_base[nesting].ints=locals.count; scope_base[nesting].vars=bool_vars.count;
+    scope_base[nesting].constants=bool_consts.count; comparison_op[nesting]=NULL;
+    implicit_body[nesting++]=continuation;
+}
+static void pop_body_scope(void) {
+    --nesting;
+    restore_pending(entry_pending[nesting]);
+    locals.count=scope_base[nesting].ints;
+    bool_vars.count=scope_base[nesting].vars;
+    bool_consts.count=scope_base[nesting].constants;
+    moved_records.count=scope_base[nesting].moves;
+    node_changes.count=scope_base[nesting].node_moves;
+    moved_text.count=scope_base[nesting].text_moves;
+}
+#ifdef VOILES_BODY_SCOPE
+#include "body_scope.h"
+#else
 static inline void begin_body(void) {
     condition_site=NULL;
     if(nesting==192) error("種子解析巢狀過深");
@@ -1095,17 +1140,13 @@ static inline void begin_body(void) {
         diagnostic.typed_signature=seed_returns_bool || decimal_result || none_result || optional_result || collection_result ||
             bool_consts.count || bool_vars.count;
     }
-    entry_pending[nesting]=copy_pending();
-    scope_base[nesting].node_moves=node_changes.count;
-    scope_base[nesting].moves=moved_records.count;
-    scope_base[nesting].text_moves=moved_text.count;
-    scope_base[nesting].expired=invalid_aliases.count;
-    scope_base[nesting].ints=locals.count; scope_base[nesting].vars=bool_vars.count;
-    scope_base[nesting].constants=bool_consts.count; comparison_op[nesting]=NULL;
-    implicit_body[nesting++]=continuation;
+    push_body_scope();
     if(!continuation) expect("{");
     continuation=0;
-    if(single_source_io) { space(); single_body_start[nesting-1]=cursor; }
+    if(single_source_io) {
+        space();
+        if(at("}")) error("語法錯誤: 語句區塊至少必須有一條語句");
+    }
     if(public_cli && !single_source_io && nesting==1) inspect_flow_body();
     if(element) {
         scope_base[nesting-1].constants=0;
@@ -1114,10 +1155,7 @@ static inline void begin_body(void) {
 }
 static inline void end_body(void) {
     if(!nesting) error("種子區塊邊界錯誤");
-    --nesting; restore_pending(entry_pending[nesting]); locals.count=scope_base[nesting].ints; bool_vars.count=scope_base[nesting].vars;
-    bool_consts.count=scope_base[nesting].constants; moved_records.count=scope_base[nesting].moves;
-    node_changes.count=scope_base[nesting].node_moves;
-    moved_text.count=scope_base[nesting].text_moves;
+    pop_body_scope();
     if(!loop_depth) invalid_aliases.count=scope_base[nesting].expired;
     if(!implicit_body[nesting]) expect("}");
     else if(!at("}")) error("條件延續缺少區塊結尾");
@@ -1138,7 +1176,6 @@ static inline void begin_if(void) {
     statement_site(); condition_site=last_emitted_site;
     if(single_source_io && at("}")) {
         space();
-        if(nesting && cursor==single_body_start[nesting-1]) error("語法錯誤: 語句區塊至少必須有一條語句");
         ++cursor;
         if(!*cursor) --cursor;
         error("語法錯誤: 函式最外層最後一條語句必須為明確 return");
@@ -1146,6 +1183,7 @@ static inline void begin_if(void) {
     if_condition_start();
     if(rust) fputs("if ",out);
 }
+#endif
 static inline void boolean_expression(void);
 static unsigned condition_depth;
 #ifdef VOILES_BOOLEAN_LOGIC
@@ -1297,6 +1335,7 @@ static inline void branch(void) {
     else fprintf(out,"if (left %s right) {\n",comparison_op[nesting-1]);
 }
 #endif
+#ifndef VOILES_BODY_SCOPE
 static inline void alternative(void) {
     if(!take("else")) {
         if(rust || at("}")) error("條件分支缺少返回值");
@@ -1304,5 +1343,6 @@ static inline void alternative(void) {
     }
     fputs("} else {\n",out);
 }
+#endif
 static inline void close_block(void) { fputs("}\n",out); }
 #include "native_statements.h"

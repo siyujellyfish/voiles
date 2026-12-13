@@ -1,0 +1,75 @@
+import host
+
+fn block()->int{
+    var depth:int = 0
+    while(depth >= 0){
+        const symbol:int = host.look_step("symbol")
+        if(symbol == 0){return -1}
+        if(symbol == 123){depth = depth + 1}
+        if(symbol == 125){
+            if(depth == 0){return -2}
+            depth = depth - 1
+            if(depth == 0){return 0}
+        }
+    }
+    return -1
+}
+
+fn continuation()->int{
+    var status:int = block()
+    while(status == 0 and host.look_take("else") != 0){status = block()}
+    if(status == 0 and host.look_take("except") != 0){status = block()}
+    if(status != 0){return status}
+    if(host.at("}") != 0){return 0}
+    return 1
+}
+
+fn inspect()->int{
+    var depth:int = 0
+    while(host.look_fact("end") == 0){
+        if(depth == 0 and host.at("}") != 0){return 0}
+        if(depth == 0 and (host.at("if") != 0 or host.at("try") != 0 or host.at("with") != 0 or host.at("while") != 0 or host.at("for") != 0)){
+            return host.look_step("control")
+        }
+        if(depth == 0 and (host.look_take("var") != 0 or host.look_take("const") != 0)){
+            if(host.look_step("word") + host.look_take(":") != 0 and (host.at("bool") != 0 or host.at("list") != 0 or host.at("dict") != 0 or host.at("Optional") != 0)){
+                return host.look_step("typed")
+            }
+        }else{
+            const symbol:int = host.look_step("symbol")
+            if(symbol == 123){depth = depth + 1}
+            if(symbol == 125){depth = depth - 1}
+        }
+    }
+    return 0
+}
+
+fn write()->int{
+    if(host.at("=") != 0 and host.at("==") == 0){return 1}
+    return 0
+}
+
+fn statement()->int{
+    if(host.look_fact("rust") != 0){return 0}
+    if(host.look_fact("standard") != 0 or host.look_fact("delayed") != 0 or host.look_fact("none") != 0){return 1}
+    if(host.at("match") != 0 or host.at("if") != 0 or host.at("try") != 0 or host.at("with") != 0){return continuation()}
+    if(host.look_fact("optional") != 0 or host.look_fact("binding") != 0 or host.look_fact("collection") != 0){return 1}
+    if(host.at("for") != 0 or host.at("while") != 0){return 1}
+    const imported:int = host.look_fact("imported")
+    const local:int = host.look_fact("local")
+    if(imported == 0 and local == 0){return 0}
+    var found:int = host.look_step("advance")
+    if(host.at("[") != 0 or write() != 0){found = 1}
+    if(imported != 0 and found != 0){return -3}
+    if(local == 0){return 0}
+    if(host.look_fact("record") != 0 and host.look_take(".") != 0){
+        return host.look_step("field") + write()
+    }
+    return found
+}
+
+fn main()->int{
+    if(host.look_fact("block") != 0){return block()}
+    if(host.look_fact("inspect") != 0){return inspect()}
+    return statement()
+}

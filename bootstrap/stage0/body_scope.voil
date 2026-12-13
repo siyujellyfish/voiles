@@ -1,0 +1,93 @@
+import host
+
+fn signature()->int{
+    var status:int = host.scope_step("results")
+    if(host.scope_fact("bool") != 0 or host.scope_fact("decimal") != 0 or host.scope_fact("none") != 0){
+        return status + host.scope_step("typed")
+    }
+    if(host.scope_fact("optional") != 0 or host.scope_fact("collection") != 0 or host.scope_fact("flags") != 0){
+        return status + host.scope_step("typed")
+    }
+    return status + host.scope_step("plain")
+}
+
+fn enter()->int{
+    var status:int = host.scope_step("clear")
+    if(host.scope_fact("limit") != 0){return -1}
+    const outer:int = host.scope_fact("depth")
+    const single:int = host.scope_fact("single")
+    if(outer == 0 and host.scope_fact("public") != 0 and single == 0){
+        status = status + signature()
+    }
+    status = status + host.scope_step("push")
+    if(host.scope_fact("continuation") == 0){status = status + host.expect("{")}
+    status = status + host.scope_step("reset")
+    if(single != 0){
+        status = status + host.scope_step("space")
+        if(host.at("}") != 0){return -6}
+    }
+    else if(outer == 0 and host.scope_fact("public") != 0){status = status + host.scope_step("inspect")}
+    if(host.scope_fact("element") != 0){status = status + host.scope_step("list")}
+    return status
+}
+
+fn leave()->int{
+    if(host.scope_fact("depth") == 0){return -2}
+    var status:int = host.scope_step("pop")
+    if(host.scope_fact("loop") == 0){status = status + host.scope_step("aliases")}
+    if(host.scope_fact("implicit") == 0){status = status + host.expect("}")}
+    else if(host.at("}") == 0){return -3}
+    if(host.scope_fact("single") != 0 and host.scope_fact("depth") == 0 and host.scope_fact("returned") == 0){
+        return -4
+    }
+    return status
+}
+
+fn returned()->int{
+    var status:int = 0
+    if(host.scope_fact("depth") == 1){status = host.scope_step("returned")}
+    status = status + host.scope_step("site") + host.scope_step("return_site")
+    status = status + host.expect("return") + host.scope_step("return_value")
+    if(host.scope_fact("rust") != 0){status = status + host.scope_write("Ok(")}
+    return status
+}
+
+fn condition()->int{
+    var status:int = host.expect("if") + host.scope_step("space")
+    if(host.scope_fact("single") != 0 and host.at("(") == 0){return -5}
+    return status + host.expect("(") + host.scope_step("condition")
+}
+
+fn branch()->int{
+    var status:int = host.scope_step("site") + host.scope_step("if_site")
+    if(host.scope_fact("single") != 0 and host.at("}") != 0){
+        status = status + host.scope_step("space")
+        return -7
+    }
+    status = status + condition()
+    if(status != 0){return status}
+    if(host.scope_fact("rust") != 0){return host.scope_write("if ")}
+    return 0
+}
+
+fn alternative()->int{
+    var status:int = 0
+    if(host.scope_take("else") == 0){
+        if(host.scope_fact("rust") != 0 or host.at("}") != 0){return -8}
+        status = host.scope_step("continue")
+    }
+    return status + host.scope_write("} else {\n")
+}
+
+fn main()->int{
+    if(host.scope_fact("enter") != 0){return enter()}
+    if(host.scope_fact("leave") != 0){return leave()}
+    if(host.scope_fact("return") != 0){return returned()}
+    if(host.scope_fact("finish") != 0){
+        if(host.scope_fact("rust") != 0){return host.scope_write(")\n")}
+        return host.scope_write("return result;\n")
+    }
+    if(host.scope_fact("condition") != 0){return condition()}
+    if(host.scope_fact("branch") != 0){return branch()}
+    return alternative()
+}
