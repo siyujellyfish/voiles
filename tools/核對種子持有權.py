@@ -60,6 +60,23 @@ cases = [
     ('var v:Optional[int]=42\nvar xs:list[Optional[int]]=[v.move()]\nreturn 0', False),
 ]
 
+
+# 初始化提交須精確移除第一個相符的待初始化項目，不影響其餘宣告。
+for body, valid in [
+    ('var a:int\nvar b:int\nvar c:int\nb=20\nc=2\na=20\nreturn a+b+c', True),
+    ('var a:int\nvar b:int\nvar c:int\nb=20\nc=2\nreturn a+b+c', False),
+    ('var a:int\nvar b:int\nif(true){a=40\nb=2}else{b=2\na=40}\nreturn a+b', True),
+    ('var a:int\nvar b:int\nif(true){a=40\nb=2}else{b=2}\nreturn a+b', False),
+]:
+    cases.append((body, valid))
+
+pending = "".join(f"var p{i}:int\n" for i in range(65))
+assignments = "".join(f"p{i}=42\n" for i in reversed(range(65)))
+cases.extend([
+    (pending + assignments + "return p0", True),
+    (pending + assignments.removesuffix("p0=42\n") + "return p0", False),
+])
+
 # 同一型別同時經過函式簽章預掃描與區域宣告。
 for element in ('int', 'bool', 'list[int]', 'Optional[int]', 'Optional[int,bool]',
                 'Optional[str]', 'Optional[int,str]', 'Optional[bool,str]',
