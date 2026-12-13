@@ -477,7 +477,11 @@ static void emit_standard(Span);
 static void standard_text_argument(void);
 #include "text_input.h"
 #include "containers.h"
+#ifdef VOILES_METHOD_DISPATCH
+static void read_record_scalar(SeedRecord *,size_t,const char *);
+#else
 static void method_call(SeedRecord *,size_t,Span,int);
+#endif
 static inline void local_value(Span n) {
     require_initialized(n);
     if(optional_int_name(n)) {
@@ -505,6 +509,9 @@ static inline void local_value(Span n) {
         if(same(locals.items[i],n)) {
             SeedRecord *r=record_type(local_record_type(locals.items[i]));
             if(r) {
+#ifdef VOILES_METHOD_DISPATCH
+                read_record_scalar(r,i,"int");
+#else
                 require_live_record(locals.items[i]); expect(".");
                 require_complete(locals.items[i]);
                 Span field=name();
@@ -518,6 +525,7 @@ static inline void local_value(Span n) {
                     if(!is(type,"int")) error("欄位需要整數");
                     fprintf(out,"local_%zu.f%zu",i,slot);
                 }
+#endif
                 return;
             }
             if(rust) { fputs("v_",out); write_span(n); }
