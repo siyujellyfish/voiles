@@ -48,3 +48,13 @@ verify(Path(sys.argv[1]).resolve(strict=True), [
     ('fn main()->int{ var n:int = 0\nwhile(n != 2){ const t:str = t"{n}"\n'
      'n = t.to_int()+1 }\nreturn n }',2),
 ])
+
+
+# 一般名稱與緊鄰引號的格式前綴必須區分；同一矩陣驗證 Rust 及免 Rust CLI。
+for prefix in ('f', 't'):
+    verify(Path(sys.argv[1]).resolve(strict=True), [
+        (f'fn main()->int{{var {prefix}:str="*"\n'
+         f'const a:str={prefix}.borrow()\nreturn a[0][0]}}', 42),
+        (f'fn main()->int{{var {prefix}:str="*"\n'
+         f'const a:str={prefix}.move()\nreturn a[0][0]}}', 42),
+    ])
