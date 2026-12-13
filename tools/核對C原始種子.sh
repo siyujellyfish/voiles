@@ -423,6 +423,9 @@ done
 
 # 由真正的入口載入同層模組，執行時只提供輸入檔。
 entry=$root/bootstrap/lexer/main.voil
+# 種子是從隔離複本建置。改用另一個來源根目錄，交付的詞法器仍須逐位元組相同。
+(cd "$root" && env -i PATH="$work/bin" "$work/seed/compiler" build bootstrap/lexer/main.voil -o "$work/relocated-lexer")
+cmp "$work/seed/lexer" "$work/relocated-lexer"
 for driver in "$work/standalone-parser" "$work/seed/compiler"; do
     env -i PATH="$work/bin" "$driver" emit-c "$entry" > "$driver.entry.c"
 done
