@@ -488,3 +488,5 @@ S6-169-D1-A 整合 HEAD d7729e4 全部必要 CI 已通過，合併至 e92258c。
  decimal_expression.voil 使用獨立 FractionProbe 分段巡覽整數前綴並確認小數點後有數字，保留不提交來源游標。diagnostic.voil 新增寬鬆／嚴格字串模式 3/4，移植 scan_quoted_end、string_literal 驗證及 record default_value 的三處 C 巡覽；共用停在結尾引號的 scan_quoted_body，呼叫端維持原結尾消耗、換行恢復、跳脫及診斷游標。每段最多 2048 事件，保留初代 C 備援、原產碼問號跳脫及既有精簡記號界線。直接宿主新增 decimal_expression 真實生成單元，測試 16385 位小數前綴與字串、跨段跳脫、CRLF、檔尾及完整 C 字串產碼。嚴格錯誤沿用既有回歸，新增專門拒絕矩陣仍待補；其他來源與精簡記號掃描未結案。最新 CI 尚待驗收。
 
 S6-169-D1-C/D2-A 原 HEAD 223eb70 全部 CI 已通過，納入 #1114 最新整合 HEAD a432aec，重新驗證。
+
+S6-169-D1-B 整合 HEAD a432aec 全部必要 CI 已通過，合併至 84b81be。S6-169-D1-C/D2-A 整合 HEAD b0f4243 全部 CI 已通過，納入正式 S6-169-D1-B 主線重新驗證。
