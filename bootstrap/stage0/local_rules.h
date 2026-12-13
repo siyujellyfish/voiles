@@ -4,7 +4,7 @@ static int64_t local_fact(void *context,const char *op,const char *key) {
     LocalQuery *q=context;
     Span n=q->name;
     if(!strcmp(op,"next_pending")) {
-        if(q->index>=q->input->count || (q->kind==COMPLETE_INIT && q->index==q->limit)) return 0;
+        if(q->index>=q->input->count || q->index==q->limit) return 0;
         q->name=q->input->items[q->index++];
         return 1;
     }
@@ -13,6 +13,7 @@ static int64_t local_fact(void *context,const char *op,const char *key) {
     if(strcmp(op,"local_fact")) abort();
     if(!strcmp(key,"lookup")) return 0;
     if(!strcmp(key,"complete")) return q->kind==COMPLETE_INIT;
+    if(!strcmp(key,"copy")) return q->kind==COPY_PENDING;
     if(!strcmp(key,"matches_pending")) return same(n,q->target);
     if(!strcmp(key,"remove_pending")) {
         q->output->items[q->index-1]=q->output->items[--q->output->count];
@@ -46,15 +47,20 @@ static int64_t local_fact(void *context,const char *op,const char *key) {
     abort();
 }
 static int local_rule(LocalQuery q) {
-    if(q.kind==COMPLETE_INIT) {
-        while(q.index<q.input->count) {
+    if(q.kind==COMPLETE_INIT || q.kind==COPY_PENDING || q.kind==JOIN_PATHS || q.kind==LEAVE_SCOPE) {
+        /* 即使入口為空也執行一次，讓已退出的目前路徑清除義務。
+           後續區段不能再次清除，也不能重新開始已退出的另一臂。 */
+        do {
             size_t remaining=q.input->count-q.index;
             q.limit=q.index+(remaining>8192 ? 8192 : remaining);
             SeedMachine machine={.host=local_fact,.context=&q};
             int64_t result=voiles_local_rules_entry(&machine);
-            if(result==1) return 0;
-            if(result!=0 || q.index!=q.limit) abort();
-        }
+            if(q.kind==COMPLETE_INIT && result==1) return 0;
+            if(result!=0) abort();
+            if(q.other_exits) return 0;
+            if(q.index!=q.limit) abort();
+            q.current_exits=0;
+        } while(q.index<q.input->count);
         return 0;
     }
     SeedMachine machine={.host=local_fact,.context=&q};
@@ -62,6 +68,10 @@ static int local_rule(LocalQuery q) {
 }
 #else
 static int local_rule(LocalQuery q) {
+    if(q.kind==COPY_PENDING) {
+        for(size_t i=0;i<q.input->count;i++) append(q.output,q.input->items[i]);
+        return 0;
+    }
     if(q.kind==COMPLETE_INIT) {
         for(size_t i=0;i<q.input->count;i++) if(same(q.input->items[i],q.target)) {
             q.output->items[i]=q.output->items[--q.output->count];
@@ -98,6 +108,13 @@ static int local_rule(LocalQuery q) {
            !declaration_in(&borrowed_nodes,locals.items[q.index]);
 }
 #endif
+
+/* 保留快照的原始順序；快照與目前狀態使用各自的儲存空間。 */
+static Names copy_pending(void) {
+    Names copy={0};
+    if(local_rule((LocalQuery){.kind=COPY_PENDING,.input=&uninitialized,.output=&copy})) abort();
+    return copy;
+}
 
 /* 分支合併取聯集，離開作用域時只保留入口即存在且仍未初始化的宣告。 */
 static void join_pending(Names *output,const Names *other,int other_exits,int current_exits) {
