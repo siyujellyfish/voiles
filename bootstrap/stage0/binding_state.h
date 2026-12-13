@@ -24,20 +24,20 @@ typedef struct {
 static int64_t binding_fact(void *context,const char *op,const char *key) {
     BindingSearch *q=context;
     if(strcmp(op,"local_fact")) abort();
+    /* 每次僅前進一個候選，合併游標及比對的宿主往返。
+       0=段末，1=未匹配，2=匹配；是否接受仍由 voil 決定。 */
+    if(!strcmp(key,"next_match")) {
+        if(q->kind!=BY_FIRST_NAME) abort();
+        if(q->next==q->floor) return 0;
+        Span candidate=q->reader(q->data,q->next++);
+        int matched=q->identity ? candidate.p==q->target.p : same(candidate,q->target);
+        return matched ? 2 : 1;
+    }
     if(!strcmp(key,"lookup")) return q->kind;
     if(!strcmp(key,"previous")) {
         if(q->next==q->floor) return 0;
         --q->next;
         return 1;
-    }
-    if(!strcmp(key,"following")) {
-        if(q->next==q->floor) return 0;
-        ++q->next;
-        return 1;
-    }
-    if(!strcmp(key,"first_match")) {
-        Span candidate=q->reader(q->data,q->next-1);
-        return q->identity ? candidate.p==q->target.p : same(candidate,q->target);
     }
     if(!strcmp(key,"first_allowed")) return !q->filter || q->filter(q->next-1,q->filter_context);
     if(!strcmp(key,"spelling")) return same(q->table->items[q->next],q->target);
