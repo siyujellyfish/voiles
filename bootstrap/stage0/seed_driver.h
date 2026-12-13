@@ -47,11 +47,10 @@ static int64_t digit_export_host(void *context,const char *op,const char *key) {
     DigitExport *f=context;
     if(!strcmp(op,"digit_select")) {
         *f=(DigitExport){.name={key,strlen(key)}};
-        for(size_t i=0;i<unary_functions.count;i++) {
-            if(!same(unary_functions.items[i],f->name)) continue;
+        size_t i=first_name_index(&unary_functions,f->name);
+        if(i!=SIZE_MAX) {
             f->found=1;
             f->record=record_type(parameter_types.items[i]);
-            break;
         }
         return 0;
     }
@@ -186,12 +185,11 @@ static int64_t prototype_host(void *context,const char *op,const char *key) {
     if(!strcmp(key,"signature")) return f->signature!=NULL;
     if(!strcmp(key,"decimal")) return contains(&decimal_functions,f->name);
     if(!strcmp(key,"unary")) {
-        for(size_t j=0;j<unary_functions.count;j++) if(same(unary_functions.items[j],f->name)) {
-            f->parameter=parameter_types.items[j];
-            f->record=record_type(f->parameter);
-            return 1;
-        }
-        return 0;
+        size_t j=first_name_index(&unary_functions,f->name);
+        if(j==SIZE_MAX) return 0;
+        f->parameter=parameter_types.items[j];
+        f->record=record_type(f->parameter);
+        return 1;
     }
     if(!strcmp(key,"list")) return is(f->parameter,"list[int]");
     if(!strcmp(key,"string")) return is(f->parameter,"str");
