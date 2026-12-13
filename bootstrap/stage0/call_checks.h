@@ -114,12 +114,11 @@ static void verify_calls(void) {
     for(size_t i=0;i<count;i++) g.nodes[i].incoming=SIZE_MAX;
     for(size_t i=0;i<call_checks.count;i++) {
         CallCheck *c=&call_checks.items[i];
-        c->callee=SIZE_MAX;
-        for(size_t j=0;j<count;j++) if(same(functions.items[j],c->target)) {
-            c->callee=j;
+        size_t j=first_name_prefix(&functions,c->target,count);
+        c->callee=j;
+        if(j!=SIZE_MAX) {
             c->next=g.nodes[j].incoming;
             g.nodes[j].incoming=i;
-            break;
         }
     }
     int failure=check_graph(&g);

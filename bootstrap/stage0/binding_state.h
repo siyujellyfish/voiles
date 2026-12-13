@@ -5,6 +5,7 @@ static struct { NodeChange *items; size_t count, capacity; } node_changes;
 /* 名稱取最近的可見宣告。型別、借用及移交依原宣告位置比對，避免槽位重用。 */
 enum LookupKind { BY_NAME=1, BY_DECLARATION, BY_CHANGE, BY_FIRST_NAME };
 typedef int (*NameFilter)(size_t,void *);
+typedef Span (*NameReader)(const void *,size_t);
 #ifdef VOILES_LOCAL_RULES
 #include "seed_runtime.h"
 extern int64_t voiles_local_rules_entry(SeedMachine *);
@@ -15,6 +16,8 @@ typedef struct {
     enum LookupKind kind;
     NameFilter filter;
     void *filter_context;
+    NameReader reader;
+    const void *data;
 } BindingSearch;
 
 static int64_t binding_fact(void *context,const char *op,const char *key) {
@@ -31,7 +34,7 @@ static int64_t binding_fact(void *context,const char *op,const char *key) {
         ++q->next;
         return 1;
     }
-    if(!strcmp(key,"first_spelling")) return same(q->table->items[q->next-1],q->target);
+    if(!strcmp(key,"first_spelling")) return same(q->reader(q->data,q->next-1),q->target);
     if(!strcmp(key,"first_allowed")) return !q->filter || q->filter(q->next-1,q->filter_context);
     if(!strcmp(key,"spelling")) return same(q->table->items[q->next],q->target);
     if(!strcmp(key,"declaration")) return q->table->items[q->next].p==q->target.p;
@@ -58,10 +61,10 @@ static size_t binding_index(const Names *table,Span target,size_t limit,enum Loo
     return SIZE_MAX;
 }
 /* 工廠及匯入表沿用第一個相符名稱，而非區域宣告的最近名稱。 */
-static size_t first_name_filtered(const Names *table,Span target,size_t limit,NameFilter filter,void *context) {
-    if(limit>table->count) abort();
+static size_t first_name_scan(size_t limit,Span target,NameReader reader,const void *data,NameFilter filter,void *context) {
 #ifdef VOILES_LOCAL_RULES
-    BindingSearch q={.table=table,.target=target,.kind=BY_FIRST_NAME,.filter=filter,.filter_context=context};
+    BindingSearch q={.target=target,.kind=BY_FIRST_NAME,.filter=filter,.filter_context=context,
+                     .reader=reader,.data=data};
     while(q.next<limit) {
         size_t remaining=limit-q.next;
         q.floor=q.next+(remaining>8192 ? 8192 : remaining);
@@ -72,9 +75,16 @@ static size_t first_name_filtered(const Names *table,Span target,size_t limit,Na
     }
 #else
     for(size_t i=0;i<limit;i++)
-        if(same(table->items[i],target) && (!filter || filter(i,context))) return i;
+        if(same(reader(data,i),target) && (!filter || filter(i,context))) return i;
 #endif
     return SIZE_MAX;
+}
+static Span names_reader(const void *data,size_t i) {
+    return ((const Names *)data)->items[i];
+}
+static size_t first_name_filtered(const Names *table,Span target,size_t limit,NameFilter filter,void *context) {
+    if(limit>table->count) abort();
+    return first_name_scan(limit,target,names_reader,table,filter,context);
 }
 static inline size_t first_name_index(const Names *table,Span target) {
     return first_name_filtered(table,target,table->count,NULL,NULL);

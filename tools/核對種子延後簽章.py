@@ -142,3 +142,11 @@ with tempfile.TemporaryDirectory() as directory:
                       'fn main()->int{return 42}'), True)
     verify_signature(('fn f(n:int)->int{if(n==0){return 42}else{return g(n-n)}}',
                       'fn g(n:int)->int{return f(n)}', 'fn main()->int{return f(1)}'), True)
+
+
+    # 多個預掃描簽章，依不同宣告位置查詢並保持具名參數對應。
+    headers = tuple(f'fn helper{i}(n:int)->int{{return n}}' for i in range(65))
+    verify_signature(('fn main()->int{return helper64(n=40)+helper0(2)}',) + headers, True)
+    verify_signature(headers + ('fn main()->int{return helper64(n=40)+helper0(2)}',), True)
+    verify_signature(headers + ('fn main()->int{return helper64(other=42)}',), False)
+    verify_signature(headers + ('fn main()->int{return helper65(42)}',), False)
