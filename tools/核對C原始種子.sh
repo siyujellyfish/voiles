@@ -580,6 +580,28 @@ cmp "$work/pending-original.out" "$work/pending-rebuilt.out"
 "$work/pending-rebuilt" --benchmark-membership > "$work/membership-rebuilt.out"
 cmp "$work/membership-original.out" "$work/membership-rebuilt.out"
 
+# 兩個直接宿主連結同一數字核心；只切換整數語意單元。
+"$work/seed/compiler" emit-c "$src/integer_values.voil" > "$work/integer-values-probe.c"
+env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror \
+    -Dvoiles_seed_entry=voiles_integer_values_entry -I"$src" -c "$work/integer-values-probe.c" -o "$work/integer-values-probe.o"
+env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror -DVOILES_SEED_DIGITS -I"$src" \
+    "$root/tools/核對種子整數掃描.c" "$work/digits.c" -o "$work/integer-original"
+env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror -DVOILES_SEED_DIGITS -DVOILES_INTEGER_VALUES -I"$src" \
+    "$root/tools/核對種子整數掃描.c" "$work/digits.c" "$work/integer-values-probe.o" -o "$work/integer-rebuilt"
+"$work/integer-original" > "$work/integer-original.out"
+"$work/integer-rebuilt" > "$work/integer-rebuilt.out"
+cmp "$work/integer-original.out" "$work/integer-rebuilt.out"
+for invalid in missing overflow minimum-overflow seed-leading seed-overflow boundary-missing; do
+    for implementation in original rebuilt; do
+        status=0
+        "$work/integer-$implementation" "$invalid" > "$work/integer-$implementation.out" 2> "$work/integer-$implementation.err" || status=$?
+        test "$status" -eq 1
+        test ! -s "$work/integer-$implementation.out"
+        test -s "$work/integer-$implementation.err"
+    done
+    cmp "$work/integer-original.err" "$work/integer-rebuilt.err"
+done
+
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子十進位常值.py" "$work/standalone-parser" "$work/seed/compiler" "$work/seed/lexer"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子模組格式.py" "$work/standalone-parser" "$work/seed/compiler"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子控制流程.py" "$work/standalone-parser" "$work/seed/compiler" "$work/seed/lexer"
