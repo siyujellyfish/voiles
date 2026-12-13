@@ -300,7 +300,7 @@ cases.extend([
 ])
 
 # 分支失效掃描依宣告身分與來源順序，互不相關的持有者不應互相污染。
-two_views = 'var left_owner:str="*"\nvar t:str="*"\nconst a:str=left_owner.borrow()\nconst b:str=right_owner.borrow()\n'
+two_views = 'var left_owner:str="*"\nvar right_owner:str="*"\nconst a:str=left_owner.borrow()\nconst b:str=right_owner.borrow()\n'
 for body, valid in [
     ('if(false){left_owner="x"}\nreturn b[0][0]', True),
     ('if(false){right_owner="x"}\nreturn a[0][0]', True),
@@ -308,7 +308,7 @@ for body, valid in [
     ('if(false){right_owner="x"}\nreturn b[0][0]', False),
     ('if(false){left_owner="x"}else{right_owner="x"}\nreturn a[0][0]', False),
     ('if(false){left_owner="x"}else{right_owner="x"}\nreturn b[0][0]', False),
-    ('if(false){left_owner="x"\nt="x"\nreturn 0}\nreturn a[0][0]+b[0][0]-42', True),
+    ('if(false){left_owner="x"\nright_owner="x"\nreturn 0}\nreturn a[0][0]+b[0][0]-42', True),
     ('if(false){if(true){left_owner="x"}else{left_owner="y"}}\nreturn b[0][0]', True),
     ('if(false){if(true){left_owner="x"}else{left_owner="y"}}\nreturn a[0][0]', False),
 ]:
