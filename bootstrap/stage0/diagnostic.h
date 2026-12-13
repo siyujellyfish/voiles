@@ -25,6 +25,7 @@ static int64_t diagnostic_fact(void *context,const char *op,const char *fact) {
     const DiagnosticQuery *query=context;
     const DiagnosticSite *d=&query->site;
     if(strcmp(op,"diagnostic_fact")) abort();
+    if(!strcmp(fact,"delimiter_mode")) return 0;
     if(!strcmp(fact,"query_flow")) return query->query_flow;
     if(!strcmp(fact,"field")) return d->field_error!=NULL;
     if(!strcmp(fact,"other")) return d->role==VALUE_OTHER;

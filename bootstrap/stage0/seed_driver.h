@@ -436,45 +436,140 @@ static enum SeedMode seed_mode(int argc,char **argv) {
 
 /* 字串錯誤在換行處恢復；開括號到檔尾才可判定缺少配對。
    兩份跨度各自有序，合併時只往前計算行列，避免每筆從檔首重掃。 */
-static void check_single_delimiters(void) {
-    Names open={0}, errors={0};
+typedef struct {
+    Names open, errors;
+    const char *previous, *site;
+    Span item;
+    FILE *stream;
+    size_t line, column, i, j, budget;
+    int mode, done, trivia_error;
+} DelimiterScan;
+
+static void delimiter_report(DelimiterScan *q,const char *reason) {
+    size_t rows,bytes;
+    voiles_position(q->previous,q->item.p,&rows,&bytes);
+    q->column=rows==1 ? q->column+bytes-1 : bytes;
+    q->line+=rows-1;
+    q->previous=q->item.p;
+    fprintf(q->stream,"%s:%zu:%zu: 語法錯誤: %s\n",file,q->line,q->column,reason);
+}
+static int delimiter_comment(Span item) {
+    return item.n>=3 && !memcmp(item.p,"\"\"\"",3);
+}
+
+#ifdef VOILES_DIAGNOSTIC
+static int64_t delimiter_host(void *context,const char *op,const char *key) {
+    DelimiterScan *q=context;
+    if(strcmp(op,"diagnostic_fact")) abort();
+    if(!strcmp(key,"delimiter_mode")) return q->mode;
+    if(q->mode==1) {
+        if(!strcmp(key,"scan_next")) {
+            if(q->done || !q->budget) return 0;
+            --q->budget;
+            q->trivia_error=scan_source_trivia()<0;
+            q->site=cursor;
+            if(q->trivia_error) { q->done=1; return 1; }
+            if(!*cursor) { q->done=1; return 0; }
+            return 1;
+        }
+        if(!strcmp(key,"trivia_error")) return q->trivia_error;
+        if(!strcmp(key,"quote")) return *q->site=='"';
+        if(!strcmp(key,"scan_quote")) { ++cursor; return scan_quoted_end(1); }
+        if(!strcmp(key,"scan_symbol")) return scan_seed_symbol(NULL);
+        if(!strcmp(key,"has_open")) return q->open.count!=0;
+        if(!strcmp(key,"add_open")) append(&q->open,(Span){q->site,1});
+        else if(!strcmp(key,"pop_open")) {
+            if(!q->open.count) abort();
+            --q->open.count;
+        } else if(!strcmp(key,"add_error")) {
+            size_t length=q->trivia_error ? strlen(q->site) : (size_t)(cursor-q->site);
+            append(&q->errors,(Span){q->site,length});
+        } else abort();
+        return 0;
+    }
+    if(q->mode!=2) abort();
+    if(!strcmp(key,"merge_next")) {
+        if(!q->budget || (q->i==q->open.count && q->j==q->errors.count)) return 0;
+        --q->budget;
+        return 1;
+    }
+    if(!strcmp(key,"has_error")) return q->j<q->errors.count;
+    if(!strcmp(key,"has_left")) return q->i<q->open.count;
+    if(!strcmp(key,"left_first")) {
+        if(q->i>=q->open.count || q->j>=q->errors.count) abort();
+        return q->open.items[q->i].p<q->errors.items[q->j].p;
+    }
+    if(!strcmp(key,"select_left")) {
+        if(q->i>=q->open.count) abort();
+        q->item=q->open.items[q->i++];
+    } else if(!strcmp(key,"select_error")) {
+        if(q->j>=q->errors.count) abort();
+        q->item=q->errors.items[q->j++];
+    } else if(!strcmp(key,"right_brace")) return *q->item.p=='}';
+    else if(!strcmp(key,"comment")) return delimiter_comment(q->item);
+    else if(!strcmp(key,"report_open")) delimiter_report(q,"區塊左大括號缺少右大括號");
+    else if(!strcmp(key,"report_close")) delimiter_report(q,"不成對的區塊右大括號");
+    else if(!strcmp(key,"report_comment")) delimiter_report(q,"多行註解缺少結束標記");
+    else if(!strcmp(key,"report_quote")) delimiter_report(q,"字串缺少結束雙引號");
+    else abort();
+    return 0;
+}
+static void scan_delimiter_events(DelimiterScan *q) {
+    q->mode=1;
+    while(!q->done) {
+        const char *before=cursor;
+        q->budget=2048;
+        SeedMachine machine={.context=q,.host=delimiter_host};
+        if(voiles_diagnostic_entry(&machine) || (!q->done && (q->budget || cursor<=before))) abort();
+    }
+    q->mode=2;
+    while(q->i<q->open.count || q->j<q->errors.count) {
+        size_t i=q->i,j=q->j;
+        q->budget=2048;
+        SeedMachine machine={.context=q,.host=delimiter_host};
+        if(voiles_diagnostic_entry(&machine) || (i==q->i && j==q->j)) abort();
+        if((q->i<q->open.count || q->j<q->errors.count) && q->budget) abort();
+    }
+}
+#else
+static void scan_delimiter_events(DelimiterScan *q) {
     for(;;) {
         if(scan_source_trivia()<0) {
-            append(&errors,(Span){cursor,strlen(cursor)});
+            append(&q->errors,(Span){cursor,strlen(cursor)});
             break;
         }
         if(!*cursor) break;
         const char *site=cursor;
         if(*site=='"') {
             ++cursor;
-            if(!scan_quoted_end(1)) append(&errors,(Span){site,(size_t)(cursor-site)});
+            if(!scan_quoted_end(1)) append(&q->errors,(Span){site,(size_t)(cursor-site)});
             continue;
         }
         int symbol=scan_seed_symbol(NULL);
-        if(symbol=='{') append(&open,(Span){site,1});
+        if(symbol=='{') append(&q->open,(Span){site,1});
         else if(symbol=='}') {
-            if(open.count) --open.count;
-            else append(&errors,(Span){site,1});
+            if(q->open.count) --q->open.count;
+            else append(&q->errors,(Span){site,1});
         }
     }
-    const char *previous=source;
-    size_t line=1,column=1,i=0,j=0;
-    while(i<open.count || j<errors.count) {
-        int left=j==errors.count || (i<open.count && open.items[i].p<errors.items[j].p);
-        Span item=left ? open.items[i++] : errors.items[j++];
-        const char *reason=left ? "區塊左大括號缺少右大括號" :
-            *item.p=='}' ? "不成對的區塊右大括號" :
-            item.n>=3 && !memcmp(item.p,"\"\"\"",3) ? "多行註解缺少結束標記" : "字串缺少結束雙引號";
-        size_t rows,bytes;
-        voiles_position(previous,item.p,&rows,&bytes);
-        column=rows==1 ? column+bytes-1 : bytes;
-        line+=rows-1;
-        previous=item.p;
-        fprintf(stderr,"%s:%zu:%zu: 語法錯誤: %s\n",file,line,column,reason);
+    while(q->i<q->open.count || q->j<q->errors.count) {
+        int left=q->j==q->errors.count || (q->i<q->open.count && q->open.items[q->i].p<q->errors.items[q->j].p);
+        q->item=left ? q->open.items[q->i++] : q->errors.items[q->j++];
+        delimiter_report(q,left ? "區塊左大括號缺少右大括號" :
+            *q->item.p=='}' ? "不成對的區塊右大括號" :
+            delimiter_comment(q->item) ? "多行註解缺少結束標記" : "字串缺少結束雙引號");
     }
-    free(open.items);
-    free(errors.items);
-    if(i || j) exit(1);
+}
+#endif
+static size_t collect_single_delimiters(FILE *stream) {
+    DelimiterScan q={.previous=source,.stream=stream,.line=1,.column=1};
+    scan_delimiter_events(&q);
+    free(q.open.items);
+    free(q.errors.items);
+    return q.i+q.j;
+}
+static void check_single_delimiters(void) {
+    if(collect_single_delimiters(stderr)) exit(1);
     cursor=source;
 }
 
