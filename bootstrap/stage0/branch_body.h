@@ -5,7 +5,7 @@ typedef struct {
     int conditional, type;
     Span proof, present;
     const char *saved;
-    size_t previous_moves, expired, moves;
+    size_t expired, moves;
     Names *changes, remaining;
     BranchFrame branch;
 } BranchBody;
@@ -17,8 +17,7 @@ static int branch_body_fact(const BranchBody *f,const char *key) {
     if(!strcmp(key,"integer"))
         return !returned_record && !none_result && !seed_returns_bool && !decimal_result &&
                !text_result && !collection_result && !optional_result;
-    if(!strcmp(key,"text_moved")) return moved_text.count!=f->previous_moves;
-    if(!strcmp(key,"record_moved")) return moved_records.count!=scope_base[nesting-1].moves;
+    if(!strcmp(key,"restricted_move")) return restricted_moves!=scope_base[nesting-1].moves;
     abort();
 }
 
@@ -47,7 +46,6 @@ static int64_t branch_body_host(void *context,const char *op,const char *key) {
     else if(!strcmp(key,"prove")) prove_optional_return(b->optional,b->present,0);
     else if(!strcmp(key,"branches")) return parse_branches(b);
     else if(!strcmp(key,"enter")) {
-        f->previous_moves=moved_text.count;
         f->proof=optional_return_proof;
         f->present=optional_present_proof;
         f->type=optional_return_type;

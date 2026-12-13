@@ -46,7 +46,7 @@ fn main()->int{
     var exits:int = narrowed()
     if(exits < 0){return exits}
     if(exits == 0){exits = host.branch_body_step("sequence")}
-    if(host.branch_body_fact("text_moved") != 0 or host.branch_body_fact("record_moved") != 0){return -2}
+    if(host.branch_body_fact("restricted_move") != 0){return -2}
     status = status + host.branch_body_step("snapshot") + host.branch_body_step("leave")
     if(exits != 0){status = status + host.branch_body_step("exiting")}
     else{status = status + host.branch_body_step("continuing")}

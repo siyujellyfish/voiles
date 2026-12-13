@@ -6,7 +6,6 @@ typedef struct {
     IntegerMode mode;
     Span n;
     size_t slot;
-    SeedRecord *record;
     enum StandardResult standard;
 } IntegerFrame;
 
@@ -18,18 +17,12 @@ static int integer_fact(IntegerFrame *f,const char *key) {
     if(!strcmp(key,"rust")) return rust;
     if(!strcmp(key,"single")) return single_source_io;
     if(!strcmp(key,"allowed")) return local_allowed(DECLARE_INT,pending_local);
-    if(!strcmp(key,"optional")) return optional_int_name(n);
     if(!strcmp(key,"collection")) return collection_kind(n);
-    if(!strcmp(key,"text")) return text_name(n);
-    if(!strcmp(key,"decimal")) return decimal_name(n);
-    if(!strcmp(key,"local")) {
-        for(size_t i=locals.count;i>0;--i)
-            if(same(locals.items[i-1],n)) { f->slot=i-1; return 1; }
-        return 0;
-    }
-    if(!strcmp(key,"record")) {
-        f->record=record_type(local_record_type(locals.items[f->slot]));
-        return f->record!=NULL;
+    if(!strcmp(key,"local")) return visible_slot(n)!=SIZE_MAX;
+    if(!strcmp(key,"type")) {
+        f->slot=visible_slot(n);
+        if(f->slot==SIZE_MAX && imported_text_slot(n)!=SIZE_MAX) return SLOT_TEXT;
+        return slot_type(f->slot);
     }
     if(!strcmp(key,"imported")) return reading_imported_entry;
     if(!strcmp(key,"alias")) {
@@ -90,7 +83,7 @@ static int64_t integer_host(void *context,const char *op,const char *key) {
     else if(!strcmp(key,"pop")) fprintf(out,"SEED_CHECK(pop_number(local_%zu,SEED_SITE))",f->slot);
     else if(!strcmp(key,"byte")) text_byte(n);
     else if(!strcmp(key,"parse")) fprintf(out,"parse_int(local_%zu,SEED_SITE)",text_id(n));
-    else if(!strcmp(key,"record")) integer_record(f->record,f->slot);
+    else if(!strcmp(key,"record")) integer_record(record_type(local_record_type(locals.items[f->slot])),f->slot);
     else if(!strcmp(key,"write")) write_span(n);
     else if(!strcmp(key,"slot")) fprintf(out,"%zu",f->slot);
     else if(!strcmp(key,"name")) f->n=name();

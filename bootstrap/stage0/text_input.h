@@ -1,4 +1,4 @@
-static Names text_locals, moved_text;
+static Names text_locals;
 static int uses_text;
 static Names shared_text, aliases, owners, invalid_aliases;
 static size_t *last_alias_read;
@@ -6,7 +6,7 @@ static size_t parsed_calls;
 typedef enum { OWNER_EDIT, DIRECT_AWAIT } InvalidationReason;
 typedef struct { SourceSpan origin; InvalidationReason reason; } Invalidation;
 static Invalidation *invalidations;
-static void expire_text_alias(Span alias,InvalidationReason reason) {
+static void append_invalidation(Span alias,Invalidation cause) {
     size_t capacity=invalid_aliases.capacity;
     append(&invalid_aliases,alias);
     if(invalid_aliases.capacity!=capacity) {
@@ -14,7 +14,10 @@ static void expire_text_alias(Span alias,InvalidationReason reason) {
         if(!next) error("記憶體不足");
         invalidations=next;
     }
-    invalidations[invalid_aliases.count-1]=(Invalidation){diagnostic.origin,reason};
+    invalidations[invalid_aliases.count-1]=cause;
+}
+static void expire_text_alias(Span alias,InvalidationReason reason) {
+    append_invalidation(alias,(Invalidation){diagnostic.origin,reason});
 }
 
 static void report_expired_alias(size_t index,const char *reason) {
@@ -35,18 +38,15 @@ static int text_result;
 static inline void scalar_call(Span target,int boolean);
 static unsigned result_depth;
 
-static int declaration_in(const Names *names,Span n) {
-    for(size_t i=0;i<names->count;i++) if(names->items[i].p==n.p) return 1;
-    return 0;
-}
-
 static size_t owner_slot(size_t id) {
-    for(size_t i=0;i<aliases.count;i++)
-        if(aliases.items[i].p==locals.items[id].p) return local_index(owners.items[i]);
-    return id;
+    size_t alias=declaration_index(&aliases,locals.items[id]);
+    if(alias==SIZE_MAX) return id;
+    size_t owner=declaration_index(&locals,owners.items[alias]);
+    if(owner==SIZE_MAX) value_failure("借用來源已離開作用域");
+    return owner;
 }
 
-enum BorrowMode { INVALIDATE, SHARED_BORROW, MUTABLE_BORROW, AWAIT_BORROW, TRANSFER_TEXT, BORROW_SOURCE };
+enum BorrowMode { INVALIDATE, SHARED_BORROW, MUTABLE_BORROW, AWAIT_BORROW, TRANSFER_TEXT, BORROW_SOURCE, READ_TEXT, RESTORE_TEXT };
 #ifdef VOILES_BORROWS
 #include "seed_runtime.h"
 extern int64_t voiles_borrow_entry(SeedMachine *);
@@ -64,9 +64,11 @@ static int64_t borrow_operation(void *context,const char *op,const char *fact) {
         return 1;
     }
     if(!strcmp(op,"borrow_fact") && !strcmp(fact,"mode")) return visit->mode;
-    if(visit->mode==TRANSFER_TEXT || visit->mode==BORROW_SOURCE) {
+    if(visit->mode>=TRANSFER_TEXT) {
         if(strcmp(op,"borrow_fact")) abort();
         size_t id=visit->owner;
+        if(!strcmp(fact,"moved")) return node_moved(locals.items[id]);
+        if(!strcmp(fact,"expired")) return declaration_in(&invalid_aliases,locals.items[id]);
         if(!strcmp(fact,"alias")) return owner_slot(id)!=id;
         if(!strcmp(fact,"shared")) return id<shared_text.count;
         if(!strcmp(fact,"parameter")) return declaration_in(&parameters,locals.items[id]) ||
@@ -118,6 +120,11 @@ static int text_source(size_t id,enum BorrowMode mode,int exclusive) {
     SeedMachine machine={.context=&visit,.host=borrow_operation};
     return (int)voiles_borrow_entry(&machine);
 #else
+    if(mode==READ_TEXT) {
+        if(node_moved(locals.items[id])) return -1;
+        return declaration_in(&invalid_aliases,locals.items[id]) ? -2 : 0;
+    }
+    if(mode==RESTORE_TEXT) return node_moved(locals.items[id]);
     if(owner_slot(id)!=id) return -1;
     if(mode==BORROW_SOURCE) return exclusive && !writable_slot(id) ? -1 : 0;
     if(id<shared_text.count) return -1;
@@ -125,12 +132,16 @@ static int text_source(size_t id,enum BorrowMode mode,int exclusive) {
 #endif
 }
 
+static void restore_text(size_t id) {
+    if(text_source(id,RESTORE_TEXT,0)) record_node_state(locals.items[id],0);
+}
+
 static void transfer_text(size_t id) {
     int disposition=text_source(id,TRANSFER_TEXT,0);
     if(disposition<0) value_failure("不可移交借用或共享字串");
     if(disposition>0) append(&consuming,functions.items[functions.count-1]);
     invalidate_borrows(id);
-    append(&moved_text,locals.items[id]);
+    transfer_binding(locals.items[id]);
     fprintf(out,"take(&local_%zu)",id);
 }
 
@@ -144,12 +155,7 @@ static size_t imported_text_slot(Span alias) {
 }
 
 static int text_name(Span n) {
-    if(imported_text_slot(n)!=SIZE_MAX) return 1;
-    for(size_t i=0;i<locals.count;i++)
-        if(same(locals.items[i],n))
-            for(size_t j=0;j<text_locals.count;j++)
-                if(text_locals.items[j].p==locals.items[i].p) return 1;
-    return 0;
+    return imported_text_slot(n)!=SIZE_MAX || local_in(&text_locals,n);
 }
 
 static size_t text_id(Span n) {
@@ -160,12 +166,11 @@ static size_t text_id(Span n) {
         if(diagnostic.role==VALUE_REPLACE) statement_error(diagnostic,"靜態錯誤: 替換值需要字串");
         value_failure("需要字串");
     }
-    for(size_t i=0;i<moved_text.count;i++)
-        if(moved_text.items[i].p==locals.items[id].p) value_failure("字串已移交");
-    for(size_t i=0;i<invalid_aliases.count;i++)
-        if(invalid_aliases.items[i].p==locals.items[id].p) report_expired_alias(i,"借用已失效");
-    for(size_t i=0;i<aliases.count;i++)
-        if(aliases.items[i].p==locals.items[id].p) last_alias_read[i]=parsed_calls;
+    int state=text_source(id,READ_TEXT,0);
+    if(state==-1) value_failure("字串已移交");
+    if(state==-2) report_expired_alias(declaration_index(&invalid_aliases,locals.items[id]),"借用已失效");
+    size_t alias=declaration_index(&aliases,locals.items[id]);
+    if(alias!=SIZE_MAX) last_alias_read[alias]=parsed_calls;
     return owner_slot(id);
 }
 

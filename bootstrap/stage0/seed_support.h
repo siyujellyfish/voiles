@@ -20,7 +20,7 @@ static Names imported_symbols, imported_aliases;
 static size_t imported_text_count;
 static int reading_imported_entry;
 static unsigned nesting;
-static struct { size_t ints, vars, constants, moves, text_moves, expired, node_moves; } scope_base[192];
+static struct { size_t ints, vars, constants, moves, expired, node_moves; } scope_base[192];
 
 #ifdef VOILES_SOURCE_POSITION
 extern void voiles_position(const char *,const char *,size_t *,size_t *);
@@ -249,7 +249,7 @@ static void restore_pending(Names state) {
     free(uninitialized.items);
     uninitialized=state;
 }
-typedef enum { DECLARE_INT, DECLARE_COLLECTION, DECLARE_UNIQUE, WRITE_BOOL, PENDING_READ, JOIN_PATHS, LEAVE_SCOPE } LocalRule;
+typedef enum { DECLARE_INT, DECLARE_COLLECTION, DECLARE_UNIQUE, WRITE_BOOL, PENDING_READ, JOIN_PATHS, LEAVE_SCOPE, TYPE_OF_SLOT } LocalRule;
 typedef struct {
     LocalRule kind;
     Span name;
@@ -259,12 +259,15 @@ typedef struct {
     Names *output;
 } LocalQuery;
 static int local_rule(LocalQuery query);
+/* 正數沿用容器編號，0 是未找到，獨立的布林表由 bool_name 處理。 */
+enum { SLOT_INT=-1, SLOT_TEXT=-2, SLOT_DECIMAL=-3, SLOT_OPTIONAL=-4, SLOT_RECORD=-5 };
+static int slot_type(size_t id) {
+    if(id==SIZE_MAX) return 0;
+    return local_rule((LocalQuery){.kind=TYPE_OF_SLOT,.index=id,.name=locals.items[id]});
+}
+#include "binding_state.h"
 static int local_allowed(LocalRule kind,Span n) {
-    LocalQuery q={.kind=kind,.name=n,.index=SIZE_MAX};
-    for(size_t i=locals.count;i>0;i--) if(same(locals.items[i-1],n)) {
-        q.index=i-1;
-        break;
-    }
+    LocalQuery q={.kind=kind,.name=n,.index=visible_slot(n)};
     return local_rule(q);
 }
 static int pending_name(Span n) {
@@ -507,11 +510,7 @@ static void record_scalar(const char *);
 /* Optional[int] 的宣告身分與普通整數分開，不得由 C 隱含轉型。 */
 static Names optional_ints, optional_strings, optional_decimals;
 static int optional_int_name(Span n) {
-    if(!contains(&locals,n)) return 0;
-    Span declaration=locals.items[local_index(n)];
-    for(size_t i=0;i<optional_ints.count;i++)
-        if(optional_ints.items[i].p==declaration.p) return 1;
-    return 0;
+    return local_in(&optional_ints,n);
 }
 static int collection_kind(Span n);
 enum StandardResult { NOT_STANDARD, STANDARD_INT, STANDARD_TEXT, STANDARD_BYTES };
@@ -550,38 +549,36 @@ static inline void local_value(Span n);
 #else
 static inline void local_value(Span n) {
     require_initialized(n);
-    if(optional_int_name(n)) {
+    size_t i=visible_slot(n);
+    int kind=slot_type(i);
+    if(kind==SLOT_OPTIONAL) {
         reject_condition_type();
         reject_collection_return();
         error("Optional 需要有效缺失比較縮限");
     }
-    if(collection_kind(n)) {
-        if(collection_kind(n)!=1) error("需要整數清單");
+    if(kind>0) {
+        if(kind!=1) error("需要整數清單");
         size_t id=collection_slot(n,1);
         expect("."); expect("pop"); expect("("); expect(")");
         fprintf(out,"SEED_CHECK(pop_number(local_%zu,SEED_SITE))",id);
         return;
     }
-    if(text_name(n)) {
+    if(kind==SLOT_TEXT || (!kind && imported_text_slot(n)!=SIZE_MAX)) {
         if(take(".")) {
             expect("to_int"); expect("("); expect(")");
             fprintf(out,"parse_int(local_%zu,SEED_SITE)",text_id(n));
         } else text_byte(n);
         return;
     }
-    if(decimal_name(n)) error("float 不可作為 int");
-    for(size_t end=locals.count;end>0;--end) {
-        size_t i=end-1;
-        if(same(locals.items[i],n)) {
-            SeedRecord *r=record_type(local_record_type(locals.items[i]));
-            if(r) {
-                integer_record(r,i);
-                return;
-            }
-            if(rust) { fputs("v_",out); write_span(n); }
-            else fprintf(out,"local_%zu",i);
-            return;
-        }
+    if(kind==SLOT_DECIMAL) error("float 不可作為 int");
+    if(kind==SLOT_RECORD) {
+        integer_record(record_type(local_record_type(locals.items[i])),i);
+        return;
+    }
+    if(kind==SLOT_INT) {
+        if(rust) { fputs("v_",out); write_span(n); }
+        else fprintf(out,"local_%zu",i);
+        return;
     }
     if(reading_imported_entry) {
         for(size_t i=0;i<imported_aliases.count;i++)
@@ -974,7 +971,7 @@ static inline void begin_function(void) {
             if(rust) error("清單參數需要原生輸出");
             uses_nodes=uses_text=1;
             param_type=(Span){"list[int]",9};
-            append(&integer_lists,parameter);
+            register_collection(parameter,1);
         } else if(!rust && take("str")) {
             uses_text=1;
             param_type=(Span){"str",3};
@@ -1140,8 +1137,7 @@ static void inspect_flow_body(void);
 static void push_body_scope(void) {
     entry_pending[nesting]=copy_pending();
     scope_base[nesting].node_moves=node_changes.count;
-    scope_base[nesting].moves=moved_records.count;
-    scope_base[nesting].text_moves=moved_text.count;
+    scope_base[nesting].moves=restricted_moves;
     scope_base[nesting].expired=invalid_aliases.count;
     scope_base[nesting].ints=locals.count; scope_base[nesting].vars=bool_vars.count;
     scope_base[nesting].constants=bool_consts.count; comparison_op[nesting]=NULL;
@@ -1153,9 +1149,8 @@ static void pop_body_scope(void) {
     locals.count=scope_base[nesting].ints;
     bool_vars.count=scope_base[nesting].vars;
     bool_consts.count=scope_base[nesting].constants;
-    moved_records.count=scope_base[nesting].moves;
+    restricted_moves=scope_base[nesting].moves;
     node_changes.count=scope_base[nesting].node_moves;
-    moved_text.count=scope_base[nesting].text_moves;
 }
 #ifdef VOILES_BODY_SCOPE
 #include "body_scope.h"

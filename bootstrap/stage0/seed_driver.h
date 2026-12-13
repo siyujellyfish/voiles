@@ -537,20 +537,19 @@ int main(int argc,char **argv) {
     int failed=fflush(stdout)!=0;
     release_record_types();
     free(imported_symbols.items); free(imported_aliases.items);
-    free(methods); free(mutable_slots.items); free(shared_ints.items); free(record_list_owners.items); free(record_list_types.items);
+    free(methods); free(mutable_slots.items); free(shared_ints.items); free(collection_bindings.items); free(collection_kinds);
     for(size_t i=0;i<signature_count;i++) {
         free(signatures[i].names.items); free(signatures[i].types.items);
     }
-    for(int kind=BOOL_LIST;kind<RECORD_LIST_BASE;kind++) free(scalar_collections[kind].items);
     free(optional_ints.items); free(optional_integer_values.items); free(optional_boolean_values.items); free(optional_strings.items); free(optional_decimals.items);
-    free(integer_lists.items); free(text_dicts.items); free(nested_lists.items); free(nested_dicts.items); free(borrowed_nodes.items); free(node_changes.items); free(selections.items);
+    free(borrowed_nodes.items); free(node_changes.items); free(selections.items);
     free(single_globals.items); free(single_booleans.items); free(single_mutable.items); free(single_pending.items);
     free(signatures); free(source_function_names.items); free(multi_parameters.items);
     free(text_results.items); free(parameters.items); free(consuming.items);
     free(delayed_names.items); free(delayed_sites.items);
     free(last_alias_read); free(named_arguments.items);
     free(shared_text.items); free(aliases.items); free(owners.items); free(invalid_aliases.items); free(invalidations);
-    free(text_locals.items); free(moved_text.items);
+    free(text_locals.items);
     free(decimal_functions.items); free(decimal_locals.items);
     free(tokens); free(module_data); free(module_path); free(list_results.items); free(list_flags);
     free(list_functions.items); free(writable_ints.items);

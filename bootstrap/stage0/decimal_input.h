@@ -16,11 +16,7 @@ static int decimal_result, uses_decimal;
 static unsigned decimal_depth;
 
 static int decimal_name(Span n) {
-    for(size_t i=0;i<locals.count;i++)
-        if(same(locals.items[i],n))
-            for(size_t j=0;j<decimal_locals.count;j++)
-                if(decimal_locals.items[j].p==locals.items[i].p) return 1;
-    return 0;
+    return local_in(&decimal_locals,n);
 }
 
 #ifdef VOILES_DECIMAL_LITERAL

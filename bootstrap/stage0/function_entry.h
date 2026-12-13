@@ -57,7 +57,7 @@ static int64_t function_entry_host(void *context,const char *op,const char *key)
     else if(!strcmp(key,"list")) {
         uses_nodes=uses_text=1;
         e->type=(Span){"list[int]",9};
-        append(&integer_lists,e->parameter);
+        register_collection(e->parameter,1);
     } else if(!strcmp(key,"text")) {
         uses_text=1;
         e->type=(Span){"str",3};

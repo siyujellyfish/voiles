@@ -1,15 +1,50 @@
 import host
 
+fn candidate(pair:int)->int{
+    if(pair == 0){return 1}
+    if(pair == 6){return 2}
+    if(pair == 7){return 8}
+    return pair + 2
+}
+
+fn property(query:int,kind:int)->int{
+    if(kind < 1 or kind >= 27){return 0}
+    if(query == 1 or query == 2){
+        if(kind == 2 or kind == 4 or kind == 10){return 1}
+        if(kind >= 11 and kind % 2 == 0){return 1}
+        if(query == 1 and kind >= 6 and kind <= 9){return 1}
+    }
+    if(query == 3 and (kind == 6 or kind == 9)){return 1}
+    if(query == 4 and (kind == 5 or kind == 6 or kind == 8 or kind == 10)){return 1}
+    if(query == 5 and kind >= 11){
+        const index:int = (kind - 11) // 2
+        return candidate(index)
+    }
+    if(query == 6 and (kind == 3 or kind == 4)){return 1}
+    return 0
+}
+
 fn main()->int{
+    const query:int = host.container_fact("query")
+    if(query != 0){
+        const kind:int = host.container_fact("kind")
+        return property(query,kind)
+    }
     const key:int = host.container_fact("key")
     const boolean:int = host.container_fact("boolean")
     if(host.container_fact("nested") != 0){
         if(key > 1 or boolean != 0){return 0}
         return 3 + key
     }
-    if(host.container_fact("optional") != 0){
+    const mask:int = host.container_fact("optional")
+    if(mask != 0){
         if(key > 1){return 0}
-        return host.container_fact("optional_kind")
+        var pair:int = 0
+        while(pair < 8){
+            if(candidate(pair) == mask){return 11 + 2 * pair + key}
+            pair = pair + 1
+        }
+        return 0
     }
     if(key == 0){
         if(boolean != 0){return 5}

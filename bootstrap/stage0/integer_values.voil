@@ -29,20 +29,20 @@ fn commit()->int{
 
 fn read()->int{
     var status:int = host.int_step("initialized")
-    if(host.int_fact("optional") != 0){return -4}
-    const kind:int = host.int_fact("collection")
-    if(kind != 0){
+    const kind:int = host.int_fact("type")
+    if(kind == -4){return -4}
+    if(kind > 0){
         if(kind != 1){return -5}
         status = status + host.int_step("writable_slot") + host.expect(".") + host.expect("pop")
         return status + host.expect("(") + host.expect(")") + host.int_step("pop")
     }
-    if(host.int_fact("text") != 0){
+    if(kind == -2){
         if(host.int_take(".") == 0){return status + host.int_step("byte")}
         return status + host.expect("to_int") + host.expect("(") + host.expect(")") + host.int_step("parse")
     }
-    if(host.int_fact("decimal") != 0){return -6}
-    if(host.int_fact("local") != 0){
-        if(host.int_fact("record") != 0){return status + host.int_step("record")}
+    if(kind == -3){return -6}
+    if(kind == -5){return status + host.int_step("record")}
+    if(kind == -1){
         if(host.int_fact("rust") != 0){return status + host.int_write("v_") + host.int_step("write")}
         return status + host.int_write("local_") + host.int_step("slot")
     }
