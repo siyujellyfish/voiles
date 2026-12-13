@@ -249,7 +249,7 @@ static void restore_pending(Names state) {
     free(uninitialized.items);
     uninitialized=state;
 }
-typedef enum { DECLARE_INT, DECLARE_COLLECTION, DECLARE_UNIQUE, WRITE_BOOL, PENDING_READ, JOIN_PATHS, LEAVE_SCOPE, TYPE_OF_SLOT } LocalRule;
+typedef enum { DECLARE_INT, DECLARE_COLLECTION, DECLARE_UNIQUE, WRITE_BOOL, PENDING_READ, JOIN_PATHS, LEAVE_SCOPE, TYPE_OF_SLOT, COMPLETE_INIT } LocalRule;
 typedef struct {
     LocalRule kind;
     Span name;
@@ -257,6 +257,8 @@ typedef struct {
     int other_exits, current_exits;
     const Names *input, *lookup;
     Names *output;
+    Span target;
+    size_t limit;
 } LocalQuery;
 static int local_rule(LocalQuery query);
 /* 正數沿用容器編號，0 是未找到，獨立的布林表由 bool_name 處理。 */
@@ -291,9 +293,8 @@ static void require_initialized(Span n) {
 }
 static void mark_initialized(Span n) {
     if(!pending_name(n)) return;
-    for(size_t i=0;i<uninitialized.count;i++) if(same(uninitialized.items[i],n)) {
-        uninitialized.items[i]=uninitialized.items[--uninitialized.count]; return;
-    }
+    LocalQuery q={.kind=COMPLETE_INIT,.target=n,.input=&uninitialized,.output=&uninitialized};
+    if(local_rule(q)) abort();
 }
 static Names bool_vars, bool_consts;
 static inline Span peek_word(void) {
