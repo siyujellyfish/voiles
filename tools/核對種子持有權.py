@@ -299,6 +299,16 @@ cases.extend([
     ('if(true){var v:str="*"}\nvar v:Cell=Cell(n=40)\nreturn v.read()', True),
 ])
 
+# f／t 只有緊鄰雙引號才是格式化／模板前綴。
+for prefix in ('f', 't'):
+    owner_name = f'var {prefix}:str="*"\n'
+    cases.extend([
+        (owner_name + f'const a:str={prefix}.borrow()\nreturn a[0][0]', True),
+        (owner_name + f'const a:str={prefix}.move()\nreturn a[0][0]', True),
+        (owner_name + f'const a:str={prefix}[0]\nreturn a[0][0]', True),
+        (owner_name + f'const a:str={prefix}.move()\nreturn {prefix}[0][0]', False),
+    ])
+
 # 分支失效掃描依宣告身分與來源順序，互不相關的持有者不應互相污染。
 two_views = 'var left_owner:str="*"\nvar right_owner:str="*"\nconst a:str=left_owner.borrow()\nconst b:str=right_owner.borrow()\n'
 for body, valid in [
