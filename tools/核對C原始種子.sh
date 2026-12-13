@@ -537,7 +537,7 @@ env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子原生�
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子編譯流程.py" "$work/standalone-parser" "$work/seed/compiler"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子區域規則.py" "$work/standalone-parser" "$work/seed/compiler"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子持有權.py" "$work/standalone-parser" "$work/seed/compiler"
-env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子十進位常值.py" "$work/standalone-parser" "$work/seed/compiler"
+env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子十進位常值.py" "$work/standalone-parser" "$work/seed/compiler" "$work/seed/lexer"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子模組格式.py" "$work/standalone-parser" "$work/seed/compiler"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子控制流程.py" "$work/standalone-parser" "$work/seed/compiler"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子運算順序.py" "$work/standalone-parser" "$work/seed/compiler"

@@ -40,6 +40,7 @@ static void inspect_flow_body(void) {
         if(!*cursor || (*cursor=='}' && !depth)) break;
         if(*cursor=='{') { ++depth; ++cursor; continue; }
         if(*cursor=='}') { --depth; ++cursor; continue; }
+        if(depth && tokens) { cursor=source+current_token()->end; continue; }
         if(depth && *cursor!='"') { ++cursor; continue; }
         if(at("if") || at("try") || at("with") || at("while") || at("for")) {
             diagnostic.control_flow=1;
@@ -52,6 +53,8 @@ static void inspect_flow_body(void) {
                 diagnostic.typed_local=1;
                 break;
             }
+        } else if(tokens) {
+            cursor=source+current_token()->end;
         } else if(*cursor=='"') {
             ++cursor;
             while(*cursor && *cursor!='"') {
