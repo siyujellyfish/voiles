@@ -9,7 +9,8 @@ fn emit_type()->int{
 
 fn main()->int{
     var status:int = 0
-    if(host.output_fact("prototype") == 0){
+    const phase:int = host.output_fact("phase")
+    if(phase == 0){
         if(host.output_fact("return_node") != 0){
             status = host.output_step("return_node")
         }else if(host.output_fact("return_text") != 0){
@@ -18,20 +19,22 @@ fn main()->int{
             status = host.output_step("return_scalar")
         }
         status = status + host.output_step("open")
-    }
-    while(host.output_step("next") != 0){
-        status = status + emit_type()
-    }
-    if(host.output_fact("prototype") != 0){return status}
-    status = status + host.output_step("body")
-    while(host.output_step("next") != 0){
-        if(host.output_fact("bool") == 0){
-            if(host.output_fact("node") != 0){
-                status = status + host.output_step("own_node")
-            }else if(host.output_fact("text") != 0){
-                status = status + host.output_step("own_text")
+    }else if(phase == 1){
+        while(host.output_step("next") != 0){
+            status = status + emit_type()
+        }
+    }else if(phase == 2){
+        status = status + host.output_step("body")
+    }else if(phase == 3){
+        while(host.output_step("next") != 0){
+            if(host.output_fact("bool") == 0){
+                if(host.output_fact("node") != 0){
+                    status = status + host.output_step("own_node")
+                }else if(host.output_fact("text") != 0){
+                    status = status + host.output_step("own_text")
+                }
+                status = status + host.output_step("advance")
             }
-            status = status + host.output_step("advance")
         }
     }
     return status
