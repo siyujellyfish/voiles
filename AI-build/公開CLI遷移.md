@@ -361,8 +361,10 @@ Rust 參考語法 src/struct_stage/syntax.rs 只在 f／t 名稱與下一個字�
 
 ### S6-137 共用結構欄位與區域初始化提交
 
-移除 record_values.h 重複的欄位待初始化搜尋，改由 complete_pending 共用 local_rules.voil 的 COMPLETE_INIT 路徑；既有 record_rule 的 const、完整性、無條件路徑限制及 RHS 完成後才提交均不變。核對種子初始化分段.c 加入 16385 筆欄位表跨段提交、不同來源同拼字、第一相符項目、重複及空集合；核對種子持有權.py 新增六例欄位完整性與區域義務隔離。原 HEAD bb19fa9 全部 CI 已通過，現納入正式 S6-135 主線並重新驗證。
+移除 record_values.h 重複的欄位待初始化搜尋，改由 complete_pending 共用 local_rules.voil 的 COMPLETE_INIT 路徑；既有 record_rule 的 const、完整性、無條件路徑限制及 RHS 完成後才提交均不變。核對種子初始化分段.c 加入 16385 筆欄位表跨段提交、不同來源同拼字、第一相符項目、重複及空集合；核對種子持有權.py 新增六例欄位完整性與區域義務隔離。原 HEAD bb19fa9 全部 CI 已通過，正式 S6-135 主線整合 HEAD d8a9884 已通過全部 CI，合併至 678733f。
 
 ### S6-138～140 共用正向名稱查詢與診斷反向查詢
 
 local_rules.voil 新增 BY_FIRST_NAME（由前往後、首個同拼字項目），與既有 BY_NAME（反向最近同名）、BY_DECLARATION（來源身分）、BY_CHANGE（最近事件）分離。宿主每段最多 8192 筆，保留游標。結構工廠、結構匯入別名及純量呼叫別名共用正向查詢；延後初始化診斷來源共用既有反向查詢，保留來源位置與錯誤文字。帶額外型別篩選的整數／字串匯入查詢不在本批改寫。直接宿主新增 16385 筆正反向查詢、同拼字不同來源、空表及未命中；模組測試增加四組正反例。待最新 HEAD 驗收。
+
+原 HEAD 033bfb5 的 C 種子驗收在新增工廠正例失敗，兩代皆在 return b 的末端要求點號。既有核對M7結構.py 明確測試結構工廠須 return a.move()，並拒絕省略 move 的返回。正例改為 return b.move()，原來源保留為負例；不變更編譯器語意或削弱拒絕斷言。納入 S6-137 正式主線後重新驗收。

@@ -141,5 +141,7 @@ with tempfile.TemporaryDirectory() as directory:
     compare(path, prefix + 'fn main()->int{var a:B=O(n=42)\nreturn a.n}', False)
     compare(path, 'import first from lib as a\nimport second from lib as b\nfn main()->int{return a()+b()}', True)
 
-    factory = 'struct Box{var n:int}\nfn make()->Box{var b:Box=Box(n=42)\nreturn b}\n'
-    compare(path, factory + 'fn main()->int{var b:Box=make()\nreturn b.n}', True)
+    factory = 'struct Box{var n:int}\nfn make()->Box{var b:Box=Box(n=42)\nreturn b.move()}\n'
+    caller = 'fn main()->int{var b:Box=make()\nreturn b.n}'
+    compare(path, factory + caller, True)
+    compare(path, factory.replace('return b.move()', 'return b') + caller, False)
