@@ -1,5 +1,6 @@
 """兩代產碼與診斷必須相同，並實際執行後代正例。"""
 from pathlib import Path
+import os
 import subprocess
 import sys
 import tempfile
@@ -38,7 +39,8 @@ fn get(k:bool)->bool{return k}
 }
 '''
 cell = 'var c:Cell=Cell(n=40)\n'
-seed, rebuilt = sys.argv[1:]
+seed, rebuilt, *extra = sys.argv[1:]
+lexer = extra[0] if extra else None
 with tempfile.TemporaryDirectory() as directory:
     path = Path(directory) / 'main.voil'
     verify(main('try{try{return 1/0} except TypeConversationError{return 1}} '
@@ -163,3 +165,112 @@ fn ready()->bool{return self.ok}
         ('while(x!=none){return x}\nreturn 0', None),
     ]:
         verify(main(optional + body), expected)
+
+    # 初代及重建版逐字比對產碼或診斷，預掃描後再從精簡記號核對游標。
+    def probe(body, valid=True, *, public=False, prefix='', compact=True, execute=True, reason=''):
+        source = main(body, prefix)
+        path.write_text(source, encoding='utf-8')
+        env = dict(os.environ)
+        if public:
+            env['VOILES_PUBLIC_CLI'] = '1'
+
+        def result(binary, mode, *args):
+            run = subprocess.run([binary, mode, path, *args], capture_output=True,
+                                 encoding='utf-8', timeout=20, env=env)
+            return run.returncode, run.stdout, run.stderr
+
+        reference = result(seed, 'emit-c')
+        actual = result(rebuilt, 'emit-c')
+        code, out, err = actual
+        if (actual != reference or code != int(not valid) or bool(out) != valid
+                or bool(err) == valid or reason not in err):
+            raise AssertionError((source, reference[0], reference[2], code, err))
+        if compact and lexer:
+            rows = path.with_suffix('.tokens')
+            with rows.open('w', encoding='utf-8') as stream:
+                subprocess.run([lexer, path, '--compact'], stdout=stream, check=True, timeout=10)
+            packed = result(rebuilt, 'emit-c', '--tokens', rows)
+            if packed != actual:
+                raise AssertionError((source, '精簡記號', packed[0], packed[2], code, err))
+        if valid and execute:
+            executed = result(rebuilt, 'run')
+            if executed != (0, '42\n', ''):
+                raise AssertionError((source, executed))
+
+    for body in [
+        'if(false){return 1}\nreturn 42',
+        'var n:int=0\nif(false){n=1}else if(true){n=42}else{n=3}\nreturn n',
+        'var n:int=0\nif(true){if(false){n=3}else{n=42}}\nreturn n',
+        'var n:int=0\nif(true){var text:str="{ # } \\" {"\nn=42}\nreturn n',
+        'var n:int=0\nif(true){ # } else {\n n=42\n} # {\nreturn n',
+        'var n:int=0\ntry{n=1/0}except EvaluationError{n=42}\nreturn n',
+        'var n:int=0\nmatch(2){case 2{n=42} case _{n=1}}\nreturn n',
+        'var xs:list[int]=[42]\nvar n:int=0\nwith xs[0] as value{n=value}\nreturn n',
+        'var x:Optional[int]=42\nif(x!=none){return x}\nreturn 0',
+        'var x:Optional[int]=none\nif(x==none){return 42}\nreturn 0',
+        'var x:Optional[int]=42\nif(x!=none){return 40+2}\nreturn 0',
+        'var x:Optional[int,bool]=42\nif(x!=none){if(x is int){return x}}\nreturn 0',
+        'var x:Optional[int,bool]=true\nif(x!=none){if(x is bool){return 42}}\nreturn 0',
+        'var x:Optional[str]="*"\nif(x!=none){return x[0][0]}\nreturn 0',
+        'var x:Optional[int,str]="*"\nif(x!=none){if(x is str){return x[0][0]}}\nreturn 0',
+        'var x:Optional[float]=0.5\nif(x!=none){if(x is float){return 42}}\nreturn 0',
+        'var x:Optional[float]=1.0\nif(x!=none){if(x!=2.0){return 42}}\nreturn 0',
+        'var n:int=40\nif(true){var n:int=0\nn=2}\nreturn n+2',
+        'var n:int=0\nwhile(n<1){n=42}\nreturn n',
+        'var n:int=0\nfor i in 0..2{n=n+21}\nreturn n',
+    ]:
+        probe(body, public=True)
+    probe('var c:Cell=Cell(n=1)\nc.n=42\nreturn c.n', prefix='struct Cell{var n:int}')
+    probe('var text:str="x"\ntext[0]="*"\nreturn text[0][0]')
+    probe('if(true){return 42}else{return 1}')
+    probe('if(false){return 1}\nreturn 42', public=False)
+    for body in [
+        'if(true){return 42}',
+        'if(true){return 42',
+        'try{return 42}except EvaluationError{return 0',
+        'var n:int\nif(true){n=42}\nreturn n',
+        'if(true){var x:int=42}\nreturn x',
+        'var x:Optional[int]=42\nif(x!=none){return x+0}\nreturn 0',
+        'var x:Optional[str]="*"\nif(x!=none){return x[0][0]+1}\nreturn 0',
+        'var x:Optional[int]=42\nif(x is int){return x}\nreturn 0',
+        'var x:Optional[int]=42\nif(x!=none){if(x is str){return 1}}\nreturn 0',
+        'var x:Optional[int]=42\nif(x!=none){var n:int=1\nif(x is int){return x}}\nreturn 0',
+        'var n:int=1\nn==1\nreturn 42',
+        'var text:str="*"\nif(false){var b:str=text.move()}\nreturn 42',
+    ]:
+        for public in (False, True):
+            probe(body, False, public=public)
+    probe('if(true){var s:str="}', False, compact=False, reason='字串未結束')
+    for depth in (190, 191):
+        probe('while(false){' * depth + '}' * depth + '\nreturn 42', depth == 190,
+              execute=False, reason='' if depth == 190 else '迴圈巢狀過深')
+
+    # 裸檔語法以右大括號所在的位元組欄位標示空區塊。
+    for body, location, message in [
+        ('', '3:1', '語句區塊至少必須有一條語句'),
+        ('if(true){}\nreturn 42', '2:10', '語句區塊至少必須有一條語句'),
+        ('if(true){return 1}else{}\nreturn 42', '2:24', '語句區塊至少必須有一條語句'),
+        ('if(true){\r\nif(false){ # } {\r\n}\r\n}\r\nreturn 42', '4:1', '語句區塊至少必須有一條語句'),
+        ('var n:int=42', '3:2', '函式最外層最後一條語句必須為明確 return'),
+        ('if true{return 42}else{return 0}', '2:4', 'if 與 else if 條件須有完整圓括號'),
+    ]:
+        path.write_text('fn main()->int{\n' + body + '\n}\n', encoding='utf-8')
+        for binary in (seed, rebuilt):
+            checked = invoke(binary, 'check-single', path)
+            if checked != (1, '', f'{path}:{location}: 語法錯誤: {message}\n'):
+                raise AssertionError((body, checked))
+
+    if lexer:
+        # 即使註解文字形似關鍵字，也不能把其中一段冒充原始記號。
+        path.write_text('#fn ( }\r\nfn main()->int{ # " }\rreturn 42\n}#尾端', encoding='utf-8')
+        rows = path.with_suffix('.tokens')
+        data = subprocess.check_output([lexer, path, '--compact'], encoding='utf-8', timeout=10)
+        for tokens, accepted in [(data, True), ('1 1 3\n' + data, False), (data.split('\n', 1)[1], False)]:
+            rows.write_text(tokens, encoding='utf-8')
+            result = subprocess.run([rebuilt, 'emit-c', path, '--tokens', rows],
+                                    capture_output=True, encoding='utf-8', timeout=20)
+            if accepted:
+                if (result.returncode, result.stdout, result.stderr) != invoke(seed, 'emit-c', path):
+                    raise AssertionError(('註解後的記號未對齊', result.stderr))
+            elif result.returncode != 1 or result.stdout or '記號與來源位置不符' not in result.stderr:
+                raise AssertionError(('不應接受註解內或缺失的記號', result))

@@ -30,7 +30,7 @@ with TemporaryDirectory() as directory:
     scanner = output / "bootstrap-scanner"
     run(cli, "bootstrap-build", entry, "-o", scanner)
     corpus = [root / "bootstrap/compiler.voil"]
-    for index, data in enumerate((b"", b"fn abc()->int{ return 42 }",
+    for index, data in enumerate((b'#fn ( }\r\n"#" # " \rname#tail', b"", b"fn abc()->int{ return 42 }",
                                  'a\r\n(\nb\r)\r甲'.encode("utf-8"),
                                  b'\xffa\xc0\xaf', b'"a\\\\" "b\\"c"')):
         path = output / str(index)
@@ -49,3 +49,18 @@ with TemporaryDirectory() as directory:
         if path != corpus[0]:
             for exe in programs:
                 assert run(exe, *arguments) == expected, (exe, path)
+
+    # 與正式 lexer 對照後，再驗證自舉宿主只接受完整的註解間隙。
+    commented = output / "commented.voil"
+    commented.write_text("#fn ( }\r\n" + corpus[0].read_text(encoding="utf-8") + "\n# end",
+                         encoding="utf-8")
+    rows = run(scanner, commented, "--compact").decode("utf-8")
+    token_file = output / "commented.tokens"
+    token_file.write_text(rows, encoding="utf-8")
+    assert run(cli, "bootstrap-compiler", commented, "--tokens", token_file) == run(
+        cli, "bootstrap-compiler", commented)
+    for bad in ("1 1 3\n" + rows, rows.split("\n", 1)[1]):
+        token_file.write_text(bad, encoding="utf-8")
+        result = subprocess.run([cli, "bootstrap-compiler", commented, "--tokens", token_file],
+                                capture_output=True, encoding="utf-8", timeout=90)
+        assert result.returncode == 1 and not result.stdout and "自舉記號資料無效" in result.stderr, result

@@ -357,6 +357,17 @@ for driver in "$work/standalone-parser" "$work/seed/compiler"; do
     env -i PATH="$work/bin" "$driver" emit-c "$scanner" > "$driver.scanner.c"
 done
 cmp "$work/standalone-parser.scanner.c" "$work/seed/compiler.scanner.c"
+# 檢查掃描器自己的格式字串。兩代都要消耗完整的字串記號並還原外層記號流。
+"$work/seed/lexer" "$scanner" --compact > "$work/scanner.tokens"
+sed 's/{kind} {start} {i}/{kind} {start}/' "$scanner" > "$work/short-row.voil"
+"$work/seed/lexer" "$work/short-row.voil" --compact > "$work/short-row.tokens"
+for driver in "$work/standalone-parser" "$work/seed/compiler"; do
+    "$driver" emit-c "$scanner" --tokens "$work/scanner.tokens" > "$work/from-scanner.c"
+    cmp "$driver.scanner.c" "$work/from-scanner.c"
+    if "$driver" emit-c "$work/short-row.voil" --tokens "$work/short-row.tokens" > "$work/bad.c" 2>"$work/err"; then exit 1; fi
+    test ! -s "$work/bad.c"
+    grep -q '需要空白分隔' "$work/err"
+done
 cat > "$work/seed/scan_probe.c" <<'C'
 #include "compiler.scanner.c"
 int main(int argc,char **argv) {
@@ -539,7 +550,7 @@ env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子區域�
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子持有權.py" "$work/standalone-parser" "$work/seed/compiler"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子十進位常值.py" "$work/standalone-parser" "$work/seed/compiler" "$work/seed/lexer"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子模組格式.py" "$work/standalone-parser" "$work/seed/compiler"
-env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子控制流程.py" "$work/standalone-parser" "$work/seed/compiler"
+env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子控制流程.py" "$work/standalone-parser" "$work/seed/compiler" "$work/seed/lexer"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子運算順序.py" "$work/standalone-parser" "$work/seed/compiler" "$work/seed/lexer"
 env -i PATH="$work/bin" VOILES_PUBLIC_CLI=1 PYTHONUTF8=1 "$python" "$root/tools/核對種子呼叫圖.py" "$cli"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對M7十進位.py" "$cli"

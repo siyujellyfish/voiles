@@ -2639,6 +2639,23 @@ fn is_module_name(name: &str) -> bool {
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
+// 精簡模式可以略過換行，兩種模式都只能略過完整的行註解。
+// 如果記號起點落在註解內，即使其內容看似合法名稱也要拒絕。
+fn valid_token_gap(bytes: &[u8], mut cursor: usize, start: usize) -> bool {
+    while cursor < start {
+        match bytes[cursor] {
+            b' ' | b'\t' | b'\r' | b'\n' => cursor += 1,
+            b'#' => {
+                while cursor < bytes.len() && !matches!(bytes[cursor], b'\r' | b'\n') {
+                    cursor += 1;
+                }
+            }
+            _ => return false,
+        }
+    }
+    cursor == start
+}
+
 /// 自舉時由上一代的公開 run 入口執行 scanner.voil。Rust 只從已定位的
 /// 原始切片取得詞值，並拒絕順序、字元邊界或種類不相容的記號資料。
 pub fn compile_bootstrap_tokens(path: &Path, rows: &str) -> Result<String, String> {
@@ -2657,8 +2674,7 @@ pub fn compile_bootstrap_tokens(path: &Path, rows: &str) -> Result<String, Strin
         let mut number = || fields.next().and_then(|s| s.parse::<usize>().ok()).ok_or_else(invalid);
         let (code, start, end) = (number()?, number()?, number()?);
         if fields.next().is_some() || ended || start < previous { return Err(invalid()); }
-        let gap = input.get(previous..start).ok_or_else(invalid)?;
-        if !gap.bytes().all(|c| matches!(c, b' ' | b'\t' | b'\n' | b'\r')) { return Err(invalid()); }
+        if start > input.len() || !valid_token_gap(input.as_bytes(), previous, start) { return Err(invalid()); }
         let raw = input.get(start..end).ok_or_else(invalid)?;
         let kind = match code {
             1 | 2 if raw.starts_with(|c:char| c.is_ascii_alphabetic() || c == '_')
@@ -2676,7 +2692,7 @@ pub fn compile_bootstrap_tokens(path: &Path, rows: &str) -> Result<String, Strin
                     _ => return Err(invalid()),
                 }
             }
-            5 if raw.chars().count() == 1 => TokenKind::Symbol(raw.chars().next().unwrap()),
+            5 if raw != "#" && raw.chars().count() == 1 => TokenKind::Symbol(raw.chars().next().unwrap()),
             6 if raw == "->" => TokenKind::Arrow,
             7 if matches!(raw, "\r" | "\n" | "\r\n") => TokenKind::Newline,
             9 if start == input.len() && raw.is_empty() => { ended = true; TokenKind::End }

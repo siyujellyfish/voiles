@@ -77,6 +77,13 @@ fn scan(data:list[int],lines:bool,stream:bool)->list[Token]{
         } else if(b == 10 or b == 13){
             if(b == 13 and next == 10){ i = i + 1 }
             if(depth == 0 and lines){ kind = 7 } else { kind = 0 }
+        } else if(b == 35){
+            kind = 0
+            while(i < size and next != 10 and next != 13){
+                i = i + 1
+                next = -1
+                if(i < size){ with data[i] as look{ next = look } }
+            }
         } else if(letter(b)){
             var key:int = b - 96
             while(letter(next) or digit(next)){

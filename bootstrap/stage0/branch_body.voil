@@ -1,0 +1,54 @@
+import host
+
+fn conditional()->int{
+    var status:int = host.branch_body_step("if") + host.branch_body_write("{\n")
+    const tag:int = host.branch_body_step("test")
+    if(tag >= 0){
+        status = status + host.branch_body_write("int done=0,part=") + host.branch_body_step("tested_slot")
+        if(tag == 0){status = status + host.branch_body_write("->tag==MISSING;\n")}
+        else if(tag == 1){status = status + host.branch_body_write("->tag!=MISSING;\n")}
+        else if(tag == 2){status = status + host.branch_body_write("->tag==INTEGER;\n")}
+        else if(tag == 3){status = status + host.branch_body_write("->tag==BOOLEAN;\n")}
+        else if(tag == 4){status = status + host.branch_body_write("->tag==STRING;\n")}
+        else{status = status + host.branch_body_write("->tag==DECIMAL;\n")}
+    }else if(host.branch_body_step("decimal") == 0){
+        status = status + host.branch_body_step("boolean")
+    }
+    status = status + host.branch_body_step("close") + host.branch_body_write("if(done || part){\n")
+    status = status + host.branch_body_step("clear")
+    if(tag == 1){status = status + host.branch_body_step("present")}
+    if(tag >= 0){status = status + host.branch_body_step("prove")}
+    return status + host.branch_body_step("branches")
+}
+
+fn narrowed()->int{
+    if(host.branch_body_fact("proof") == 0 or host.branch_body_fact("integer") == 0 or host.at("return") == 0){return 0}
+    var status:int = host.branch_body_step("save") + host.expect("return")
+    if(host.branch_body_step("matches") != 0){
+        if(host.branch_body_fact("type") == 1 and host.at("}") != 0){
+            status = status + host.branch_body_write("return SEED_CHECK(scalar(") + host.branch_body_step("proof_slot")
+            return status + host.branch_body_write(",SEED_SITE));\n") + 1
+        }
+        if(host.branch_body_fact("type") == 4 and host.branch_body_take("[") != 0){
+            status = status + host.branch_body_write("return SEED_CHECK(byte_at(") + host.branch_body_step("proof_slot")
+            status = status + host.branch_body_write("->text,") + host.branch_body_step("literal") + host.expect("]") + host.expect("[")
+            status = status + host.branch_body_write(",") + host.branch_body_step("literal") + host.expect("]")
+            if(host.at("}") == 0){return -1}
+            return status + host.branch_body_write(",SEED_SITE));\n") + 1
+        }
+    }
+    return status + host.branch_body_step("restore")
+}
+
+fn main()->int{
+    if(host.branch_body_fact("if") != 0){return conditional()}
+    var status:int = host.branch_body_step("enter")
+    var exits:int = narrowed()
+    if(exits < 0){return exits}
+    if(exits == 0){exits = host.branch_body_step("sequence")}
+    if(host.branch_body_fact("text_moved") != 0 or host.branch_body_fact("record_moved") != 0){return -2}
+    status = status + host.branch_body_step("snapshot") + host.branch_body_step("leave")
+    if(exits != 0){status = status + host.branch_body_step("exiting")}
+    else{status = status + host.branch_body_step("continuing")}
+    return status + host.branch_body_step("aliases") + exits
+}

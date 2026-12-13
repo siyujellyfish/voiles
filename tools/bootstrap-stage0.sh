@@ -53,6 +53,9 @@ units='
     statements:STATEMENTS
     assignments:ASSIGNMENTS
     flow:FLOW
+    flow_scan:FLOW_SCAN
+    body_scope:BODY_SCOPE
+    branch_body:BRANCH_BODY
     record_rules:RECORD_RULES
     record_fields:RECORD_FIELDS
     record_binding:RECORD_BINDING
@@ -157,6 +160,10 @@ fn answer()->Optional[int]{return 42}
 "$work/compiler" emit-c "$work/typed.voil" > "$work/typed.c"
 rebuild typed "$work/typed.voil" emit-c
 cmp "$work/typed.c" "$work/rebuilt/typed.c"
+# 詞法器自身的行註解與格式字串也必須能由精簡記號重建。
+"$previous" emit-c "$root/bootstrap/lexer/scanner.voil" > "$work/scanner.c"
+rebuild scanner "$root/bootstrap/lexer/scanner.voil" emit-c
+cmp "$work/scanner.c" "$work/rebuilt/scanner.c"
 rebuild parser "$src/parser.voil" emit-c
 rebuild compiler "$root/bootstrap/compiler.voil" emit-c
 rebuild digits "$root/bootstrap/digits.voil" emit-digits-c
@@ -170,6 +177,11 @@ cmp "$work/parser.c" "$work/rebuilt/parser.c"
 cmp "$work/compiler.c" "$work/rebuilt/compiler.c"
 link_compiler "$work/rebuilt"
 cmp "$work/compiler" "$work/rebuilt/compiler"
+cp "$src/seed_runtime.h" "$work/rebuilt/seed_runtime.h"
+"$work/rebuilt/compiler" build "$root/bootstrap/lexer/main.voil" -o "$work/rebuilt/lexer"
+cmp "$work/lexer" "$work/rebuilt/lexer"
+"$work/rebuilt/lexer" "$root/bootstrap/lexer/scanner.voil" --compact > "$work/rebuilt/scanner.tokens"
+cmp "$work/scanner.tokens" "$work/rebuilt/scanner.tokens"
 "$work/rebuilt/compiler" emit-rust "$root/bootstrap/compiler.voil" --tokens "$work/compiler.tokens" > "$work/from-compiler.rs"
 "$previous" emit-rust "$root/bootstrap/compiler.voil" > "$work/from-seed.rs"
 cmp "$work/from-compiler.rs" "$work/from-seed.rs"
@@ -179,4 +191,4 @@ cp "$root/src/struct_stage/native_os.c" "$root/src/struct_stage/native_collectio
 cp "$src/seed_runtime.h" "$out/seed_runtime.h"
 mv "$work/rebuilt/compiler" "$out/compiler" || { rm -f -- "$out/seed_runtime.h"; exit 1; }
 mv "$work/2/voiles" "$out/voiles" || { rm -f -- "$out/compiler" "$out/seed_runtime.h"; exit 1; }
-mv "$work/lexer" "$out/lexer" || { rm -f -- "$out/voiles" "$out/compiler" "$out/seed_runtime.h"; exit 1; }
+mv "$work/rebuilt/lexer" "$out/lexer" || { rm -f -- "$out/voiles" "$out/compiler" "$out/seed_runtime.h"; exit 1; }
