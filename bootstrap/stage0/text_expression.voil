@@ -82,10 +82,12 @@ fn initializer()->int{
         }
     }
     if(host.at("\"") != 0){return host.string_step("literal")}
-    if(host.string_take("f") != 0){return host.string_step("formatted")}
-    if(host.string_take("t") != 0){
+    if(host.at("f") != 0 and host.string_fact("quoted") != 0){
+        return host.expect("f") + host.string_step("formatted")
+    }
+    if(host.at("t") != 0 and host.string_fact("quoted") != 0){
         if(host.string_fact("mutable") != 0){return -9}
-        return host.string_step("formatted")
+        return host.expect("t") + host.string_step("formatted")
     }
     if(host.string_fact("borrow") != 0){return alias()}
     return host.string_step("expression")
