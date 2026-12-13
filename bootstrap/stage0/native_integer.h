@@ -191,6 +191,9 @@ static void native_sum(unsigned depth) { parse_operators("sum",depth); }
 #endif
 
 /* Only the return production accepts a compound assignment. */
+#ifdef VOILES_ASSIGNMENTS
+static int compound_return(void);
+#else
 static int compound_return(void) {
     Span target=peek_word();
     if(host_imported || !target.n) return 0;
@@ -218,3 +221,4 @@ static int compound_return(void) {
     fprintf(out,"local_%zu=seed_add(previous,operand_0); operand_0=local_%zu;\n",slot,slot);
     return 1;
 }
+#endif

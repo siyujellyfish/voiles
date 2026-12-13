@@ -1,0 +1,87 @@
+import host
+
+fn delayed()->int{
+    var status:int = host.assign_step("header")
+    if(host.assign_fact("bool") != 0){
+        status = status + host.assign_step("bind_bool") + host.assign_write("_Bool b_") + host.assign_step("name")
+    }else{
+        if(host.assign_fact("float") != 0){status = status + host.assign_step("bind_float")}
+        status = status + host.assign_write("int64_t local_") + host.assign_step("count") + host.assign_step("bind")
+    }
+    return status + host.assign_write(";\n") + host.assign_step("pending")
+}
+
+fn compound()->int{
+    if(host.assign_fact("host") != 0 or host.assign_fact("target") == 0){return 0}
+    var status:int = host.assign_step("advance")
+    if(host.assign_take("+=") == 0){return host.assign_step("restore")}
+    status = status + host.assign_step("effect") + host.assign_step("initialized")
+    if(host.assign_fact("imported") == 0 and host.assign_fact("shared") != 0 and host.assign_fact("local") == 0 and host.assign_fact("bool_name") == 0){
+        status = status + host.assign_write("int64_t previous=shared_") + host.assign_step("name") + host.assign_write(";\n")
+        status = status + host.assign_step("sum") + host.assign_step("site")
+        status = status + host.assign_write("operand_0=seed_add(previous,operand_0); shared_") + host.assign_step("name")
+        return status + host.assign_write("=operand_0;\n") + 1
+    }
+    status = status + host.assign_step("resolve")
+    if(host.assign_fact("writable") == 0 or host.assign_fact("text") != 0 or host.assign_fact("decimal") != 0){return -1}
+    if(host.assign_fact("optional") != 0 or host.assign_fact("collection") != 0 or host.assign_fact("record") != 0){return -1}
+    status = status + host.assign_write("int64_t previous=") + host.assign_step("local") + host.assign_write(";\n")
+    status = status + host.assign_step("sum") + host.assign_step("site")
+    status = status + host.assign_step("local") + host.assign_write("=seed_add(previous,operand_0); operand_0=")
+    return status + host.assign_step("local") + host.assign_write(";\n") + 1
+}
+
+fn permission()->int{
+    var status:int = 0
+    if(host.assign_fact("record") != 0){status = host.assign_step("member")}
+    if(host.assign_fact("text") != 0 and host.at("[") != 0){status = status + host.assign_step("replace")}
+    if(host.assign_fact("writable") != 0){return status}
+    if(host.assign_fact("single") != 0){return -2}
+    if(host.assign_fact("public") != 0 and (host.assign_fact("optional") != 0 or host.assign_fact("borrowed") != 0)){return -3}
+    if(host.assign_fact("member") != 0){return -4}
+    if(host.assign_fact("replace") != 0){
+        if(host.assign_fact("owner") == 0 and host.assign_fact("flow") == 0){return -5}
+        return -4
+    }
+    if(host.assign_fact("flow") != 0){return -6}
+    return -7
+}
+
+fn text()->int{
+    if(host.at("[") != 0){
+        var indexed:int = host.assign_step("text_id")
+        if(host.assign_fact("direct") != 0){indexed = indexed + host.assign_step("invalidate")}
+        indexed = indexed + host.assign_write("{ int64_t position=") + host.assign_step("index") + host.expect("=")
+        indexed = indexed + host.assign_write("; AUTO_TEXT rhs=")
+        if(host.at("\"") != 0){indexed = indexed + host.assign_step("literal")}
+        else{indexed = indexed + host.assign_step("retain")}
+        return indexed + host.assign_step("store_index")
+    }
+    var status:int = host.expect("=")
+    if(host.assign_fact("owner") == 0){return -8}
+    status = status + host.assign_step("invalidate") + host.assign_write("{ AUTO_TEXT rhs=")
+    return status + host.assign_step("expression") + host.assign_step("revive") + host.assign_step("store")
+}
+
+fn assign()->int{
+    if(host.assign_fact("optional") != 0){return host.assign_step("optional")}
+    if(host.assign_fact("instance") != 0){return host.assign_step("field")}
+    if(host.assign_fact("text") != 0){return text()}
+    var status:int = host.expect("=")
+    if(host.assign_fact("decimal") != 0){
+        status = status + host.assign_step("local") + host.assign_write("=") + host.assign_step("decimal")
+        return status + host.assign_write(";\n")
+    }
+    status = status + host.assign_step("single") + host.assign_write("{\n") + host.assign_step("sum")
+    return status + host.assign_step("local") + host.assign_write("=operand_0; }\n")
+}
+
+fn main()->int{
+    if(host.assign_fact("delayed") != 0){return delayed()}
+    if(host.assign_fact("compound") != 0){return compound()}
+    var status:int = host.assign_step("target") + host.assign_step("resolve") + permission()
+    if(status != 0){return status}
+    status = assign()
+    if(status != 0){return status}
+    return host.assign_step("commit")
+}
