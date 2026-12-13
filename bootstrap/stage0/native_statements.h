@@ -83,6 +83,9 @@ static int delayed_declaration(void) {
     return at("var") && (declaration_probe()&DECL_DELAYED);
 }
 
+#ifdef VOILES_ASSIGNMENTS
+#include "assignments.h"
+#else
 static void declare_delayed(void) {
 #ifdef VOILES_LOCAL_HEADERS
     LocalHeader h={.kind=DECL_DELAYED};
@@ -108,6 +111,8 @@ static void declare_delayed(void) {
     append(&uninitialized,n);
     append(&delayed_names,n); append(&delayed_sites,(Span){last_emitted_site,0});
 }
+
+#endif
 
 /* A name stays pending if either reachable successor needs initialization. */
 static void merge_pending(Names other,int other_exits,int current_exits) {
@@ -139,6 +144,7 @@ static int at_native_statement(void) {
     return found;
 }
 
+#ifndef VOILES_ASSIGNMENTS
 static void native_assignment(void) {
     Span n=name();
     size_t id=local_index(n);
@@ -210,6 +216,8 @@ static void native_assignment(void) {
     }
     mark_initialized(n);
 }
+
+#endif
 
 static void native_simple(void);
 static int flow_block(void);

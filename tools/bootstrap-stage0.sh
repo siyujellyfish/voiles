@@ -51,6 +51,7 @@ units='
     scalar_calls:SCALAR_CALLS
     boolean_logic:BOOLEAN_LOGIC
     statements:STATEMENTS
+    assignments:ASSIGNMENTS
     flow:FLOW
     record_rules:RECORD_RULES
     record_fields:RECORD_FIELDS

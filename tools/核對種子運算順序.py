@@ -200,3 +200,48 @@ with tempfile.TemporaryDirectory() as directory:
         ('n from lib as answer', 'answer', True),
     ]:
         check_body('return ' + expr, header='import ' + directive + '\n', valid=valid, module=True)
+
+    # 賦值先完成右側求值。溢位時維持原值，移交後只能藉新值恢復持有者。
+    for header, body in [
+        ('', 'var n:int\nn=40\nn=n+2\nreturn n'),
+        ('', 'var n:int\nif(true){n=42}else{n=0}\nreturn n'),
+        ('', 'var b:bool\nb=true\nif(b){return 42}else{return 0}'),
+        ('', 'var f:float\nf=1.5\nf=f+0.5\nif(f!=1.5){return 42}else{return 0}'),
+        ('', 'var n:int=21\nreturn n+=n'),
+        ('', 'var n:int=40\nreturn n += 1+1'),
+        ('', 'var n:int=40\nreturn n + 2'),
+        ('', 'var n:int=9223372036854775807\ntry{return n+=1}except EvaluationError{return n-9223372036854775765}'),
+        ('', 'var n:int=42\ntry{n=1/0}except EvaluationError{return n}\nreturn 0'),
+        ('share n:int=40\n', 'return n+=2'),
+        ('share n:int=10\n', 'var n:int=41\nreturn n+=1'),
+        ('', 'var s:str="x"\ns="*"\nreturn s[0][0]'),
+        ('', 'var s:str="x"\ns[0]="*"\nreturn s[0][0]'),
+        ('', 'var s:str="x"\nconst t:str="*"\ns[0]=t\nreturn s[0][0]'),
+        ('', 'var s:str="x"\nvar b:str=s.borrow()\nb[0]="*"\nreturn b[0][0]'),
+        ('', 'var s:str="x"\nvar old:str=s.move()\ns="*"\nreturn s[0][0]'),
+        ('', 'var a:Optional[int]=none\na=42\nif(a!=none){return a}\nreturn 0'),
+        ('', 'var a:Optional[int]=1\nvar b:Optional[int]=a.move()\na=42\nif(a!=none){return a}\nreturn 0'),
+        (cell, 'var c:Cell=Cell(n=1)\nc.n=42\nreturn c.n'),
+    ]:
+        check_body(body, header=header)
+    for header, body in [
+        ('', 'const n:int=40\nn=42\nreturn n'),
+        ('', 'const n:int=40\nreturn n+=2'),
+        ('', 'var n:int\nreturn n+=2'),
+        ('', 'var n:int\nn=n+1\nreturn n'),
+        ('', 'var n:int=40\nn+=2\nreturn n'),
+        ('', 'var n:float=1.0\nreturn n+=1'),
+        ('', 'var n:Optional[int]=40\nreturn n+=2'),
+        ('', 'var n:str="40"\nreturn n+=2'),
+        ('', 'var n:list[int]=[40]\nreturn n+=2'),
+        ('', 'var s:str="x"\nvar old:str=s.move()\ns=s[0]\nreturn 42'),
+        ('', 'var s:str="x"\nvar b:str=s.borrow()\nb="*"\nreturn 42'),
+        ('', 'var s:str="x"\nconst b:str=s.borrow()\nb[0]="*"\nreturn 42'),
+        ('', 'var s:str="x"\nconst b:str=s.borrow()\ns[0]="*"\nreturn b[0][0]'),
+        ('', 'const s:str="x"\ns[0]="*"\nreturn 42'),
+        ('', 'const a:Optional[int]=1\na=42\nreturn 42'),
+        (cell, 'const c:Cell=Cell(n=1)\nc.n=42\nreturn c.n'),
+        (cell, 'var c:Cell=Cell(n=1)\nreturn c+=42'),
+    ]:
+        for public in [False, True]:
+            check_body(body, header=header, valid=False, public=public)
