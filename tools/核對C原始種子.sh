@@ -558,18 +558,18 @@ env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror \
     -Dvoiles_seed_entry=voiles_local_rules_entry -I"$src" -c "$work/pending_rules.c" -o "$work/pending_rules.o"
 env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror -I"$src" \
     "$root/tools/核對種子初始化分段.c" -o "$work/pending-original"
-for unit in call_checks method_lookup signatures call_arguments signature_output function_headers record_rules; do
+for unit in call_checks method_lookup signatures call_arguments signature_output function_headers record_rules native_records; do
     "$work/seed/compiler" emit-c "$src/$unit.voil" > "$work/$unit-probe.c"
     env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror \
         "-Dvoiles_seed_entry=voiles_${unit}_entry" -I"$src" -c "$work/$unit-probe.c" -o "$work/$unit-probe.o"
 done
 env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror -DVOILES_LOCAL_RULES \
     -DVOILES_CALL_CHECKS -DVOILES_METHOD_LOOKUP -DVOILES_SIGNATURES \
-    -DVOILES_CALL_ARGUMENTS -DVOILES_SIGNATURE_OUTPUT -DVOILES_FUNCTION_HEADERS -DVOILES_RECORD_RULES -I"$src" \
+    -DVOILES_CALL_ARGUMENTS -DVOILES_SIGNATURE_OUTPUT -DVOILES_FUNCTION_HEADERS -DVOILES_RECORD_RULES -DVOILES_NATIVE_RECORDS -I"$src" \
     "$root/tools/核對種子初始化分段.c" "$work/pending_rules.o" \
     "$work/call_checks-probe.o" "$work/method_lookup-probe.o" "$work/signatures-probe.o" \
     "$work/call_arguments-probe.o" "$work/signature_output-probe.o" \
-    "$work/function_headers-probe.o" "$work/record_rules-probe.o" -o "$work/pending-rebuilt"
+    "$work/function_headers-probe.o" "$work/record_rules-probe.o" "$work/native_records-probe.o" -o "$work/pending-rebuilt"
 "$work/pending-original" > "$work/pending-original.out"
 "$work/pending-rebuilt" > "$work/pending-rebuilt.out"
 cmp "$work/pending-original.out" "$work/pending-rebuilt.out"

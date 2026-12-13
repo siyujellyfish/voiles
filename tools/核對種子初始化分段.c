@@ -488,6 +488,37 @@ static void check_record_construction(void) {
     release_names(&supplied);
 }
 
+/* 比較空結構、純量結構與跨多段混合欄位的完整配置及清理產碼。 */
+static void check_record_layout(void) {
+    assert(!records && !record_count);
+    records=calloc(3,sizeof *records);
+    assert(records);
+    record_count=3;
+    const size_t counts[]={0,2048,LARGE};
+    for(size_t r=0;r<record_count;r++) {
+        SeedRecord *record=&records[r];
+        record->fields=(Names){.items=entries,.count=counts[r],.capacity=counts[r]};
+        for(size_t i=0;i<counts[r];i++) {
+            int text=r==2 && (i%2048==0 || i%2048==2047);
+            append(&record->types,text?(Span){"str",3}:(Span){"int",3});
+            record->owns_text |= text;
+        }
+    }
+    FILE *stream=tmpfile();
+    assert(stream);
+    emit_record_types(stream);
+    assert(!fflush(stream));
+    rewind(stream);
+    int byte;
+    while((byte=fgetc(stream))!=EOF) assert(putchar(byte)!=EOF);
+    assert(!ferror(stream) && !fclose(stream));
+    puts("大型結構配置及清理產碼比對完成");
+    for(size_t r=0;r<record_count;r++) release_names(&records[r].types);
+    free(records);
+    records=NULL;
+    record_count=0;
+}
+
 static void check_scope(void) {
     Names entry={.items=entries,.count=LARGE,.capacity=LARGE};
     Span expected[]={entries[0],entries[BOUNDARY-1],entries[BOUNDARY],
@@ -595,6 +626,7 @@ int main(int argc,char **argv) {
     check_mixed_header(2049);
     check_mixed_header(2050);
     check_record_construction();
+    check_record_layout();
     check_scope();
     check_join();
     puts("初始化分段邊界通過");
