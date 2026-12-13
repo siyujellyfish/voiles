@@ -474,3 +474,11 @@ integer_values.voil 增加公開及種子幅值兩種巡覽模式，移植 seed_
 S6-169-D1-A 原 HEAD 8370432 全部 CI 已通過，納入 #1112 最新整合 HEAD d7c9265，重新驗證。
 
 S6-169-C3/C4 整合 HEAD d7c9265 全部必要 CI 已通過，合併至 66e9d91。S6-169-D1-A 整合 HEAD fd05468 全部 CI 已通過，納入正式 S6-169-C4 主線重新驗證。
+
+### S6-169-D1-B decimal64 常值巡覽遷移
+
+decimal_literal.voil 擴充模式 1/2/3，移植整數及小數部分掃描、首非零位判斷、捨入尾端 sticky 掃描。每段最多 2048 位，C 保留逐位字元／指標、跨度、分段調度及原生診斷；保留整數第 403 位後溢位、原 leading zero／小數部分拒絕、全零及下溢行為。sticky 僅於既有捨入核心要求時掃描，使用獨立機器與尾端游標，不改變原 DecimalInput 或 round-half-even。既有獨立 Python decimal64 參考及兩代產碼比對增加 25 組（2047/2048/2049/8192/16385 位，全零、首非零、半數偶捨及尾端 sticky）。decimal_expression.h 的數值探測、其餘詞彙掃描及執行期十進位 C 尚未遷移。待最新 HEAD CI。
+
+S6-169-D1-B 原 HEAD 2696ddec 全部 CI 已通過，納入 #1113 最新整合 HEAD d7729e4，重新驗證。
+
+S6-169-D1-A 整合 HEAD d7729e4 全部必要 CI 已通過，合併至 e92258c。S6-169-D1-B 整合 HEAD 817edc2 全部 CI 已通過，納入正式 S6-169-D1-A 主線重新驗證。
