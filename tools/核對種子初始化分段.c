@@ -73,6 +73,32 @@ static void check_field_commit(void) {
     assert(pending.count==0 && uninitialized.count==0);
 }
 
+/* 跨段正反向搜尋必須保持各自的第一個／最後一個名稱語意。 */
+static void check_name_search(void) {
+    Names table={.items=entries,.count=LARGE,.capacity=LARGE};
+    const size_t indices[]={0,BOUNDARY-1,BOUNDARY,BOUNDARY+1,LARGE-1};
+    for(size_t k=0;k<sizeof indices/sizeof *indices;k++) {
+        size_t i=indices[k];
+        assert(first_name_index(&table,entries[i])==i);
+        assert(binding_index(&table,entries[i],table.count,BY_NAME)==i);
+    }
+    char duplicate[24];
+    memcpy(duplicate,entries[BOUNDARY].p,entries[BOUNDARY].n+1);
+    Span target={duplicate,entries[BOUNDARY].n};
+    Span saved=entries[LARGE-1];
+    entries[LARGE-1]=target;
+    assert(first_name_index(&table,target)==BOUNDARY);
+    assert(binding_index(&table,target,table.count,BY_NAME)==LARGE-1);
+    assert(declaration_index(&table,target)==LARGE-1);
+    assert(declaration_index(&table,entries[BOUNDARY])==BOUNDARY);
+    entries[LARGE-1]=saved;
+    Span absent={"absent",6};
+    assert(first_name_index(&table,absent)==SIZE_MAX);
+    assert(binding_index(&table,absent,table.count,BY_NAME)==SIZE_MAX);
+    Names empty={0};
+    assert(first_name_index(&empty,target)==SIZE_MAX);
+}
+
 static void check_scope(void) {
     Names entry={.items=entries,.count=LARGE,.capacity=LARGE};
     Span expected[]={entries[0],entries[BOUNDARY-1],entries[BOUNDARY],
@@ -125,6 +151,7 @@ int main(void) {
     check_commit(BOUNDARY);
     check_commit(BOUNDARY+1);
     check_field_commit();
+    check_name_search();
     check_scope();
     check_join();
     puts("初始化分段邊界通過");

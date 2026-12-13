@@ -3,7 +3,7 @@ typedef struct { Span binding; int moved; } NodeChange;
 static struct { NodeChange *items; size_t count, capacity; } node_changes;
 
 /* 名稱取最近的可見宣告。型別、借用及移交依原宣告位置比對，避免槽位重用。 */
-enum LookupKind { BY_NAME=1, BY_DECLARATION, BY_CHANGE };
+enum LookupKind { BY_NAME=1, BY_DECLARATION, BY_CHANGE, BY_FIRST_NAME };
 #ifdef VOILES_LOCAL_RULES
 #include "seed_runtime.h"
 extern int64_t voiles_local_rules_entry(SeedMachine *);
@@ -23,6 +23,12 @@ static int64_t binding_fact(void *context,const char *op,const char *key) {
         --q->next;
         return 1;
     }
+    if(!strcmp(key,"following")) {
+        if(q->next==q->floor) return 0;
+        ++q->next;
+        return 1;
+    }
+    if(!strcmp(key,"first_spelling")) return same(q->table->items[q->next-1],q->target);
     if(!strcmp(key,"spelling")) return same(q->table->items[q->next],q->target);
     if(!strcmp(key,"declaration")) return q->table->items[q->next].p==q->target.p;
     if(!strcmp(key,"change")) return node_changes.items[q->next].binding.p==q->target.p;
@@ -44,6 +50,23 @@ static size_t binding_index(const Names *table,Span target,size_t limit,enum Loo
         Span candidate=kind==BY_CHANGE ? node_changes.items[limit].binding : table->items[limit];
         if(kind==BY_NAME ? same(candidate,target) : candidate.p==target.p) return limit;
     }
+#endif
+    return SIZE_MAX;
+}
+/* 工廠及匯入表沿用第一個相符名稱，而非區域宣告的最近名稱。 */
+static size_t first_name_index(const Names *table,Span target) {
+#ifdef VOILES_LOCAL_RULES
+    BindingSearch q={.table=table,.target=target,.kind=BY_FIRST_NAME};
+    while(q.next<table->count) {
+        size_t remaining=table->count-q.next;
+        q.floor=q.next+(remaining>8192 ? 8192 : remaining);
+        SeedMachine machine={.context=&q,.host=binding_fact};
+        int64_t result=voiles_local_rules_entry(&machine);
+        if(result==1) return q.next-1;
+        if(result!=0 || q.next!=q.floor) abort();
+    }
+#else
+    for(size_t i=0;i<table->count;i++) if(same(table->items[i],target)) return i;
 #endif
     return SIZE_MAX;
 }

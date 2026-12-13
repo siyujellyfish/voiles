@@ -18,12 +18,10 @@ static int invoke_fact(ScalarCall *f,const char *key) {
     if(!strcmp(key,"qualified")) return f->qualified;
     if(!strcmp(key,"imports")) return imported_count!=0;
     if(!strcmp(key,"alias")) {
-        for(size_t i=0;i<imported_aliases.count;++i)
-            if(same(f->target,imported_aliases.items[i])) {
-                f->target=imported_symbols.items[i];
-                return 1;
-            }
-        return 0;
+        size_t i=first_name_index(&imported_aliases,f->target);
+        if(i==SIZE_MAX) return 0;
+        f->target=imported_symbols.items[i];
+        return 1;
     }
     if(!strcmp(key,"hidden")) {
         for(size_t i=0;i<imported_count;++i) if(same(functions.items[i],f->target)) return 1;

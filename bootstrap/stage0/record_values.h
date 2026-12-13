@@ -1,7 +1,6 @@
 static SeedRecord *factory(Span n) {
-    for(size_t i=0;i<factories.count;i++)
-        if(same(factories.items[i],n)) return record_type(factory_types.items[i]);
-    return NULL;
+    size_t i=first_name_index(&factories,n);
+    return i==SIZE_MAX ? NULL : record_type(factory_types.items[i]);
 }
 
 static void default_value(Span type) {
