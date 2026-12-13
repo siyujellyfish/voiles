@@ -1,0 +1,31 @@
+import host
+
+fn main()->int{
+    const count:int = host.option_fact("count")
+    if(count == 2){
+        if(host.option_is("--version") != 0 and host.option_fact("version") != 0){return 1}
+        if(host.option_is("--help") != 0){return 2}
+        if(host.option_is("test") != 0){return 4}
+        if(host.option_fact("path") != 0){return 7}
+        return 0
+    }
+    if(count < 3){return 0}
+    if(host.option_is("run") != 0 and (count == 3 or host.option_flag("--") != 0)){return 3}
+    if(count == 3){
+        if(host.option_is("test") != 0){return 4}
+        if(host.option_is("check") != 0){return 8}
+        if(host.option_is("check-single") != 0){return 9}
+    }else{
+        if(count != 5){return 0}
+        if(host.option_flag("-o") != 0){
+            if(host.option_is("build") != 0){return 5}
+            if(host.option_is("pack") != 0){return 6}
+            return 0
+        }
+        if(host.option_flag("--tokens") == 0){return 0}
+    }
+    if(host.option_is("emit-c") != 0){return 10}
+    if(host.option_is("emit-rust") != 0){return 11}
+    if(host.option_is("emit-digits-c") != 0){return 12}
+    return 0
+}

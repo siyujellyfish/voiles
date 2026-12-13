@@ -65,6 +65,9 @@ units='
     native_prototypes:NATIVE_PROTOTYPES
     native_records:NATIVE_RECORDS
     native_startup:NATIVE_STARTUP
+    compile_driver:COMPILE_DRIVER
+    seed_options:SEED_OPTIONS
+    standard_calls:STANDARD_CALLS
     native_prelude:NATIVE_PRELUDE
     call_arguments:CALL_ARGUMENTS
     signature_output:SIGNATURE_OUTPUT

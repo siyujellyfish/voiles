@@ -1,0 +1,36 @@
+import host
+
+fn parse_source()->int{
+    if(host.driver_fact("single") != 0){
+        if(host.at("import") != 0 or host.at("struct") != 0 or host.at("share") != 0 or host.at("async") != 0){return -1}
+    }
+    var status:int = 0
+    if(host.driver_fact("rust") == 0){
+        if(host.driver_fact("digits") == 0 and host.driver_step("import") != 0){return 0}
+        status = host.driver_step("shared_int")
+        status = status + host.driver_step("shared_text")
+    }
+    if(host.driver_fact("digits") == 0){status = status + host.driver_step("scan")}
+    return status + host.driver_step("parse")
+}
+
+fn main()->int{
+    var status:int = parse_source()
+    if(status != 0){return status}
+    status = status + host.driver_step("verify")
+    if(host.driver_fact("digits") != 0){
+        if(host.driver_fact("host") != 0){return -2}
+        status = status + host.driver_step("exports")
+    }
+    if(host.driver_fact("check") != 0){
+        if(host.driver_fact("module") != 0 or host.driver_fact("host") != 0){return -3}
+        return status + host.driver_step("finish")
+    }
+    status = status + host.driver_step("finish")
+    if(host.driver_fact("rust") != 0){return status + host.driver_step("body")}
+    status = status + host.driver_step("prelude")
+    status = status + host.driver_step("records")
+    status = status + host.driver_step("prototypes")
+    status = status + host.driver_step("body")
+    return status + host.driver_step("startup")
+}
