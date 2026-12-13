@@ -79,8 +79,8 @@ with tempfile.TemporaryDirectory() as directory:
             if (run.returncode, run.stdout, run.stderr) != (int(bool(error)), '', expected):
                 raise AssertionError((expression, run))
 
-    def check_condition(expr, *, header='', valid=True, public=False, rust=False, execute=True):
-        source = header + 'fn main()->int{\nif(' + expr + '){return 42}else{return 0}\n}\n'
+    def check_body(body, *, header='', valid=True, public=False, rust=False, execute=True, module=False):
+        source = header + 'fn main()->int{\n' + body + '\n}\n'
         path.write_text(source, encoding='utf-8')
         env = dict(os.environ)
         if public:
@@ -94,22 +94,25 @@ with tempfile.TemporaryDirectory() as directory:
         old = result(seed, 'emit-c')
         new = result(rebuilt, 'emit-c')
         if old != new or new[0] != int(not valid) or bool(new[1]) != valid or bool(new[2]) == valid:
-            raise AssertionError((expr, old[0], old[2], new[0], new[2]))
-        if lexer:
+            raise AssertionError((body, old[0], old[2], new[0], new[2]))
+        if lexer and not module:
             tokens = path.with_suffix('.tokens')
             with tokens.open('w', encoding='utf-8') as stream:
                 subprocess.run([lexer, path, '--compact'], stdout=stream, check=True, timeout=10)
             compact = result(rebuilt, 'emit-c', '--tokens', tokens)
             if compact != new:
-                raise AssertionError((expr, '精簡記號', compact[2], new[2]))
+                raise AssertionError((body, '精簡記號', compact[2], new[2]))
         if rust:
             reference = result(seed, 'emit-rust')
             if reference[0] or not reference[1] or reference != result(rebuilt, 'emit-rust'):
-                raise AssertionError((expr, 'Rust 產碼', reference[2]))
+                raise AssertionError((body, 'Rust 產碼', reference[2]))
         if valid and execute:
             actual = result(rebuilt, 'run')
             if actual != (0, '42\n', ''):
-                raise AssertionError((expr, actual))
+                raise AssertionError((body, actual))
+
+    def check_condition(expr, **options):
+        check_body('if(' + expr + '){return 42}else{return 0}', **options)
 
     for expr in ['1<2', '2>1', '1<=1', '1>=1', '1==1', '1!=2', 'not not true',
                  'not not not false', '1<2 and true', '1>2 or true']:
@@ -127,3 +130,73 @@ with tempfile.TemporaryDirectory() as directory:
         check_condition(expr, valid=False, public=True)
     for depth in [128, 129]:
         check_condition('(' * depth + 'true' + ')' * depth, valid=depth == 128, execute=False)
+
+    # 單一來源另從精簡記號重建。呼叫過程不得覆寫外層的引數槽位。
+    text_fn = 'fn read(s:str)->int{return s[0][0]}\n'
+    cell = 'struct Cell{var n:int}\n'
+    diff = 'fn diff(a:int,b:int)->int{return a-b}\n'
+    ident = 'fn id(n:int)->int{return n}\n'
+    for header, body in [
+        ('', 'const x:int=41\nvar y:int=x+1\nreturn y'),
+        ('', 'var x:int=41\nif(true){const x:int=x+1\nreturn x}else{return 0}'),
+        ('', 'var x:int\nif(false){return 0}else{x=42}\nreturn x'),
+        ('', 'var xs:list[int]=[1,42]\nreturn xs.pop()'),
+        ('', 'var xs:list[int]=[1,2]\nreturn len(xs)+40'),
+        ('', 'var s:str="42"\nreturn s.to_int()'),
+        ('', 'const s:str="*"\nreturn s[0][0]'),
+        ('', 'const s:str="**"\nreturn len(s)+40'),
+        ('share n:int=42\n', 'return n'),
+        (cell, 'var x:Cell=Cell(n=42)\nreturn x.n'),
+        (cell + 'fn read(c:Cell)->int{return c.n}\n', 'var x:Cell=Cell(n=42)\nreturn read(x.move())'),
+        (text_fn, 'const s:str="*"\nreturn read(s)+s[0][0]-42'),
+        (text_fn, 'var s:str="*"\nreturn read(s=s.move())'),
+        (text_fn + 'fn star()->str{return "*"}\n', 'return read(star())'),
+        (diff, 'return diff(b=diff(a=10,b=2),a=50)'),
+        (diff + ident, 'return diff(id(50),id(8))'),
+        ('async fn answer()->int{return 42}\n', 'return await answer()'),
+        ('fn ok()->bool{return true}\n', 'if(ok()){return 42}else{return 0}'),
+        (text_fn, 'return ' + '+'.join(['read("*")'] * 33) + '-1344'),
+    ]:
+        check_body(body, header=header)
+    for header, body in [
+        ('', 'var x:int=x\nreturn x'),
+        ('', 'const x:int=42\nvar x:int=1\nreturn x'),
+        ('', 'var x:int\nif(true){x=42}\nreturn x'),
+        ('', 'var x:Optional[int]=42\nreturn x'),
+        ('', 'var x:float=42.0\nreturn x'),
+        ('', 'var s:str="42"\nreturn s.unknown()'),
+        ('', 'const xs:list[int]=[42]\nreturn xs.pop()'),
+        ('', 'var xs:list[bool]=[true]\nreturn xs.pop()'),
+        ('', 'return host.at_end()'),
+        ('', 'return missing'),
+        (text_fn, 'var s:str="*"\nvar n:int=read(s.move())\nreturn s[0][0]'),
+        (text_fn, 'return read(bad="*")'),
+        (diff, 'return diff(b=2,a=diff(b=3,b=4))'),
+        (ident, 'return await id(42)'),
+        ('async fn answer()->int{return 42}\n', 'return answer()'),
+        ('fn f()->none{return none}\n', 'return f()'),
+        ('fn f()->Optional[int]{return 42}\n', 'return f()'),
+        ('fn f()->str{return "*"}\n', 'return f()'),
+    ]:
+        check_body(body, header=header, valid=False)
+    for body in ['var x:int=41\nconst y:int=x+1\nreturn y', 'return id(42)', 'return id(40)+2']:
+        check_body(body, header=ident, rust=True)
+    for call in ['host.at_end()', 'host.at("x")']:
+        check_body('return ' + call, header='import host\n', rust=True, execute=False)
+
+    # 模組匯入僅支援來源輸入。限定名稱的權限不可延伸至下一次普通呼叫。
+    path.with_name('lib.voil').write_text(
+        'share n:int=42\nshare t:str="*"\nfn value()->int{return 42}\nfn _hidden()->int{return 0}\n',
+        encoding='utf-8')
+    for directive, expr, valid in [
+        ('lib', 'lib.value()', True),
+        ('lib', 'lib.n', True),
+        ('lib', 'lib.t[0][0]', True),
+        ('lib', 'lib._hidden()', False),
+        ('lib', 'lib.missing()', False),
+        ('lib', 'lib.value()+value()', False),
+        ('value from lib as answer', 'answer()', True),
+        ('value from lib as answer', 'value()', False),
+        ('n from lib as answer', 'answer', True),
+    ]:
+        check_body('return ' + expr, header='import ' + directive + '\n', valid=valid, module=True)

@@ -18,7 +18,7 @@ static Names shared_ints;
 static Span qualified_module;
 static Names imported_symbols, imported_aliases;
 static size_t imported_text_count;
-static int reading_imported_entry, qualified_call;
+static int reading_imported_entry;
 static unsigned nesting;
 static struct { size_t ints, vars, constants, moves, text_moves, expired, node_moves; } scope_base[192];
 
@@ -482,6 +482,28 @@ static void read_record_scalar(SeedRecord *,size_t,const char *);
 #else
 static void method_call(SeedRecord *,size_t,Span,int);
 #endif
+static void integer_record(SeedRecord *r,size_t i) {
+#ifdef VOILES_METHOD_DISPATCH
+    read_record_scalar(r,i,"int");
+#else
+    require_live_record(locals.items[i]); expect(".");
+    require_complete(locals.items[i]);
+    Span field=name();
+    if(starts("(")) { method_call(r,i,field,0); return; }
+    size_t slot=field_index(r,field);
+    Span type=r->types.items[slot];
+    if(is(type,"str")) {
+        fprintf(out,"byte_at(local_%zu.f%zu,",i,slot);
+        text_index(); fputs(",",out); text_index(); fputs(",SEED_SITE)",out);
+    } else {
+        if(!is(type,"int")) error("欄位需要整數");
+        fprintf(out,"local_%zu.f%zu",i,slot);
+    }
+#endif
+}
+#ifdef VOILES_INTEGER_VALUES
+static inline void local_value(Span n);
+#else
 static inline void local_value(Span n) {
     require_initialized(n);
     if(optional_int_name(n)) {
@@ -509,23 +531,7 @@ static inline void local_value(Span n) {
         if(same(locals.items[i],n)) {
             SeedRecord *r=record_type(local_record_type(locals.items[i]));
             if(r) {
-#ifdef VOILES_METHOD_DISPATCH
-                read_record_scalar(r,i,"int");
-#else
-                require_live_record(locals.items[i]); expect(".");
-                require_complete(locals.items[i]);
-                Span field=name();
-                if(starts("(")) { method_call(r,i,field,0); return; }
-                size_t slot=field_index(r,field);
-                Span type=r->types.items[slot];
-                if(is(type,"str")) {
-                    fprintf(out,"byte_at(local_%zu.f%zu,",i,slot);
-                    text_index(); fputs(",",out); text_index(); fputs(",SEED_SITE)",out);
-                } else {
-                    if(!is(type,"int")) error("欄位需要整數");
-                    fprintf(out,"local_%zu.f%zu",i,slot);
-                }
-#endif
+                integer_record(r,i);
                 return;
             }
             if(rust) { fputs("v_",out); write_span(n); }
@@ -545,6 +551,7 @@ static inline void local_value(Span n) {
     if(single_source_io) { cursor=n.p; error("靜態錯誤: 找不到已宣告且可讀取的具名變數"); }
     value_failure("未知或未初始化的區域名稱");
 }
+#endif
 /* Resolve the source spelling before emitting the canonical record type. */
 static SeedRecord *visible_record(Span root) {
     if(reading_imported_entry) {
@@ -571,6 +578,7 @@ static inline int at_record_binding(void) {
 }
 #include "record_values.h"
 #include "local_rules.h"
+#ifndef VOILES_INTEGER_VALUES
 static inline void begin_local(void) { statement_site();
     int mutable=take("var");
     if(!mutable) expect("const");
@@ -594,13 +602,16 @@ static inline void end_local(void) {
     else fprintf(out,"local_%zu = init; }\n",locals.count);
     append(&locals,pending_local);
 }
+#endif
 static Names unary_functions, unary_calls, nullary_calls, seed_bool_functions, seed_bool_calls;
 static size_t imported_count;
 static Names async_functions;
 #include "call_checks.h"
 #include "arguments.h"
-static inline void checked_call(Span target,int boolean,int awaited) {
-    int qualified=qualified_call; qualified_call=0;
+#ifdef VOILES_SCALAR_CALLS
+#include "scalar_calls.h"
+#else
+static inline void checked_call(Span target,int boolean,int awaited,int qualified) {
     if(imported_count && !qualified) {
         size_t slot=0;
         while(slot<imported_aliases.count && !same(target,imported_aliases.items[slot])) ++slot;
@@ -672,12 +683,16 @@ static inline void checked_call(Span target,int boolean,int awaited) {
     call_checks.items[check].reads_text=reads_text;
     if(boolean && rust) fputs("\n}",out);
 }
+#endif
 static inline void scalar_call(Span target,int boolean) {
-    checked_call(target,boolean,0);
+    checked_call(target,boolean,0,0);
 }
+#ifdef VOILES_INTEGER_VALUES
+#include "integer_values.h"
+#else
 static inline void atom(void) {
     if(!rust && take("await")) {
-        checked_call(name(),0,1);
+        checked_call(name(),0,1,0);
         (void)visit_borrows(0,AWAIT_BORROW);
         return;
     }
@@ -695,7 +710,7 @@ static inline void atom(void) {
             size_t i=0;
             while(i<imported_count && !same(functions.items[i],symbol)) ++i;
             if(i==imported_count || contains(&text_results,symbol)) error("需要模組整數函式");
-            qualified_call=1; scalar_call(symbol,0);
+            checked_call(symbol,0,0,1);
         } else if(contains(&shared_text,symbol)) {
             size_t id=0;
             while(id<imported_text_count && !same(shared_text.items[id],symbol)) ++id;
@@ -731,6 +746,7 @@ static inline void atom(void) {
     }
 }
 
+#endif
 static inline int at_end(void) { space(); return !*cursor; }
 static inline void import_host(void) { expect("import"); expect("host"); host_imported=1; }
 #include "list_body.h"

@@ -1,0 +1,123 @@
+import host
+
+fn declare()->int{
+    var status:int = host.int_step("site")
+    const mutable:int = host.int_take("var")
+    if(mutable == 0){status = status + host.expect("const")}
+    status = status + host.int_step("pending")
+    if(mutable != 0 and host.int_fact("rust") == 0){status = status + host.int_step("mutable")}
+    if(host.int_fact("allowed") == 0){return -1}
+    status = status + host.int_step("space")
+    if(host.int_fact("single") != 0 and host.at(":") == 0){return -2}
+    status = status + host.expect(":") + host.expect("int")
+    if(host.int_fact("single") != 0 and mutable == 0 and host.at("=") == 0){return -3}
+    status = status + host.expect("=") + host.int_step("initial")
+    if(host.int_fact("rust") != 0){
+        if(mutable != 0){status = status + host.int_write("let mut v_")}
+        else{status = status + host.int_write("let v_")}
+        return status + host.int_step("write_pending") + host.int_write(": i64 = ")
+    }
+    return status + host.int_write("int64_t local_") + host.int_step("count") + host.int_write("; {\n")
+}
+
+fn commit()->int{
+    var status:int = 0
+    if(host.int_fact("rust") != 0){status = host.int_write(";\n")}
+    else{status = host.int_write("local_") + host.int_step("count") + host.int_write(" = init; }\n")}
+    return status + host.int_step("bind")
+}
+
+fn read()->int{
+    var status:int = host.int_step("initialized")
+    if(host.int_fact("optional") != 0){return -4}
+    const kind:int = host.int_fact("collection")
+    if(kind != 0){
+        if(kind != 1){return -5}
+        status = status + host.int_step("writable_slot") + host.expect(".") + host.expect("pop")
+        return status + host.expect("(") + host.expect(")") + host.int_step("pop")
+    }
+    if(host.int_fact("text") != 0){
+        if(host.int_take(".") == 0){return status + host.int_step("byte")}
+        return status + host.expect("to_int") + host.expect("(") + host.expect(")") + host.int_step("parse")
+    }
+    if(host.int_fact("decimal") != 0){return -6}
+    if(host.int_fact("local") != 0){
+        if(host.int_fact("record") != 0){return status + host.int_step("record")}
+        if(host.int_fact("rust") != 0){return status + host.int_write("v_") + host.int_step("write")}
+        return status + host.int_write("local_") + host.int_step("slot")
+    }
+    if(host.int_fact("imported") != 0){
+        if(host.int_fact("alias") == 0){return -7}
+    }else if(host.int_fact("shared") == 0){return -7}
+    return status + host.int_write("shared_") + host.int_step("write")
+}
+
+fn member()->int{
+    var status:int = host.int_step("name")
+    if(host.int_fact("private") != 0){return -8}
+    if(host.at("(") != 0){
+        if(host.int_fact("module_function") == 0 or host.int_fact("text_result") != 0){return -9}
+        return status + host.int_step("qualified")
+    }
+    if(host.int_fact("shared_text") != 0){
+        if(host.int_fact("module_text") == 0){return -10}
+        return status + host.int_step("module_byte")
+    }
+    if(host.int_fact("shared") == 0){return -11}
+    return status + host.int_write("shared_") + host.int_step("write")
+}
+
+fn builtin(length:int)->int{
+    var status:int = host.expect("(") + host.int_step("name")
+    if(length != 0){
+        if(host.int_fact("local") == 0){status = status + host.int_step("reject_collection")}
+        if(host.int_fact("collection") != 0){return status + host.int_step("size") + host.expect(")")}
+    }
+    status = status + host.int_step("text_slot") + host.expect(")")
+    if(length != 0){return status + host.int_step("length")}
+    return status + host.int_step("print")
+}
+
+fn callback(target:int)->int{
+    if(host.int_fact("host") == 0){return -12}
+    var status:int = host.expect(".") + host.int_step("name")
+    const arity:int = host.int_fact("arity")
+    status = status + host.expect("(")
+    if(target != 0){status = status + host.int_write("s.") + host.int_step("write") + host.int_write("(")}
+    else{status = status + host.int_write("s->host(s->context,\"") + host.int_step("write") + host.int_write("\",")}
+    if(arity != 0){status = status + host.int_step("literal")}
+    else if(target == 0){status = status + host.int_write("NULL")}
+    status = status + host.expect(")")
+    if(target != 0){return status + host.int_write(")?")}
+    return status + host.int_write(")")
+}
+
+fn atom()->int{
+    const target:int = host.int_fact("rust")
+    if(target == 0 and host.int_take("await") != 0){
+        return host.int_step("name") + host.int_step("await") + host.int_step("borrows")
+    }
+    var status:int = host.int_step("space")
+    if(host.int_fact("digit") != 0){return status + host.int_step("integer")}
+    status = status + host.int_step("name")
+    if(host.at("(") != 0 and host.int_fact("standard") != 0){
+        if(host.int_fact("standard_int") == 0){return -13}
+        return status + host.int_step("standard")
+    }
+    if(host.int_fact("module") != 0 and host.int_take(".") != 0){return status + member()}
+    if(target == 0 and host.int_fact("uses_text") != 0 and host.at("(") != 0){
+        if(host.int_name("len") != 0){return status + builtin(1)}
+        if(host.int_name("stdout") != 0){return status + builtin(0)}
+    }
+    if(host.int_name("host") != 0){return status + callback(target)}
+    if(host.at("(") == 0){return status + read()}
+    if(host.int_fact("text_result") != 0 or host.int_fact("factory") != 0){return -14}
+    return status + host.int_step("call")
+}
+
+fn main()->int{
+    if(host.int_fact("declare") != 0){return declare()}
+    if(host.int_fact("commit") != 0){return commit()}
+    if(host.int_fact("read") != 0){return read()}
+    return atom()
+}
