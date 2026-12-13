@@ -1,0 +1,126 @@
+import host
+
+fn scan_group()->int{
+    if(host.logic_take("(") == 0){return 0}
+    var depth:int = 1
+    while(depth > 0){
+        const symbol:int = host.logic_step("scan")
+        if(symbol == 0){return -4}
+        if(symbol == 40){depth = depth + 1}
+        if(symbol == 41){depth = depth - 1}
+    }
+    return host.logic_fact("standalone_end")
+}
+
+fn probe()->int{
+    if(host.logic_fact("decimal") != 0 or host.logic_fact("record") != 0 or host.logic_fact("group") != 0){return 1}
+    if(host.at("not") != 0 or host.at("true") != 0 or host.at("false") != 0 or host.logic_fact("local") != 0){return 1}
+    return host.logic_fact("standalone")
+}
+
+fn comparison()->int{
+    if(host.logic_compare("!=") != 0 or host.logic_compare("==") != 0){return 0}
+    if(host.logic_compare("<=") != 0 or host.logic_compare(">=") != 0){return 0}
+    if(host.logic_compare("<") != 0 or host.logic_compare(">") != 0){return 0}
+    return -1
+}
+
+fn boolean_value()->int{
+    if(host.logic_fact("record") != 0){return host.logic_step("record")}
+    if(host.at("true") != 0 or host.at("false") != 0 or host.logic_fact("local") != 0){
+        return host.logic_step("value")
+    }
+    return host.logic_step("call")
+}
+
+fn grouped(target:int)->int{
+    if(host.logic_fact("depth") >= 128){return -2}
+    var status:int = host.expect("(")
+    if(target != 0){status = status + host.logic_write("(")}
+    else{status = status + host.logic_write("int grouped; {\n")}
+    status = status + host.logic_step("nested") + host.expect(")")
+    if(target != 0){return status + host.logic_write(")")}
+    return status + host.logic_write("grouped = done || part; } part = grouped;\n")
+}
+
+fn operand(target:int)->int{
+    if(host.logic_fact("group") != 0){return grouped(target)}
+    if(host.logic_fact("decimal") != 0){
+        var dec:int = host.logic_write("int64_t lhs=") + host.logic_step("decimal") + host.expect("!=")
+        return dec + host.logic_write("; part=decimal_unequal(lhs,") + host.logic_step("decimal") + host.logic_write(");\n")
+    }
+    var status:int = 0
+    if(probe() != 0){
+        if(target == 0){status = host.logic_write("part = ")}
+        status = status + boolean_value()
+        if(host.logic_fact("public") != 0 and target == 0 and host.logic_take("!=") != 0){
+            status = status + host.logic_write("; part = part != (")
+            if(host.at("none") != 0 or host.logic_fact("digit") != 0){status = status + host.logic_step("reject")}
+            status = status + boolean_value() + host.logic_write(")")
+        }
+        if(target == 0){status = status + host.logic_write(";\n")}
+        return status
+    }
+    status = host.logic_step("left") + comparison()
+    if(status != 0){return status}
+    status = host.logic_step("right")
+    if(target == 0){status = status + host.logic_step("compare")}
+    return status
+}
+
+fn condition(target:int)->int{
+    var count:int = 0
+    var status:int = 0
+    while(host.logic_take("not") != 0){
+        count = count + 1
+        if(target != 0){status = status + host.logic_write("!(")}
+    }
+    status = status + operand(target)
+    if(status != 0){return status}
+    if(target != 0){
+        while(count > 0){
+            count = count - 1
+            status = status + host.logic_write(")")
+        }
+    }else if(count % 2 != 0){
+        status = status + host.logic_write("part = !part;\n")
+    }
+    return status
+}
+
+fn finish()->int{
+    var status:int = 0
+    if(host.at("<") != 0 or host.at(">") != 0 or host.at("==") != 0 or host.at("!=") != 0){
+        status = host.logic_step("reject")
+    }
+    return status + host.expect(")") + host.logic_step("clear")
+}
+
+fn branch(target:int)->int{
+    var status:int = 0
+    if(host.logic_fact("boolean_branch") != 0){
+        status = host.logic_step("expression")
+    }else{
+        if(host.logic_fact("valid") == 0){return -3}
+        if(host.at("and") == 0 and host.at("or") == 0){
+            status = finish()
+            if(target != 0){return status + host.logic_write(" {\n")}
+            return status + host.logic_step("direct")
+        }
+        if(target == 0){status = host.logic_step("first")}
+        status = status + host.logic_step("tail")
+    }
+    status = status + finish()
+    if(target != 0){return status + host.logic_write(" {\n")}
+    return status + host.logic_write("if (done || part) {\n")
+}
+
+fn main()->int{
+    if(host.logic_fact("scan") != 0){return scan_group()}
+    if(host.logic_fact("probe") != 0){return probe()}
+    if(host.logic_fact("comparison") != 0){return comparison()}
+    if(host.logic_fact("finish") != 0){return finish()}
+    const target:int = host.logic_fact("rust")
+    if(host.logic_fact("condition") != 0){return condition(target)}
+    return branch(target)
+}

@@ -47,6 +47,7 @@ units='
     signatures:SIGNATURES
     local_rules:LOCAL_RULES
     operators:OPERATORS
+    boolean_logic:BOOLEAN_LOGIC
     statements:STATEMENTS
     flow:FLOW
     record_rules:RECORD_RULES

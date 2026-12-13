@@ -1,5 +1,6 @@
 """比較兩代 C 輸出，並真的執行後代產物，檢查求值順序與短路。"""
 from pathlib import Path
+import os
 import subprocess
 import sys
 import tempfile
@@ -51,7 +52,8 @@ cases = [
 ]
 with tempfile.TemporaryDirectory() as directory:
     path = Path(directory) / 'main.voil'
-    seed, rebuilt = sys.argv[1:]
+    seed, rebuilt, *extra = sys.argv[1:]
+    lexer = extra[0] if extra else None
     for body in cases:
         path.write_text('fn main()->int{\n' + body + '\n}\n', encoding='utf-8')
         def invoke(compiler, mode):
@@ -76,3 +78,52 @@ with tempfile.TemporaryDirectory() as directory:
             expected = f'{path}:1:{error}\n' if error else ''
             if (run.returncode, run.stdout, run.stderr) != (int(bool(error)), '', expected):
                 raise AssertionError((expression, run))
+
+    def check_condition(expr, *, header='', valid=True, public=False, rust=False, execute=True):
+        source = header + 'fn main()->int{\nif(' + expr + '){return 42}else{return 0}\n}\n'
+        path.write_text(source, encoding='utf-8')
+        env = dict(os.environ)
+        if public:
+            env['VOILES_PUBLIC_CLI'] = '1'
+
+        def result(binary, mode, *args):
+            p = subprocess.run([binary, mode, path, *args], capture_output=True, encoding='utf-8',
+                               timeout=20, env=env)
+            return p.returncode, p.stdout, p.stderr
+
+        old = result(seed, 'emit-c')
+        new = result(rebuilt, 'emit-c')
+        if old != new or new[0] != int(not valid) or bool(new[1]) != valid or bool(new[2]) == valid:
+            raise AssertionError((expr, old[0], old[2], new[0], new[2]))
+        if lexer:
+            tokens = path.with_suffix('.tokens')
+            with tokens.open('w', encoding='utf-8') as stream:
+                subprocess.run([lexer, path, '--compact'], stdout=stream, check=True, timeout=10)
+            compact = result(rebuilt, 'emit-c', '--tokens', tokens)
+            if compact != new:
+                raise AssertionError((expr, '精簡記號', compact[2], new[2]))
+        if rust:
+            reference = result(seed, 'emit-rust')
+            if reference[0] or not reference[1] or reference != result(rebuilt, 'emit-rust'):
+                raise AssertionError((expr, 'Rust 產碼', reference[2]))
+        if valid and execute:
+            actual = result(rebuilt, 'run')
+            if actual != (0, '42\n', ''):
+                raise AssertionError((expr, actual))
+
+    for expr in ['1<2', '2>1', '1<=1', '1>=1', '1==1', '1!=2', 'not not true',
+                 'not not not false', '1<2 and true', '1>2 or true']:
+        check_condition(expr, rust=True)
+    for expr in ['(2+3)*2==10', 'not (false and 1/0==0)', 'true or (1/0==0)',
+                 '1.0!=2.0', 'false or true and true', 'not (true and (false or false))']:
+        check_condition(expr)
+    for arg in ['")"', '"("', '"a\\"("']:
+        check_condition('(ok(' + arg + '))', header='fn ok(s:str)->bool{return true}\n')
+    for expr in ['true!=false', 'not true!=true', 'false!=true and 2>1']:
+        check_condition(expr, public=True)
+    for expr in ['1', '1<2<3', 'not (true', '1==', 'true!=false']:
+        check_condition(expr, valid=False)
+    for expr in ['true!=none', 'false!=1', '1==2==3']:
+        check_condition(expr, valid=False, public=True)
+    for depth in [128, 129]:
+        check_condition('(' * depth + 'true' + ')' * depth, valid=depth == 128, execute=False)

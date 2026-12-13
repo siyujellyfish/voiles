@@ -1130,6 +1130,11 @@ static inline void begin_if(void) {
     if_condition_start();
     if(rust) fputs("if ",out);
 }
+static inline void boolean_expression(void);
+static unsigned condition_depth;
+#ifdef VOILES_BOOLEAN_LOGIC
+#include "boolean_logic.h"
+#else
 static inline int at_boolean_group(void) {
     if(!at("(")) return 0;
     const char *saved=cursor;
@@ -1188,12 +1193,6 @@ static inline const char *read_comparison(void) {
     value_failure("需要比較運算子");
     return NULL;
 }
-static inline void comparison(void) {
-    if(!nesting) error("比較式缺少本體");
-    comparison_op[nesting-1]=read_comparison();
-}
-static inline void boolean_expression(void);
-static unsigned condition_depth;
 static inline void condition_operand(void) {
     size_t negations=0;
     while(take("not")) { ++negations; if(rust) fputs("!(",out); }
@@ -1229,6 +1228,11 @@ static inline void condition_operand(void) {
     if(rust) {while(negations--) fputc(')',out);}
     else if(negations%2) fputs("part = !part;\n",out);
 }
+#endif
+static inline void comparison(void) {
+    if(!nesting) error("比較式缺少本體");
+    comparison_op[nesting-1]=read_comparison();
+}
 static inline void condition_tail(void) {
 #ifdef VOILES_OPERATORS
     parse_operators("condition",0);
@@ -1254,6 +1258,7 @@ static inline void boolean_result(void) {
     boolean_expression();
     if(!rust) fputs("int64_t result = done || part;\n",out);
 }
+#ifndef VOILES_BOOLEAN_LOGIC
 static inline void end_condition(void) {
     if(at("<") || at(">") || at("==") || at("!=")) reject_condition_type();
     expect(")");
@@ -1275,6 +1280,7 @@ static inline void branch(void) {
     if(rust) fputs(" {\n",out);
     else fprintf(out,"if (left %s right) {\n",comparison_op[nesting-1]);
 }
+#endif
 static inline void alternative(void) {
     if(!take("else")) {
         if(rust || at("}")) error("條件分支缺少返回值");
