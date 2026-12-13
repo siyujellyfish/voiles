@@ -534,6 +534,7 @@ done
 python=$(command -v python3)
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子延後簽章.py" "$work/standalone-parser" "$work/seed/compiler"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子原生輸出.py" "$work/standalone-parser" "$work/seed/compiler"
+env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子編譯流程.py" "$work/standalone-parser" "$work/seed/compiler"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子區域規則.py" "$work/standalone-parser" "$work/seed/compiler"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子持有權.py" "$work/standalone-parser" "$work/seed/compiler"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子十進位常值.py" "$work/standalone-parser" "$work/seed/compiler"
