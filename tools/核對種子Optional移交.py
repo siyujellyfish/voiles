@@ -44,3 +44,20 @@ verify(Path(sys.argv[1]).resolve(strict=True), [
     ("fn main()->int{\n" + "".join(f"var n{i}:int = {i}\n" for i in range(240))
      + "return n239 - n197\n}", 42),
 ])
+
+
+# 同一宣告在一臂反覆移交／恢復時，合流以最終狀態為準，而不是事件次數。
+def repeated_changes(restore_right):
+    head = "fn main()->int{\nvar x:Optional[int]=1\nvar old:Optional[int]=x.move()\n"
+    left = "x=42\nvar first:Optional[int]=x.move()\nx=42\n"
+    right = "x=42\nvar second:Optional[int]=x.move()\n"
+    if restore_right:
+        right += "x=42\n"
+    return (head + "if(false){\n" + left + "}else{\n" + right
+            + "}\nif(x!=none){return x}\nreturn 0\n}")
+
+
+verify(Path(sys.argv[1]).resolve(strict=True), [
+    (repeated_changes(True), 42),
+    (repeated_changes(False), "reject"),
+])

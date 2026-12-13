@@ -1,5 +1,25 @@
 import host
 
+fn collect_aliases()->int{
+    var status:int = 0
+    while(host.branch_action("next_alias") != 0){
+        if(host.branch_action("outer_alias") != 0){
+            status = status + host.branch_action("save_alias")
+        }
+    }
+    return status
+}
+
+fn merge_aliases()->int{
+    var status:int = 0
+    while(host.branch_action("next_saved") != 0){
+        if(host.branch_action("expired_alias") == 0){
+            status = status + host.branch_action("apply_alias")
+        }
+    }
+    return status
+}
+
 fn join(left:int,right:int)->int{
     var status:int = host.branch_action("merge")
     while(host.branch_action("next_yes") != 0){
@@ -30,6 +50,9 @@ fn finish_arm(exits:int)->int{
 }
 
 fn main()->int{
+    const mode:int = host.branch_action("alias_mode")
+    if(mode == 1){return collect_aliases()}
+    if(mode == 2){return merge_aliases()}
     const left:int = host.branch_action("then")
     var aliases:int = finish_arm(left)
     var right:int = 0
