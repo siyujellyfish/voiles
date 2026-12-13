@@ -168,6 +168,9 @@ static size_t text_id(Span n) {
     return owner_slot(id);
 }
 
+#ifdef VOILES_TEXT_EXPRESSION
+static void text_index(void);
+#else
 static void text_index(void) {
     expect("[");
     if(take("-")) fputs("-",out);
@@ -183,6 +186,7 @@ static void text_index(void) {
     expect("]");
 }
 
+#endif
 static void text_byte_slot(size_t id) {
     fprintf(out,"byte_at(local_%zu,",id);
     text_index();
@@ -289,6 +293,48 @@ static void interpolation(void) {
     expect("}");
 }
 
+static int at_borrow(void) {
+    const char *saved=cursor;
+    Span n=peek_word();
+    if(!n.n) return 0;
+    cursor=n.p+n.n;
+    int found=take(".") && at("borrow");
+    cursor=saved;
+    return found;
+}
+
+static unsigned char read_escape(void) {
+    const char *escapes="nrt0\\\"";
+    const char *match=*cursor ? strchr(escapes,*cursor) : NULL;
+    if(!match) error("不支援的字串跳脫");
+    unsigned char c=(unsigned char)"\n\r\t\0\\\""[match-escapes];
+    ++cursor;
+    return c;
+}
+
+static void text_conflict(void) {
+    if(public_cli && !single_source_io && last_emitted_site) {
+        cursor=last_emitted_site;
+        error("靜態錯誤: 區域字串仍有有效借用");
+    }
+    error("字串借用衝突");
+}
+
+static void register_text_alias(Span n,size_t id) {
+    size_t old_capacity=aliases.capacity;
+    append(&aliases,n);
+    if(old_capacity!=aliases.capacity) {
+        size_t *next=realloc(last_alias_read,aliases.capacity*sizeof *next);
+        if(!next) error("記憶體不足");
+        last_alias_read=next;
+    }
+    last_alias_read[aliases.count-1]=0;
+    append(&owners,locals.items[id]);
+}
+
+#ifdef VOILES_TEXT_EXPRESSION
+#include "text_expression.h"
+#endif
 static void text_literal(int formatted) {
     /* 精簡記號包含整段字串。只在已驗證的跨度內按位元組處理跳脫和插值。 */
     SeedToken *outer=tokens;
@@ -298,6 +344,9 @@ static void text_literal(int formatted) {
         end=source+current_token()->end;
         tokens=NULL;
     }
+#ifdef VOILES_TEXT_EXPRESSION
+    run_string((StringFrame){.mode=STRING_LITERAL,.formatted=formatted});
+#else
     expect("\"");
     fputs("({ Builder buf __attribute__((cleanup(drop_builder)))={0};\n",out);
     while(*cursor && *cursor!='"') {
@@ -308,20 +357,20 @@ static void text_literal(int formatted) {
             else if(c=='{') { interpolation(); continue; }
             else value_failure("未配對的右大括號");
         } else if(c=='\\') {
-            const char *escapes="nrt0\\\"";
-            const char *match=*cursor ? strchr(escapes,*cursor) : NULL;
-            if(!match) error("不支援的字串跳脫");
-            c=(unsigned char)"\n\r\t\0\\\""[match-escapes];
-            ++cursor;
+            c=read_escape();
         }
         fprintf(out,"append(&buf,\"\\%03o\",1,SEED_SITE);\n",c);
     }
     expect("\"");
+#endif
     if(end && cursor!=end) error("字串記號跨度不符");
     tokens=outer;
+#ifndef VOILES_TEXT_EXPRESSION
     fputs("finish(&buf,SEED_SITE); })",out);
+#endif
 }
 
+#ifndef VOILES_TEXT_EXPRESSION
 static void text_expression(void) {
     if(++result_depth>128) error("字串運算過深");
     if(standard_call_ahead()==STANDARD_TEXT) emit_standard(name());
@@ -351,16 +400,6 @@ static void text_expression(void) {
         }
     }
     --result_depth;
-}
-
-static int at_borrow(void) {
-    const char *saved=cursor;
-    Span n=peek_word();
-    if(!n.n) return 0;
-    cursor=n.p+n.n;
-    int found=take(".") && at("borrow");
-    cursor=saved;
-    return found;
 }
 
 static void text_binding(void) {
@@ -394,23 +433,12 @@ static void text_binding(void) {
         if(text_source(local_index(origin),BORROW_SOURCE,mutable)<0)
             error("借用來源不可變或已是借用");
         if(visit_borrows(id,mutable ? MUTABLE_BORROW : SHARED_BORROW)) {
-            if(public_cli && !single_source_io && last_emitted_site) {
-                cursor=last_emitted_site;
-                error("靜態錯誤: 區域字串仍有有效借用");
-            }
-            error("字串借用衝突");
+            text_conflict();
         }
-        size_t old_capacity=aliases.capacity;
-        append(&aliases,n);
-        if(old_capacity!=aliases.capacity) {
-            size_t *next=realloc(last_alias_read,aliases.capacity*sizeof *next);
-            if(!next) error("記憶體不足");
-            last_alias_read=next;
-        }
-        last_alias_read[aliases.count-1]=0;
-        append(&owners,locals.items[id]);
+        register_text_alias(n,id);
         fputs("NULL",out);
     } else text_expression();
     fputs(";\n",out);
     append(&locals,n); append(&text_locals,n);
 }
+#endif

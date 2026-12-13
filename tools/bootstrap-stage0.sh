@@ -42,6 +42,7 @@ units='
     position:SOURCE_POSITION
     utf8:-
     text_borrows:BORROWS
+    text_expression:TEXT_EXPRESSION
     collection_access:-
     signatures:SIGNATURES
     local_rules:LOCAL_RULES
