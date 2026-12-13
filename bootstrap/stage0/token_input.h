@@ -54,7 +54,7 @@ static void validate_span(SeedToken t) {
 }
 
 /* 註解內部的換行不分隔語句。 */
-static int skip_source_trivia(void) {
+static int scan_source_trivia(void) {
     int newline=0;
     for(;;) {
         cursor+=strspn(cursor," \t");
@@ -67,10 +67,16 @@ static int skip_source_trivia(void) {
             cursor+=strcspn(cursor,"\r\n");
         } else if(!strncmp(cursor,"\"\"\"",3)) {
             const char *end=strstr(cursor+3,"\"\"\"");
-            if(!end) error("語法錯誤: 多行註解缺少結束標記");
+            if(!end) return -1;
             cursor=end+3;
         } else return newline;
     }
+}
+
+static int skip_source_trivia(void) {
+    int result=scan_source_trivia();
+    if(result<0) error("語法錯誤: 多行註解缺少結束標記");
+    return result;
 }
 
 static void read_tokens(const char *rows) {

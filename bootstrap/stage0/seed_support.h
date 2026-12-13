@@ -34,10 +34,13 @@ static void voiles_position(const char *start,const char *end,size_t *line,size_
     }
 }
 #endif
-static inline void error(const char *reason) {
+static inline void report_at(const char *path,const char *input,const char *site,const char *reason) {
     size_t line,column;
-    voiles_position(source,cursor,&line,&column);
-    fprintf(stderr,"%s:%zu:%zu: %s\n",file,line,column,reason);
+    voiles_position(input,site,&line,&column);
+    fprintf(stderr,"%s:%zu:%zu: %s\n",path,line,column,reason);
+}
+static inline void error(const char *reason) {
+    report_at(file,source,cursor,reason);
     exit(1);
 }
 #include "diagnostic.h"
