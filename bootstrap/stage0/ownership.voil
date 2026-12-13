@@ -13,6 +13,18 @@ fn branch()->int{
     return 0
 }
 
+fn scan_changes()->int{
+    var status:int = 0
+    while(host.ownership_fact("next") != 0){
+        const action:int = branch()
+        if(action == 2){return 2}
+        if(action == 1 and host.ownership_fact("seen") == 0){
+            status = status + host.ownership_fact("keep")
+        }
+    }
+    return status
+}
+
 fn selection()->int{
     if(host.ownership_fact("boolean") != 0){return 1}
     if(host.ownership_fact("record") != 0){return 2}
@@ -22,6 +34,7 @@ fn selection()->int{
 }
 
 fn main()->int{
+    if(host.ownership_fact("scan") != 0){return scan_changes()}
     if(host.ownership_fact("branch") != 0){return branch()}
     return selection()
 }
