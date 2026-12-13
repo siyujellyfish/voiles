@@ -78,7 +78,7 @@ static int body_action(MethodBody *b,const char *key) {
     else if(!strcmp(key,"literal_int")) integer_literal();
     else if(!strcmp(key,"argument")) {
         if(!m->parameter.n || !same(name(),m->parameter) || !is(m->type,b->boolean?"bool":"int")) {
-            if(public_cli && !single_source_io) {
+            if(program_diagnostics && !single_source_io) {
                 cursor=method_site;
                 error("靜態錯誤: 方法簽章重複，或方法本體的型別與簽章不符");
             }

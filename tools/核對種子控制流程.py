@@ -102,23 +102,33 @@ fn ready()->bool{return self.ok}
     call = init + 'return c.adjust(5)'
     verify(main(call, counter.replace('self.n - 3 + k', '  50 - 5 - 3')))
     verify(main(call, counter.replace('self.n - 3 + k', 'self.ok')), None, '方法欄位型別不符')
-    verify(main(call, counter.replace('self.ok = true', 'self.ok = k')), None, '方法引數型別不符')
+    def verify_diagnostics(source, primary, detail):
+        verify(source, None, primary)
+        for binary in (seed, rebuilt):
+            code, out, err = invoke(binary, 'emit-c', path)
+            if code != 1 or out or detail not in err:
+                raise AssertionError((source, err))
+    verify_diagnostics(main(call, counter.replace('self.ok = true', 'self.ok = k')),
+                        ':4:1: 靜態錯誤: 方法簽章重複，或方法本體的型別與簽章不符', '方法引數型別不符')
     verify(main(call, counter.replace('var n:int', 'const n:int')), None, '不可修改常數欄位')
     verify(main(call, counter.replace('return self.ok', 'return self.ok + 1')), None)
-    verify(main(call.replace('var c:', 'const c:'), counter), None, '方法回傳型別或可變性不符')
+    verify_diagnostics(main(call.replace('var c:', 'const c:'), counter),
+                        ':12:1: 靜態錯誤: 需要已驗證的 int 返回值', '方法回傳型別或可變性不符')
 
     verify(main('var n:int=0\nfor i in 1..4{for j in 0..2{n=n+i+5}}\nreturn n'))
     verify(main('var n:int=0\nfor i in 0..4{if(i==1){continue}\nn=n+14}\nreturn n'))
     verify(main('var n:int=42\nfor i in 0..0{n=i}\nreturn n'))
     verify(main('for i in 0..1{}\nreturn i'), None)
     verify(main('var i:int=0\nfor i in 0..1{}\nreturn i'), None, '重複索引名稱')
-    verify(main('var n:int\nwhile(false){n=42}\nreturn n'), None, '讀取前必須初始化')
+    verify_diagnostics(main('var n:int\nwhile(false){n=42}\nreturn n'),
+                       ':5:1: 靜態錯誤: 回傳型別不符', '讀取前必須初始化')
     verify(main('var x:Optional[int]=none\nwhile(x==none){x=42}\nif(x!=none){return x}\nreturn 0'))
     loop = ('var owner:str="20"\nconst a:str=owner.borrow()\nvar n:int=0\n'
             'while(n<2){var before:int=a.to_int()\nowner="42"\nn=n+1\nEXIT}\nreturn owner.to_int()')
     verify(main(loop.replace('EXIT', 'break')))
     for exit_kind in ('continue', ''):
-        verify(main(loop.replace('EXIT', exit_kind)), None, '迴圈下一次迭代會讀到失效的借用')
+        verify_diagnostics(main(loop.replace('EXIT', exit_kind)),
+                           ':7:1: 靜態錯誤: 區域字串仍有有效借用', '迴圈下一次迭代會讀到失效的借用')
 
     moved = 'var x:Optional[int]=1\nvar old:Optional[int]=x.move()\n'
     read = '\nif(x!=none){return x}\nreturn 0'
@@ -146,7 +156,10 @@ fn ready()->bool{return self.ok}
         ('match(1){}',None,'缺少模式'),
         ('var n:int\nmatch(1){case 1{n=42}}\nreturn n',None,''),
     ]:
-        verify(main(body), expected, reason)
+        if reason == '重複模式':
+            verify_diagnostics(main(body), ':3:1: 靜態錯誤: 此模組語句缺少共享存取證明', reason)
+        else:
+            verify(main(body), expected, reason)
 
     optional = 'var x:Optional[int]=42\n'
     for body, expected in [
@@ -275,6 +288,21 @@ fn ready()->bool{return self.ok}
             checked = invoke(binary, 'check-single', path)
             if checked != (1, '', f'{path}:{location}: 語法錯誤: {message}\n'):
                 raise AssertionError((body, checked))
+
+    # 一般模組與裸檔均保留來源身分，即使診斷跨行或切換來源。
+    path.write_text('fn main()->int{\r\n"未閉合\r  """ }\n}', encoding='utf-8')
+    for binary in (seed, rebuilt):
+        expected = (f'{path}:1:15: 語法錯誤: 區塊左大括號缺少右大括號\n'
+                    f'{path}:2:1: 語法錯誤: 字串缺少結束雙引號\n'
+                    f'{path}:3:3: 語法錯誤: 多行註解缺少結束標記\n')
+        if invoke(binary, 'check-single', path) != (1, '', expected):
+            raise AssertionError(('錯誤順序', binary))
+    path.write_text('import missing\nfn main()->int{return 42}', encoding='utf-8')
+    missing = path.with_name('missing.voil')
+    for binary in (seed, rebuilt):
+        expected = f'{path}:1:1: 匯入失敗：{missing}: 檔案讀取錯誤（NotFound）\n'
+        if invoke(binary, 'check', path) != (1, '', expected):
+            raise AssertionError(('匯入診斷', binary))
 
     if lexer:
         # 即使註解文字形似關鍵字，也不能把其中一段冒充原始記號。

@@ -12,7 +12,7 @@ static int candidate_fact(CandidateFrame *f,const char *key) {
     if(!strcmp(key,"binding")) return f->binding;
     if(!strcmp(key,"assignment")) return f->assignment;
     if(!strcmp(key,"kind")) return initializer_kind(f->mask);
-    if(!strcmp(key,"public")) return public_cli && !single_source_io;
+    if(!strcmp(key,"public")) return program_diagnostics && !single_source_io;
     if(!strcmp(key,"allows_bool")) return (f->mask&2)!=0;
     if(!strcmp(key,"mutable")) return f->mutable;
     if(!strcmp(key,"item")) return f->use==OPTIONAL_ITEM;

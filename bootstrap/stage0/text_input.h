@@ -4,7 +4,7 @@ static Names shared_text, aliases, owners, invalid_aliases;
 static size_t *last_alias_read;
 static size_t parsed_calls;
 typedef enum { OWNER_EDIT, DIRECT_AWAIT } InvalidationReason;
-typedef struct { const char *site; InvalidationReason reason; } Invalidation;
+typedef struct { SourceSpan origin; InvalidationReason reason; } Invalidation;
 static Invalidation *invalidations;
 static void expire_text_alias(Span alias,InvalidationReason reason) {
     size_t capacity=invalid_aliases.capacity;
@@ -14,15 +14,16 @@ static void expire_text_alias(Span alias,InvalidationReason reason) {
         if(!next) error("記憶體不足");
         invalidations=next;
     }
-    invalidations[invalid_aliases.count-1]=(Invalidation){last_emitted_site,reason};
+    invalidations[invalid_aliases.count-1]=(Invalidation){diagnostic.origin,reason};
 }
 
 static void report_expired_alias(size_t index,const char *reason) {
-    Invalidation origin=invalidations[index];
-    if(public_cli && !single_source_io && origin.site) {
-        cursor=origin.site;
-        error(origin.reason==DIRECT_AWAIT ? "靜態錯誤: VB15-01-A：有效借用不得跨直接 await" :
-                                           "靜態錯誤: 區域字串仍有有效借用");
+    Invalidation invalid=invalidations[index];
+    if(program_diagnostics && !single_source_io && invalid.origin.token.p) {
+        report_at(invalid.origin.path,invalid.origin.input,invalid.origin.token.p,
+                  invalid.reason==DIRECT_AWAIT ? "靜態錯誤: VB15-01-A：有效借用不得跨直接 await" :
+                  "靜態錯誤: 區域字串仍有有效借用");
+        exit(1);
     }
     error(reason);
 }
@@ -313,7 +314,7 @@ static unsigned char read_escape(void) {
 }
 
 static void text_conflict(void) {
-    if(public_cli && !single_source_io && last_emitted_site) {
+    if(program_diagnostics && !single_source_io && last_emitted_site) {
         cursor=last_emitted_site;
         error("靜態錯誤: 區域字串仍有有效借用");
     }

@@ -30,7 +30,7 @@ static int assign_fact(WriteFrame *f,const char *key) {
     if(!strcmp(key,"record")) return local_record_type(locals.items[f->slot]).n!=0;
     if(!strcmp(key,"instance")) return record_type(local_record_type(locals.items[f->slot]))!=NULL;
     if(!strcmp(key,"single")) return single_source_io;
-    if(!strcmp(key,"public")) return public_cli;
+    if(!strcmp(key,"public")) return program_diagnostics;
     if(!strcmp(key,"borrowed")) return declaration_in(&borrowed_nodes,locals.items[f->slot]);
     if(!strcmp(key,"member")) return diagnostic.role==VALUE_MEMBER;
     if(!strcmp(key,"replace")) return diagnostic.role==VALUE_REPLACE;

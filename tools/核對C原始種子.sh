@@ -587,6 +587,9 @@ env -i PATH="$work/bin" "$cli" run "$work/borrow.voil" > "$work/actual"
 test "$(cat "$work/actual")" = 42
 sed 's/break/continue/' "$work/borrow.voil" > "$work/repeat.voil"
 if "$cli" check "$work/repeat.voil" 2>"$work/err"; then exit 1; fi
+grep -Fxq "$work/repeat.voil:8:9: 靜態錯誤: 區域字串仍有有效借用" "$work/err"
+if "$cli" emit-c "$work/repeat.voil" > "$work/actual" 2>"$work/err"; then exit 1; fi
+test ! -s "$work/actual"
 grep -q '失效的借用' "$work/err"
 for suite in M7例外 M7直接等待 M7字串; do
     env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對$suite.py" "$cli"

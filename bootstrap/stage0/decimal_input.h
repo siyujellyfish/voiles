@@ -1,7 +1,7 @@
 /* 後代由 decimal_literal.voil 完成常值捨入，初代沿用原生後端。 */
 static const char *decimal_start;
 static void decimal_overflow(void) {
-    if(public_cli && !single_source_io) {
+    if(program_diagnostics && !single_source_io) {
         cursor=decimal_start;
         error("語法錯誤: decimal64 常值超出有限數值範圍");
     }

@@ -329,7 +329,7 @@ static void scalar_declaration(SeedSignature *sig,int asynchronous,const char *f
 #else
     if(is(sig->function,"main")) {
 #endif
-        if(public_cli && !single_source_io) {
+        if(program_diagnostics && !single_source_io) {
             cursor=function_site;
             error("靜態錯誤: 跨檔直線執行需要已驗證的 int 函式簽章");
         }
@@ -555,7 +555,7 @@ static int call_step(CallArguments *f,const char *key) {
     else if(!strcmp(key,"copy")) fprintf(out,",arg_%zu",slot);
     else if(!strcmp(key,"optional")) {
         int mask=optional_signature_mask(sig->types.items[slot]);
-        if(public_cli && !single_source_io && !(mask&2) && (at("true") || at("false")) &&
+        if(program_diagnostics && !single_source_io && !(mask&2) && (at("true") || at("false")) &&
            return_site && return_site==last_emitted_site) {
             cursor=return_site;
             error("靜態錯誤: 需要已驗證的 int 返回值");

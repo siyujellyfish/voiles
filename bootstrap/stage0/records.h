@@ -87,7 +87,7 @@ static void seed_record(void) {
         if(take("=")) {
             space(); value.p=cursor;
             default_value(type);
-            if(public_cli && !single_source_io && is(type,"int") && at(".")) {
+            if(program_diagnostics && !single_source_io && is(type,"int") && at(".")) {
                 cursor=field_site;
                 error("靜態錯誤: 結構欄位型別或預設值缺少有效證明");
             }

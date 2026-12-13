@@ -24,6 +24,8 @@ static int invoke(char *const args[],int output) {
     if(pid==-1) {perror("fork"); return 1;}
     if(pid==0) {
         if(output>=0 && dup2(output,STDOUT_FILENO)==-1) {perror("dup2");_exit(1);}
+        /* 只有產碼子程序使用編譯期診斷。系統編譯器與使用者程式不繼承此設定。 */
+        if(output>=0 && setenv("VOILES_PROGRAM_DIAGNOSTICS","1",1)<0) { perror("setenv"); _exit(1); }
         execvp(args[0],args);
         perror(args[0]); _exit(1);
     }

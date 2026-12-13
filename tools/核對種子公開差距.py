@@ -138,7 +138,7 @@ def main():
     parser.add_argument("--require-positive-parity", action="store_true",
                         help="所有非靜態反例的四入口、診斷及原生產物均須一致")
     parser.add_argument("--guard-rejections", action="store_true",
-                        help="反例誤接受或檢查異常時失敗，合法來源缺口仍只報告")
+                        help="逐字比對靜態拒絕，另驗證其餘入口不會建立產物")
     args = parser.parse_args()
     if (args.strict or args.require_positive_parity) and not args.all_modes:
         parser.error("四入口驗收必須搭配 --all-modes")
@@ -167,6 +167,16 @@ def main():
                     target.parent.mkdir(parents=True, exist_ok=True)
                     target.write_text(code, encoding="utf-8")
                 outcome, detail = inspect(reference, seed, source, expected, env, args.all_modes)
+                if args.guard_rejections and outcome == "靜態拒絕一致" and not args.all_modes:
+                    # 保留 check 的獨立比較。另三個命令須在產碼前報出同一筆錯誤。
+                    for mode in ("run", "build", "pack"):
+                        target = source.parent / ("rejected-" + mode)
+                        options = [] if mode == "run" else ["-o", target]
+                        result = invoke([seed, mode, source, *options], source.parent, env)
+                        if result != detail["reference_check"] or target.exists():
+                            detail["seed_" + mode] = result
+                            detail[mode + "_artifact"] = target.exists()
+                            outcome = "反例入口不一致"
                 identity = hashlib.sha256(repr((program, modules)).encode("utf-8")).hexdigest()[:12]
                 counts[outcome] += 1
                 print(json.dumps({"suite": suite, "id": identity, "expected": expected,
@@ -177,7 +187,8 @@ def main():
     if args.require_positive_parity and counts["四入口及原生結果一致"] != sum(
             expected != "reject" for expected, _ in cases.values()):
         raise SystemExit("可執行來源的行為、診斷或產物仍有差異")
-    if args.guard_rejections and any(counts[k] for k in ("反例誤接受", "檢查異常", "反例入口不一致")):
+    if args.guard_rejections and any(counts[k] for k in (
+            "反例誤接受", "檢查異常", "反例入口不一致", "拒絕診斷不同", "正例遭拒絕")):
         raise SystemExit("種子反例或檢查安全守門失敗")
     if args.strict and counts["四入口靜態拒絕一致"] + counts["四入口及原生結果一致"] != len(cases):
         raise SystemExit("種子仍有公開來源差距")

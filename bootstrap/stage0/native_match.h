@@ -13,7 +13,7 @@ static int64_t case_integer(int initializer) {
         unsigned value=digit(c)?(unsigned)(c-'0'):c>='a' && c<='f'?(unsigned)(c-'a'+10):
                        c>='A' && c<='F'?(unsigned)(c-'A'+10):16;
         if(value>=base || magnitude>(limit-value)/base) {
-            if(initializer && public_cli && !single_source_io && value<base) {
+            if(initializer && program_diagnostics && !single_source_io && value<base) {
                 cursor=literal; error("語法錯誤: 整數初值超出範圍");
             }
             value_failure("無效整數模式");
