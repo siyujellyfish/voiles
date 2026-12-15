@@ -69,7 +69,17 @@ fn signature()->int{
     return status + host.real_write("(SeedMachine *s,unsigned depth,int64_t local_0,int64_t local_1) {\nseed_enter(s,depth);\n")
 }
 
+fn fraction_probe()->int{
+    var status:int = 0
+    while(host.real_fact("fraction_next") != 0){
+        status = status + host.real_fact("fraction_advance")
+    }
+    if(host.real_fact("fraction_more") != 0){return 2}
+    return status + host.real_fact("fraction_end")
+}
+
 fn main()->int{
+    if(host.real_fact("fraction_probe") != 0){return fraction_probe()}
     if(host.real_fact("probe") != 0){return probe()}
     if(host.real_fact("signature") != 0){return signature()}
     if(host.real_fact("atom") != 0){return atom()}

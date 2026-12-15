@@ -8,7 +8,36 @@ typedef struct {
 } RealFrame;
 static int run_real(RealFrame frame);
 
+/* 探測不提交全域游標，長整數前綴也不耗盡單次機器預算。 */
+typedef struct { const char *next; size_t budget; } FractionProbe;
+static int64_t fraction_host(void *context,const char *op,const char *key) {
+    FractionProbe *q=context;
+    if(strcmp(op,"real_fact")) abort();
+    if(!strcmp(key,"fraction_probe")) return 1;
+    if(!strcmp(key,"fraction_next")) {
+        if(!q->budget || !digit(*q->next)) return 0;
+        --q->budget;
+        return 1;
+    }
+    if(!strcmp(key,"fraction_advance")) { ++q->next; return 0; }
+    if(!strcmp(key,"fraction_more")) return digit(*q->next);
+    if(!strcmp(key,"fraction_end")) return *q->next=='.' && digit(q->next[1]);
+    abort();
+}
+static int probe_fraction(void) {
+    FractionProbe q={.next=cursor};
+    for(;;) {
+        const char *before=q.next;
+        q.budget=2048;
+        SeedMachine machine={.context=&q,.host=fraction_host};
+        int64_t result=voiles_decimal_expression_entry(&machine);
+        if(result==0 || result==1) return (int)result;
+        if(result!=2 || q.budget || q.next<=before) abort();
+    }
+}
+
 static int real_fact(RealFrame *f,const char *key) {
+    if(!strcmp(key,"fraction_probe")) return 0;
     if(!strcmp(key,"probe")) return f->mode==REAL_PROBE;
     if(!strcmp(key,"signature")) return f->mode==REAL_SIGNATURE;
     if(!strcmp(key,"atom")) return f->mode==REAL_ATOM;
@@ -16,11 +45,7 @@ static int real_fact(RealFrame *f,const char *key) {
     if(!strcmp(key,"rust")) return rust;
     if(!strcmp(key,"depth")) return (int)decimal_depth;
     if(!strcmp(key,"digit")) return digit(*cursor);
-    if(!strcmp(key,"fraction")) {
-        const char *p=cursor;
-        while(digit(*p)) ++p;
-        return *p=='.' && digit(p[1]);
-    }
+    if(!strcmp(key,"fraction")) return probe_fraction();
     if(!strcmp(key,"float")) return is(f->name,"float");
     if(!strcmp(key,"local")) return decimal_name(f->name);
     if(!strcmp(key,"function")) return contains(&decimal_functions,f->name);

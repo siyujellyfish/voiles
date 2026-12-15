@@ -11,10 +11,7 @@ static void default_value(Span type) {
         return;
     }
     expect("\"");
-    while(*cursor && *cursor!='"') {
-        if(*cursor=='\\' && cursor[1]) ++cursor;
-        ++cursor;
-    }
+    (void)scan_quoted_body(0);
     expect("\"");
 }
 
