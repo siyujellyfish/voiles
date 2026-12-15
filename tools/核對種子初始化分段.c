@@ -811,6 +811,73 @@ static void check_trivia_boundaries(void) {
     puts("空白及註解跨段通過");
 }
 
+/* 精簡記號查詢可倒退，空白間隙與檔尾仍遵循原 lower_bound。
+   數字欄位可包含任意長度的前導零，不截斷無號最大值。 */
+static void check_token_lookup(void) {
+    const char *saved_source=source,*saved_cursor=cursor;
+    assert(!tokens && !token_count);
+    char *input=malloc(LARGE*4+1);
+    SeedToken *table=malloc((LARGE+1)*sizeof *table);
+    assert(input && table);
+    for(size_t i=0;i<LARGE;i++) {
+        memcpy(input+4*i,"ab  ",4);
+        table[i]=(SeedToken){4*i,4*i+2,2};
+    }
+    input[LARGE*4]=0;
+    table[LARGE]=(SeedToken){LARGE*4,LARGE*4,9};
+    source=input; tokens=table; token_count=LARGE+1;
+    for(size_t i=LARGE;i>0;i--) {
+        cursor=input+4*(i-1);
+        assert(current_token()==&table[i-1]);
+        cursor+=2;
+        assert(current_token()==&table[i]);
+        ++cursor;
+        assert(current_token()==&table[i]);
+    }
+    cursor=input+LARGE*4;
+    assert(current_token()==&table[LARGE]);
+    tokens=NULL; token_count=0;
+    free(table); free(input);
+    source=saved_source; cursor=saved_cursor;
+    char *row=malloc(LARGE+64);
+    assert(row);
+    memset(row,'0',LARGE);
+    int length=snprintf(row+LARGE,64,"%zu\n",SIZE_MAX);
+    assert(length>0 && length<64);
+    const char *next=row;
+    assert(token_number(&next,'\n')==SIZE_MAX && next==row+LARGE+(size_t)length);
+    next="0000 42\n";
+    assert(token_number(&next,' ')==0);
+    assert(token_number(&next,'\n')==42 && !*next);
+    free(row);
+    puts("精簡記號查詢及數值欄位通過");
+}
+
+static int token_rejection(const char *kind) {
+    file="token-rejection";
+    source=cursor="ab  ";
+    if(!strcmp(kind,"token-interior") || !strcmp(kind,"token-after-eof")) {
+        static SeedToken rows[]={{0,2,2},{4,4,9}};
+        tokens=rows;
+        token_count=kind[6]=='i' ? 2 : 1;
+        cursor=source+(kind[6]=='i' ? 1 : 4);
+        (void)current_token();
+    } else {
+        const char *row;
+        static char wide[16450];
+        if(!strcmp(kind,"token-number-empty")) row=" ";
+        else if(!strcmp(kind,"token-number-separator")) row="1\n";
+        else if(!strcmp(kind,"token-number-overflow")) {
+            memset(wide,'0',16385);
+            int length=snprintf(wide+16385,sizeof wide-16385,"%zu0 ",SIZE_MAX);
+            assert(length>0 && (size_t)length<sizeof wide-16385);
+            row=wide;
+        } else return 2;
+        (void)token_number(&row,' ');
+    }
+    return 99;
+}
+
 static void check_scope(void) {
     Names entry={.items=entries,.count=LARGE,.capacity=LARGE};
     Span expected[]={entries[0],entries[BOUNDARY-1],entries[BOUNDARY],
@@ -899,6 +966,7 @@ int main(int argc,char **argv) {
         return 0;
     }
     if(argc==2 && !strncmp(argv[1],"quote-",6)) return quote_rejection(argv[1]);
+    if(argc==2 && !strncmp(argv[1],"token-",6)) return token_rejection(argv[1]);
     assert(argc==1);
     const size_t sizes[]={0,1,BOUNDARY-1,BOUNDARY,BOUNDARY+1,LARGE};
     for(size_t i=0;i<sizeof sizes/sizeof *sizes;i++) check_copy(sizes[i]);
@@ -926,6 +994,7 @@ int main(int argc,char **argv) {
     check_quote_fraction();
     check_source_spans();
     check_trivia_boundaries();
+    check_token_lookup();
     check_scope();
     check_join();
     puts("初始化分段邊界通過");
