@@ -115,6 +115,41 @@ static int scan_quoted_end(int recover) {
     ++cursor;
     return 1;
 }
+/* 名稱與數字跨度共用獨立游標，呼叫端決定是否提交解析位置。 */
+#ifdef VOILES_DIAGNOSTIC
+typedef struct { const char *next; size_t budget; int numeric; } SourceSpanScan;
+static int64_t source_span_host(void *context,const char *op,const char *key) {
+    SourceSpanScan *q=context;
+    if(strcmp(op,"diagnostic_fact")) abort();
+    if(!strcmp(key,"delimiter_mode")) return 5;
+    if(!strcmp(key,"span_next")) {
+        if(!q->budget) return 2;
+        int matches=q->numeric ? digit(*q->next) : word(*q->next);
+        if(!matches) return 0;
+        --q->budget;
+        ++q->next;
+        return 1;
+    }
+    abort();
+}
+#endif
+static const char *scan_source_span(const char *start,int numeric) {
+#ifdef VOILES_DIAGNOSTIC
+    SourceSpanScan q={.next=start,.numeric=numeric};
+    for(;;) {
+        const char *before=q.next;
+        q.budget=2048;
+        SeedMachine machine={.context=&q,.host=source_span_host};
+        int64_t result=voiles_diagnostic_entry(&machine);
+        if(result==0) return q.next;
+        if(result!=2 || q.budget || q.next<=before) abort();
+    }
+#else
+    const char *p=start;
+    while(numeric ? digit(*p) : word(*p)) ++p;
+    return p;
+#endif
+}
 /* Quoted content is one unit even when scanning without compact tokens. */
 static inline int scan_seed_symbol(const char *unterminated) {
     space();
@@ -126,9 +161,9 @@ static inline int scan_seed_symbol(const char *unterminated) {
         if(c=='"') {
             if(!scan_quoted_end(0) && unterminated) error(unterminated);
         } else if(first(c)) {
-            while(word(*cursor)) ++cursor;
+            cursor=scan_source_span(cursor,0);
         } else if(digit(c)) {
-            while(digit(*cursor)) ++cursor;
+            cursor=scan_source_span(cursor,1);
         }
     }
     return c;
@@ -163,7 +198,7 @@ static inline void statement_site(void) {
     last_emitted_site=cursor;
     diagnostic.field_error=NULL;
     const char *end=cursor;
-    if(first(*end)) while(word(*end)) ++end;
+    if(first(*end)) end=scan_source_span(end,0);
     else if(*end) ++end;
     diagnostic.origin=(SourceSpan){file,source,{cursor,(size_t)(end-cursor)}};
     diagnostic.role=starts("return") ? VALUE_RETURN : VALUE_OTHER;
@@ -216,7 +251,7 @@ static inline Span name(void) {
     }
     if (!first(*cursor)) value_failure(program_diagnostics && !single_source_io ? "語法錯誤: 需要合法的名稱或型別名稱" : "預期名稱");
     const char *start=cursor++;
-    while (word(*cursor)) ++cursor;
+    cursor=scan_source_span(cursor,0);
     Span result={start,(size_t)(cursor-start)};
     if(keyword(result)) value_failure("關鍵字不能作為名稱");
     return result;
@@ -348,7 +383,7 @@ static inline Span peek_word(void) {
     if(tokens) {
         const SeedToken *t=current_token();
         if(t->kind==1 || t->kind==2) cursor=source+t->end;
-    } else if(first(*cursor)) while(word(*cursor)) ++cursor;
+    } else if(first(*cursor)) cursor=scan_source_span(cursor,0);
     Span result={start,(size_t)(cursor-start)};
     cursor=saved;
     return result;
