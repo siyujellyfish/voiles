@@ -907,7 +907,7 @@ static void check_token_load(void) {
     validate_span((SeedToken){0,LARGE,2});
     memset(input,'7',LARGE);
     validate_span((SeedToken){0,LARGE,3});
-    input[0]='"'; input[LARGE+1]='"'; input[LARGE+2]=0;
+    input[0]='"'; input[LARGE]='7'; input[LARGE+1]='"'; input[LARGE+2]=0;
     input[2048]='\\'; input[2049]='"';
     input[8192]='\\'; input[8193]='\n';
     validate_span((SeedToken){0,LARGE+2,4});
