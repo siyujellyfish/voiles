@@ -769,6 +769,48 @@ static int quote_rejection(const char *kind) {
     return 99;
 }
 
+/* 註解內部換行與外部換行必須區別，跨段保留診斷起點。 */
+static void check_trivia_boundaries(void) {
+    const char *saved_source=source,*saved_cursor=cursor;
+    const char block[]=" \t\"\"\"inside\r\n# { }\"\"\"";
+    const char line[]="# { \"\r\n";
+    char *input=malloc(LARGE*(sizeof block+sizeof line)+32);
+    assert(input && !tokens);
+    const size_t sizes[]={0,2047,2048,2049,LARGE};
+    for(size_t k=0;k<sizeof sizes/sizeof *sizes;k++) {
+        size_t n=sizes[k],used=0;
+        for(size_t i=0;i<n;i++) {
+            memcpy(input+used,block,sizeof block-1);
+            used+=sizeof block-1;
+        }
+        strcpy(input+used," \tvalue");
+        source=cursor=input;
+        assert(scan_source_trivia()==0 && cursor==input+used+2);
+        strcpy(input+used,"\r\n value");
+        cursor=input;
+        assert(scan_source_trivia()==1 && cursor==input+used+3);
+        strcpy(input+used," \t\"\"\"broken");
+        cursor=input;
+        assert(scan_source_trivia()==-1 && cursor==input+used+2);
+        used=0;
+        for(size_t i=0;i<n;i++) {
+            memcpy(input+used,line,sizeof line-1);
+            used+=sizeof line-1;
+        }
+        strcpy(input+used,"# EOF");
+        cursor=input;
+        assert(scan_source_trivia()==(n!=0) && cursor==input+used+5);
+    }
+    source=cursor="  \t";
+    assert(!scan_source_trivia() && !*cursor);
+    source=cursor="\"ordinary\"";
+    assert(!scan_source_trivia() && cursor==source);
+    source=saved_source;
+    cursor=saved_cursor;
+    free(input);
+    puts("空白及註解跨段通過");
+}
+
 static void check_scope(void) {
     Names entry={.items=entries,.count=LARGE,.capacity=LARGE};
     Span expected[]={entries[0],entries[BOUNDARY-1],entries[BOUNDARY],
@@ -883,6 +925,7 @@ int main(int argc,char **argv) {
     check_delimiter_boundaries();
     check_quote_fraction();
     check_source_spans();
+    check_trivia_boundaries();
     check_scope();
     check_join();
     puts("初始化分段邊界通過");
