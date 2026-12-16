@@ -245,6 +245,36 @@ static const SeedToken *scan_symbol_chain(const SeedToken *t,size_t end) {
     return t;
 #endif
 }
+#ifdef VOILES_DIAGNOSTIC
+typedef struct { size_t budget; } PrecisionZero;
+static int64_t precision_zero_host(void *context,const char *op,const char *key) {
+    PrecisionZero *q=context;
+    if(strcmp(op,"diagnostic_fact")) abort();
+    if(!strcmp(key,"delimiter_mode")) return 18;
+    if(!strcmp(key,"zero_next")) {
+        if(!q->budget) return 2;
+        if(*cursor!='0' || cursor[1]!='0') return 0;
+        --q->budget;
+        ++cursor;
+        return 1;
+    }
+    abort();
+}
+#endif
+static inline void skip_precision_zeros(void) {
+#ifdef VOILES_DIAGNOSTIC
+    while(*cursor=='0' && cursor[1]=='0') {
+        const char *before=cursor;
+        PrecisionZero q={.budget=2048};
+        SeedMachine machine={.context=&q,.host=precision_zero_host};
+        int64_t result=voiles_diagnostic_entry(&machine);
+        if(!result) return;
+        if(result!=2 || q.budget || cursor<=before) abort();
+    }
+#else
+    while(*cursor=='0' && cursor[1]=='0') ++cursor;
+#endif
+}
 static inline int take(const char *token) {
     space();
     size_t size=strlen(token);

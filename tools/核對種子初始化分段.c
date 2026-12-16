@@ -995,6 +995,34 @@ static void check_source_boundaries(void) {
     puts("來源游標、符號鏈及宣告重掃通過");
 }
 
+static void check_final_source_scans(void) {
+    const char *saved_source=source,*saved_cursor=cursor;
+    assert(!tokens);
+    char *input=malloc(LARGE+32);
+    assert(input);
+    input[0]='0'; input[1]='x';
+    memset(input+2,'0',LARGE);
+    strcpy(input+LARGE+2,"2a;");
+    source=cursor=input;
+    assert(case_integer(0)==42 && *cursor==';');
+    source=cursor="-0x8000000000000000;";
+    assert(case_integer(0)==INT64_MIN && *cursor==';');
+    memset(input,'0',LARGE);
+    strcpy(input+LARGE,"7f");
+    source=cursor=input;
+    skip_precision_zeros();
+    assert(cursor==input+LARGE-1 && !strcmp(cursor,"07f"));
+    source=cursor="0f";
+    skip_precision_zeros();
+    assert(cursor==source);
+    source=cursor="7f";
+    skip_precision_zeros();
+    assert(cursor==source);
+    source=saved_source; cursor=saved_cursor;
+    free(input);
+    puts("模式整數及精度前導零通過");
+}
+
 static void check_scope(void) {
     Names entry={.items=entries,.count=LARGE,.capacity=LARGE};
     Span expected[]={entries[0],entries[BOUNDARY-1],entries[BOUNDARY],
@@ -1115,6 +1143,7 @@ int main(int argc,char **argv) {
     check_token_lookup();
     check_token_load();
     check_source_boundaries();
+    check_final_source_scans();
     check_scope();
     check_join();
     puts("初始化分段邊界通過");

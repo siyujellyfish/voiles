@@ -586,6 +586,21 @@ for invalid in quote-invalid-escape quote-trailing-escape quote-unclosed quote-n
     done
     cmp "$work/quote-original.err" "$work/quote-rebuilt.err"
 done
+# 同一 voil UTF-8 解碼核心，比較原始宿主與新巡覽的真實診斷。
+for unit in position utf8; do
+    "$work/seed/compiler" emit-c "$src/$unit.voil" > "$work/$unit-encoding.c"
+    env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror \
+        "-Dvoiles_seed_entry=voiles_${unit}_entry" -I"$src" -c "$work/$unit-encoding.c" -o "$work/$unit-encoding.o"
+done
+for implementation in original rebuilt; do
+    flag=
+    if test "$implementation" = original; then flag=-DVOILES_UTF8_REFERENCE; fi
+    env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror $flag -I"$src" \
+        "$root/tools/核對種子來源編碼.c" "$src/position_host.c" "$work/position-encoding.o" "$work/utf8-encoding.o" -o "$work/encoding-$implementation"
+    "$work/encoding-$implementation" > "$work/encoding-$implementation.out" 2> "$work/encoding-$implementation.err"
+done
+cmp "$work/encoding-original.out" "$work/encoding-rebuilt.out"
+cmp "$work/encoding-original.err" "$work/encoding-rebuilt.err"
 # 同一 CI runner、同一工作負載，CPU 時間僅供量測，命中結果仍須一致。
 "$work/pending-original" --benchmark-membership > "$work/membership-original.out"
 "$work/pending-rebuilt" --benchmark-membership > "$work/membership-rebuilt.out"

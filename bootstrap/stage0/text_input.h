@@ -254,7 +254,7 @@ static int64_t format_host(void *context,const char *op,const char *arg) {
     if(!strcmp(op,"expect")) {
         expect(arg);
         /* 精度的前導零保留最後一位，避免長串零耗盡迴圈預算。 */
-        if(!strcmp(arg,".")) while(*cursor=='0' && cursor[1]=='0') ++cursor;
+        if(!strcmp(arg,".")) skip_precision_zeros();
         return 0;
     }
     if(!strcmp(op,"format_digit")) {

@@ -190,6 +190,21 @@ fn declaration_separator()->int{
     return status
 }
 
+fn case_magnitude()->int{
+    var status:int = 0
+    while(host.diagnostic_fact("case_next") != 0){
+        if(host.diagnostic_fact("case_valid") == 0){return 1}
+        if(host.diagnostic_fact("case_overflow") != 0){return 2}
+        status = status + host.diagnostic_fact("case_commit")
+    }
+    return status
+}
+fn precision_zeros()->int{
+    var state:int = host.diagnostic_fact("zero_next")
+    while(state == 1){state = host.diagnostic_fact("zero_next")}
+    return state
+}
+
 # 先採用欄位專屬診斷，再依語句用途選擇一般或控制流程訊息。
 # 0 保留原始錯誤，1 欄位，2 一般語句，3 控制流程。
 fn main()->int{
@@ -208,6 +223,8 @@ fn main()->int{
     if(mode == 14){return trim_source()}
     if(mode == 15){return symbol_chain()}
     if(mode == 16){return declaration_separator()}
+    if(mode == 17){return case_magnitude()}
+    if(mode == 18){return precision_zeros()}
     if(host.diagnostic_fact("query_flow") != 0){return flow()}
     if(host.diagnostic_fact("field") != 0){return 1}
     if(host.diagnostic_fact("other") != 0){return 0}
