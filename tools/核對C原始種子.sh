@@ -576,7 +576,7 @@ env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror -DVOILES_LOCAL_RUL
 "$work/pending-rebuilt" > "$work/pending-rebuilt.out"
 cmp "$work/pending-original.out" "$work/pending-rebuilt.out"
 # 嚴格字串拒絕逐案核對退出碼、空 stdout、完整診斷及原來源位置。
-for invalid in quote-invalid-escape quote-trailing-escape quote-unclosed quote-newline quote-non-ascii quote-token-end token-interior token-after-eof token-number-empty token-number-separator token-number-overflow; do
+for invalid in quote-invalid-escape quote-trailing-escape quote-unclosed quote-newline quote-non-ascii quote-token-end token-interior token-after-eof token-number-empty token-number-separator token-number-overflow span-name span-int span-quote span-escape span-row-position span-row-kind span-row-eof span-row-zero; do
     for implementation in original rebuilt; do
         status=0
         "$work/pending-$implementation" "$invalid" > "$work/quote-$implementation.out" 2> "$work/quote-$implementation.err" || status=$?

@@ -878,6 +878,75 @@ static int token_rejection(const char *kind) {
     return 99;
 }
 
+/* 用真實載入路徑驗證跨段表、長跨度、字串跳脫及 EOF。 */
+static void check_token_load(void) {
+    const char *saved_source=source,*saved_cursor=cursor;
+    assert(!tokens && !token_count);
+    char *input=malloc(LARGE*4+16),*rows=malloc((LARGE+2)*64);
+    assert(input && rows);
+    size_t used=0;
+    for(size_t i=0;i<LARGE;i++) {
+        memcpy(input+4*i,"ab  ",4);
+        int n=snprintf(rows+used,64,"2 %zu %zu\n",4*i,4*i+2);
+        assert(n>0 && n<64);
+        used+=(size_t)n;
+    }
+    input[4*LARGE]=0;
+    int n=snprintf(rows+used,64,"9 %zu %zu\n",4*LARGE,4*LARGE);
+    assert(n>0 && n<64);
+    source=cursor=input;
+    read_tokens(rows);
+    assert(cursor==source && token_count==LARGE+1);
+    for(size_t i=0;i<LARGE;i++) {
+        assert(tokens[i].start==4*i && tokens[i].end==4*i+2 && tokens[i].kind==2);
+    }
+    assert(tokens[LARGE].kind==9 && tokens[LARGE].start==4*LARGE && tokens[LARGE].end==4*LARGE);
+    free(tokens); tokens=NULL; token_count=0;
+
+    memset(input,'a',LARGE); input[LARGE]=0;
+    validate_span((SeedToken){0,LARGE,2});
+    memset(input,'7',LARGE);
+    validate_span((SeedToken){0,LARGE,3});
+    input[0]='"'; input[LARGE+1]='"'; input[LARGE+2]=0;
+    input[2048]='\\'; input[2049]='"';
+    input[8192]='\\'; input[8193]='\n';
+    validate_span((SeedToken){0,LARGE+2,4});
+    assert(cursor==source);
+    source=cursor="";
+    read_tokens("9 0 0\n");
+    assert(token_count==1 && tokens[0].kind==9 && cursor==source);
+    free(tokens); tokens=NULL; token_count=0;
+    source=saved_source; cursor=saved_cursor;
+    free(input); free(rows);
+    puts("精簡記號跨度及表載入通過");
+}
+
+static int token_span_rejection(const char *kind) {
+    static char input[16390];
+    file="token-span-rejection";
+    source=cursor=input;
+    if(!strcmp(kind,"span-name")) {
+        memset(input,'a',16385); input[16384]='!';
+        validate_span((SeedToken){0,16385,2});
+    } else if(!strcmp(kind,"span-int")) {
+        memset(input,'1',16385); input[16384]='a';
+        validate_span((SeedToken){0,16385,3});
+    } else if(!strcmp(kind,"span-quote") || !strcmp(kind,"span-escape")) {
+        memset(input,'a',16385);
+        input[0]='"'; input[16384]=kind[5]=='q' ? '"' : '\\'; input[16385]='"';
+        validate_span((SeedToken){0,16386,4});
+    } else if(!strcmp(kind,"span-row-position")) {
+        source=cursor="ab cd"; read_tokens("2 0 2\n2 2 5\n9 5 5\n");
+    } else if(!strcmp(kind,"span-row-kind")) {
+        source=cursor="ab"; read_tokens("7 0 2\n9 2 2\n");
+    } else if(!strcmp(kind,"span-row-eof")) {
+        source=cursor="ab"; read_tokens("2 0 2\n9 2 2\n9 2 2\n");
+    } else if(!strcmp(kind,"span-row-zero")) {
+        source=cursor="ab"; read_tokens("2 0 0\n9 2 2\n");
+    } else return 2;
+    return 99;
+}
+
 static void check_scope(void) {
     Names entry={.items=entries,.count=LARGE,.capacity=LARGE};
     Span expected[]={entries[0],entries[BOUNDARY-1],entries[BOUNDARY],
@@ -967,6 +1036,7 @@ int main(int argc,char **argv) {
     }
     if(argc==2 && !strncmp(argv[1],"quote-",6)) return quote_rejection(argv[1]);
     if(argc==2 && !strncmp(argv[1],"token-",6)) return token_rejection(argv[1]);
+    if(argc==2 && !strncmp(argv[1],"span-",5)) return token_span_rejection(argv[1]);
     assert(argc==1);
     const size_t sizes[]={0,1,BOUNDARY-1,BOUNDARY,BOUNDARY+1,LARGE};
     for(size_t i=0;i<sizeof sizes/sizeof *sizes;i++) check_copy(sizes[i]);
@@ -995,6 +1065,7 @@ int main(int argc,char **argv) {
     check_source_spans();
     check_trivia_boundaries();
     check_token_lookup();
+    check_token_load();
     check_scope();
     check_join();
     puts("初始化分段邊界通過");
