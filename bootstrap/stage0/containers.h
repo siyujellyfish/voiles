@@ -788,8 +788,8 @@ static void collection_method(void) {
     if(program_diagnostics && !single_source_io && (take("+") || take("-"))) {
         const char *rhs=cursor;
         native_sum(0);
-        while(cursor>rhs && (cursor[-1]==' ' || cursor[-1]=='\t' || cursor[-1]=='\r' || cursor[-1]=='\n')) --cursor;
-        while(*cursor==' ' || *cursor=='\t') ++cursor;
+        cursor=trim_source(cursor,rhs,1,0);
+        cursor=trim_source(cursor,NULL,0,1);
         error("語法錯誤: 此語句需要完整的容器方法呼叫");
     }
 }

@@ -170,6 +170,26 @@ fn token_load()->int{
     return status
 }
 
+# 兩類單步游標事件共用相同續讀契約，0 結束，2 段末。
+fn trim_source()->int{
+    var state:int = host.diagnostic_fact("trim_next")
+    while(state == 1){state = host.diagnostic_fact("trim_next")}
+    return state
+}
+fn symbol_chain()->int{
+    var state:int = host.diagnostic_fact("chain_next")
+    while(state == 1){state = host.diagnostic_fact("chain_next")}
+    return state
+}
+fn declaration_separator()->int{
+    var status:int = 0
+    while(host.diagnostic_fact("declaration_next") != 0){
+        status = status + host.diagnostic_fact("declaration_symbol")
+        status = status + host.diagnostic_fact("declaration_trivia")
+    }
+    return status
+}
+
 # 先採用欄位專屬診斷，再依語句用途選擇一般或控制流程訊息。
 # 0 保留原始錯誤，1 欄位，2 一般語句，3 控制流程。
 fn main()->int{
@@ -185,6 +205,9 @@ fn main()->int{
     if(mode == 9){return token_number()}
     if(mode == 10 or mode == 11 or mode == 12){return token_span(mode)}
     if(mode == 13){return token_load()}
+    if(mode == 14){return trim_source()}
+    if(mode == 15){return symbol_chain()}
+    if(mode == 16){return declaration_separator()}
     if(host.diagnostic_fact("query_flow") != 0){return flow()}
     if(host.diagnostic_fact("field") != 0){return 1}
     if(host.diagnostic_fact("other") != 0){return 0}

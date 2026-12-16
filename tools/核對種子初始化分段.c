@@ -947,6 +947,54 @@ static int token_span_rejection(const char *kind) {
     return 99;
 }
 
+/* 大型空白、符號鏈及宣告重掃均保留原邊界。 */
+static void check_source_boundaries(void) {
+    const char *saved_source=source,*saved_cursor=cursor;
+    int saved_public=public_cli;
+    DiagnosticSite saved_diagnostic=diagnostic;
+    char *input=malloc(LARGE*2+64);
+    SeedToken *table=malloc((LARGE+1)*sizeof *table);
+    assert(input && table && !tokens && !token_count);
+    input[0]='x'; memset(input+1,' ',LARGE);
+    input[2048]='\n'; input[LARGE+1]=0;
+    assert(trim_source(input+LARGE+1,input,1,0)==input+1);
+    assert(trim_source(input+LARGE+1,input,0,0)==input+2049);
+    assert(trim_source(input+LARGE+1,input+8192,1,0)==input+8192);
+    assert(trim_source(input+1,NULL,0,1)==input+2048);
+    input[2048]='\t';
+    assert(trim_source(input+1,NULL,0,1)==input+LARGE+1);
+
+    memset(input,'+',LARGE); input[LARGE]=0;
+    for(size_t i=0;i<LARGE;i++) table[i]=(SeedToken){i,i+1,5};
+    table[LARGE]=(SeedToken){LARGE,LARGE,9};
+    source=cursor=input; tokens=table; token_count=LARGE+1;
+    assert(scan_symbol_chain(table,LARGE)==table+LARGE-1);
+    assert(take(input) && cursor==input+LARGE);
+    cursor=input;
+    table[2048].kind=2;
+    assert(!take(input) && cursor==input);
+    tokens=NULL; token_count=0;
+
+    for(size_t i=0;i<LARGE;i++) memcpy(input+2*i,"a ",2);
+    strcpy(input+2*LARGE,"\n\"\"\"comment\"\"\" next");
+    source=input;
+    cursor=input+2*LARGE+15;
+    /* 最後一筆來源記號之後有外部換行及註解。 */
+    const char *end=strstr(input,"next");
+    assert(end);
+    cursor=input;
+    assert(declaration_separator(end)==1 && cursor==end);
+    public_cli=1;
+    diagnostic.origin=(SourceSpan){file,source,{input,1}};
+    finish_declaration();
+    assert(cursor==end);
+    public_cli=saved_public;
+    diagnostic=saved_diagnostic;
+    source=saved_source; cursor=saved_cursor;
+    free(input); free(table);
+    puts("來源游標、符號鏈及宣告重掃通過");
+}
+
 static void check_scope(void) {
     Names entry={.items=entries,.count=LARGE,.capacity=LARGE};
     Span expected[]={entries[0],entries[BOUNDARY-1],entries[BOUNDARY],
@@ -1066,6 +1114,7 @@ int main(int argc,char **argv) {
     check_trivia_boundaries();
     check_token_lookup();
     check_token_load();
+    check_source_boundaries();
     check_scope();
     check_join();
     puts("初始化分段邊界通過");
