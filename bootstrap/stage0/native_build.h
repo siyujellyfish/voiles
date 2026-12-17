@@ -35,7 +35,7 @@ static int invoke(char *const args[],int output) {
 }
 typedef enum { BUILD, PACK, RUN, TEST } NativeMode;
 
-static int native_command(char *input,char *output,NativeMode mode,char **arguments) {
+static int native_command(char *input,char *output,NativeMode mode,char **arguments,size_t count) {
     const char *ext=strrchr(input,'.');
     if(!ext || strcmp(ext,".voil")) {fputs("入口必須使用 .voil 副檔名\n",stderr);return 1;}
     char *self=realpath("/proc/self/exe",NULL);
@@ -71,12 +71,11 @@ static int native_command(char *input,char *output,NativeMode mode,char **argume
         }
         failed=0;
     } else {
-        size_t count=0;
-        while(arguments && arguments[count]) ++count;
+        /* count 取自已驗證的 argc。保留空字串、引數順序和最後的 NULL。 */
         char **command=calloc(count+2,sizeof *command);
         if(!command) {perror("calloc");goto done;}
         command[0]=exe;
-        for(size_t i=0;i<count;i++) command[i+1]=arguments[i];
+        if(count) memcpy(command+1,arguments,count*sizeof *arguments);
         if(mode==TEST && setenv("VOILES_TEST_ENTRY",input,1)<0) perror("setenv");
         else failed=invoke(command,-1);
         free(command);

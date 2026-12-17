@@ -145,8 +145,12 @@ _Static_assert(sizeof collection_types/sizeof *collection_types==RECORD_LIST_BAS
 static int collection_type_kind(Span type) {
     SeedRecord *record=record_type(type);
     if(record) return RECORD_LIST_BASE+(int)(record-records);
+#ifdef VOILES_LOCAL_RULES
+    return (int)fixed_name_id(type,collection_types+1,RECORD_LIST_BASE-1);
+#else
     for(int k=1;k<RECORD_LIST_BASE;k++) if(is(type,collection_types[k])) return k;
     return 0;
+#endif
 }
 
 

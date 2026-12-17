@@ -282,6 +282,33 @@ for mode in build pack; do
 done
 
 
+# run 的分隔符不屬於程式引數，後續空字串、空白及第二個 -- 都要保留。
+printf 'fn main()->int{ return argc() }\n' > "$work/run-args.voil"
+for driver in voiles compiler; do
+    env -i PATH="$work/bin" VOILES_PUBLIC_CLI=1 "$work/seed/$driver" run "$work/run-args.voil" > "$work/actual"
+    test "$(cat "$work/actual")" = 0
+    env -i PATH="$work/bin" VOILES_PUBLIC_CLI=1 "$work/seed/$driver" run "$work/run-args.voil" -- > "$work/actual"
+    test "$(cat "$work/actual")" = 0
+done
+cat > "$work/run-args.voil" <<'SOURCE'
+fn main()->int{
+    const a:str = arg(0)
+    const b:str = arg(1)
+    const c:str = arg(2)
+    const d:str = arg(3)
+    stdout(a)
+    stdout("|")
+    stdout(b)
+    stdout(c)
+    stdout(d)
+    return argc()
+}
+SOURCE
+for driver in voiles compiler; do
+    env -i PATH="$work/bin" VOILES_PUBLIC_CLI=1 "$work/seed/$driver" run "$work/run-args.voil" -- "" "甲 乙" -- "Ω" > "$work/actual"
+    test "$(cat "$work/actual")" = '|甲 乙--Ω4'
+done
+
 # 移走小型解析器後，編譯器仍可直接產生 C、建置及靜態封裝。
 mv "$work/seed/voiles" "$work/standalone-parser"
 for mode in build pack; do
@@ -547,7 +574,7 @@ done
 # 在無 rustc 的 PATH 下重用公開四入口驗收，包含原生與靜態封裝。
 python=$(command -v python3)
 # 種子宿主來源盤點在測試端執行，不將 Python 加入原生自舉建置依賴。
-PYTHONUTF8=1 "$python" "$root/tools/盤點種子宿主.py" --root "$root"
+PYTHONUTF8=1 "$python" "$root/tools/盤點種子宿主.py" --root "$root" --check-boundaries
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子延後簽章.py" "$work/standalone-parser" "$work/seed/compiler"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子原生輸出.py" "$work/standalone-parser" "$work/seed/compiler"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子編譯流程.py" "$work/standalone-parser" "$work/seed/compiler"
@@ -560,23 +587,27 @@ env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror \
     -Dvoiles_seed_entry=voiles_local_rules_entry -I"$src" -c "$work/pending_rules.c" -o "$work/pending_rules.o"
 env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror -I"$src" \
     "$root/tools/核對種子初始化分段.c" -o "$work/pending-original"
-for unit in call_checks method_lookup signatures call_arguments signature_output function_headers record_rules native_records diagnostic decimal_expression; do
+for unit in call_checks method_lookup signatures call_arguments signature_output function_headers record_rules native_records native_prototypes diagnostic decimal_expression; do
     "$work/seed/compiler" emit-c "$src/$unit.voil" > "$work/$unit-probe.c"
     env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror \
         "-Dvoiles_seed_entry=voiles_${unit}_entry" -I"$src" -c "$work/$unit-probe.c" -o "$work/$unit-probe.o"
 done
 env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror -DVOILES_LOCAL_RULES \
     -DVOILES_CALL_CHECKS -DVOILES_METHOD_LOOKUP -DVOILES_SIGNATURES \
-    -DVOILES_CALL_ARGUMENTS -DVOILES_SIGNATURE_OUTPUT -DVOILES_FUNCTION_HEADERS -DVOILES_RECORD_RULES -DVOILES_NATIVE_RECORDS -DVOILES_DIAGNOSTIC -DVOILES_DECIMAL_EXPRESSION -I"$src" \
+    -DVOILES_CALL_ARGUMENTS -DVOILES_SIGNATURE_OUTPUT -DVOILES_FUNCTION_HEADERS -DVOILES_RECORD_RULES -DVOILES_NATIVE_RECORDS -DVOILES_NATIVE_PROTOTYPES -DVOILES_DIAGNOSTIC -DVOILES_DECIMAL_EXPRESSION -I"$src" \
     "$root/tools/核對種子初始化分段.c" "$work/pending_rules.o" \
     "$work/call_checks-probe.o" "$work/method_lookup-probe.o" "$work/signatures-probe.o" \
     "$work/call_arguments-probe.o" "$work/signature_output-probe.o" \
-    "$work/function_headers-probe.o" "$work/record_rules-probe.o" "$work/native_records-probe.o" "$work/diagnostic-probe.o" "$work/decimal_expression-probe.o" -o "$work/pending-rebuilt"
+    "$work/function_headers-probe.o" "$work/record_rules-probe.o" "$work/native_records-probe.o" "$work/native_prototypes-probe.o" "$work/diagnostic-probe.o" "$work/decimal_expression-probe.o" -o "$work/pending-rebuilt"
 "$work/pending-original" > "$work/pending-original.out"
 "$work/pending-rebuilt" > "$work/pending-rebuilt.out"
 cmp "$work/pending-original.out" "$work/pending-rebuilt.out"
-# 嚴格字串拒絕逐案核對退出碼、空 stdout、完整診斷及原來源位置。
-for invalid in quote-invalid-escape quote-trailing-escape quote-unclosed quote-newline quote-non-ascii quote-token-end token-interior token-after-eof token-number-empty token-number-separator token-number-overflow span-name span-int span-quote span-escape span-row-position span-row-kind span-row-eof span-row-zero; do
+# 字串、精簡記號與語句拒絕逐案核對退出碼、空 stdout、完整診斷及原來源位置。
+for invalid in quote-invalid-escape quote-trailing-escape quote-unclosed quote-newline quote-non-ascii quote-token-end token-interior token-after-eof token-number-empty token-number-separator token-number-overflow span-name span-int span-quote span-escape span-row-position span-row-kind span-row-eof span-row-zero \
+    span-keyword span-identifier span-name-cut span-int-cut span-name-order span-int-order \
+    span-short-quote span-missing-quote span-quote-kind span-arrow-cut span-arrow-kind \
+    span-symbol-wide span-hash span-high-byte span-symbol-kind \
+    site-field site-flow site-plain site-single site-missing site-statement; do
     for implementation in original rebuilt; do
         status=0
         "$work/pending-$implementation" "$invalid" > "$work/quote-$implementation.out" 2> "$work/quote-$implementation.err" || status=$?
@@ -585,6 +616,16 @@ for invalid in quote-invalid-escape quote-trailing-escape quote-unclosed quote-n
         test -s "$work/quote-$implementation.err"
     done
     cmp "$work/quote-original.err" "$work/quote-rebuilt.err"
+    case "$invalid" in
+        site-field) expected='origin.voil:2:3: 欄位錯誤' ;;
+        site-flow) expected='origin.voil:2:3: 靜態錯誤: 回傳型別不符' ;;
+        site-plain) expected='origin.voil:2:3: 靜態錯誤: 需要已驗證的 int 返回值' ;;
+        site-single|site-missing) expected='current.voil:2:1: 原始錯誤' ;;
+        site-statement) expected='origin.voil:2:3: 語句錯誤' ;;
+        *) continue ;;
+    esac
+    printf '%s\n' "$expected" > "$work/expected-site.err"
+    cmp "$work/expected-site.err" "$work/quote-rebuilt.err"
 done
 # 同一 voil UTF-8 解碼核心，比較原始宿主與新巡覽的真實診斷。
 for unit in position utf8; do
@@ -605,6 +646,9 @@ cmp "$work/encoding-original.err" "$work/encoding-rebuilt.err"
 "$work/pending-original" --benchmark-membership > "$work/membership-original.out"
 "$work/pending-rebuilt" --benchmark-membership > "$work/membership-rebuilt.out"
 cmp "$work/membership-original.out" "$work/membership-rebuilt.out"
+"$work/pending-original" --benchmark-tokens > "$work/tokens-original.out"
+"$work/pending-rebuilt" --benchmark-tokens > "$work/tokens-rebuilt.out"
+cmp "$work/tokens-original.out" "$work/tokens-rebuilt.out"
 
 # 兩個直接宿主連結同一數字核心；只切換整數語意單元。
 "$work/seed/compiler" emit-c "$src/integer_values.voil" > "$work/integer-values-probe.c"

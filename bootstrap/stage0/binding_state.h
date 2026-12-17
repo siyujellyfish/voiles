@@ -91,6 +91,19 @@ static size_t first_name_scan(size_t limit,Span target,NameReader reader,const v
 static size_t first_identity_scan(size_t limit,Span target,NameReader reader,const void *data) {
     return first_match_scan(limit,target,reader,data,NULL,NULL,1);
 }
+#ifdef VOILES_LOCAL_RULES
+/* 固定拼字表共用 local_rules.voil 的由前向後查詢。保留稀疏槽位，
+   回傳由 1 起算的位置，0 僅代表查無名稱。 */
+static Span fixed_name_reader(const void *data,size_t i) {
+    const char *spelling=((const char *const *)data)[i];
+    return spelling ? (Span){spelling,strlen(spelling)} : (Span){0};
+}
+static size_t fixed_name_id(Span target,const char *const *table,size_t count) {
+    if(!target.n) return 0;
+    size_t i=first_name_scan(count,target,fixed_name_reader,table,NULL,NULL);
+    return i==SIZE_MAX ? 0 : i+1;
+}
+#endif
 static Span names_reader(const void *data,size_t i) {
     return ((const Names *)data)->items[i];
 }

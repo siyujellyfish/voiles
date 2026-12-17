@@ -32,22 +32,30 @@ fn transfer()->int{
     return status + host.c_line("){0}; return v; }")
 }
 
-fn main()->int{
-    const phase:int = host.layout("phase")
-    if(phase == 0){
-        var opened:int = host.c_part("typedef struct {")
-        if(host.layout("empty") != 0){opened = opened + host.c_part(" unsigned char empty;")}
-        return opened
+# 每個結構只開頭及收尾一次，欄位與清理各自從第一欄開始。
+fn emit_record()->int{
+    var status:int = host.c_part("typedef struct {")
+    if(host.layout("empty") != 0){status = status + host.c_part(" unsigned char empty;")}
+    status = status + host.layout("emit_fields")
+    status = status + host.c_part(" } SeedRecord") + host.layout("id") + host.c_line(";")
+    if(host.layout("owns_text") != 0){
+        status = status + host.c_part("static inline void drop_") + host.layout("id")
+        status = status + host.c_part("(SeedRecord") + host.layout("id") + host.c_part(" *r){")
+        status = status + host.layout("emit_cleanup") + host.c_line("}")
     }
-    if(phase == 1){return fields()}
-    if(phase == 2){return host.c_part(" } SeedRecord") + host.layout("id") + host.c_line(";")}
-    if(phase == 3){
-        return host.c_part("static inline void drop_") + host.layout("id") + host.c_part("(SeedRecord") + host.layout("id") + host.c_part(" *r){")
-    }
-    if(phase == 4){return cleanup()}
-    if(phase == 5){return host.c_line("}")}
-    var status:int = transfer()
+    status = status + transfer()
     status = status + host.c_part("typedef struct { SeedRecord") + host.layout("id")
     status = status + host.c_part(" *data; size_t count, capacity; } SeedList") + host.layout("id")
     return status + host.c_line(";")
+}
+
+fn main()->int{
+    const phase:int = host.layout("phase")
+    if(phase == 1){return fields()}
+    if(phase == 2){return cleanup()}
+    var status:int = 0
+    while(host.layout("next_record") != 0){
+        status = status + emit_record()
+    }
+    return status
 }

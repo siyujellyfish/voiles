@@ -100,27 +100,34 @@ fn trivia()->int{
     return status + host.diagnostic_fact("trivia_separated")
 }
 
-fn quoted_output()->int{
+fn quoted_output(path:int)->int{
     var status:int = 0
     while(host.diagnostic_fact("output_next") != 0){
-        if(host.diagnostic_fact("output_question") != 0){
-            status = status + host.diagnostic_fact("output_escape")
+        if(path != 0){
+            status = status + host.diagnostic_fact("output_octal")
+        }else{
+            if(host.diagnostic_fact("output_question") != 0){
+                status = status + host.diagnostic_fact("output_escape")
+            }
+            status = status + host.diagnostic_fact("output_byte")
         }
-        status = status + host.diagnostic_fact("output_byte")
     }
     return status
 }
 
-# lower_bound：保留左閉右開區間，每輪縮小至多一半。
+# 優先檢查原位置及前後一筆。跳躍、回溯或換表時仍可對全表二分搜尋。
 fn token_search()->int{
+    const direction:int = host.diagnostic_fact("token_here")
+    if(direction == 0){return 0}
+    if(direction == 1 and host.diagnostic_fact("token_after") == 0){return 0}
+    if(direction == 2 and host.diagnostic_fact("token_before") == 0){return 0}
+    # 由 voil 選擇半區，同一次宿主呼叫僅探測該半區的一個中點。
     var state:int = host.diagnostic_fact("token_probe")
-    var status:int = 0
     while(state != 0){
-        if(state == 1){status = status + host.diagnostic_fact("token_right")}
-        else{status = status + host.diagnostic_fact("token_left")}
-        state = host.diagnostic_fact("token_probe")
+        if(state == 1){state = host.diagnostic_fact("token_right_probe")}
+        else{state = host.diagnostic_fact("token_left_probe")}
     }
-    return status
+    return 0
 }
 
 fn token_number()->int{
@@ -151,6 +158,36 @@ fn token_span(mode:int)->int{
         status = status + host.diagnostic_fact("validate_advance")
     }
     return status
+}
+
+# 名稱先讀完整跨度才核對截斷與分類，數字則先拒絕種類錯誤或截斷。
+fn token_shape()->int{
+    const kind:int = host.diagnostic_fact("shape_kind")
+    if(host.diagnostic_fact("shape_name") != 0){
+        const checked:int = host.diagnostic_fact("check_name")
+        if(host.diagnostic_fact("following_word") != 0){return 1}
+        if(host.diagnostic_fact("shape_keyword") != 0){
+            if(kind != 1){return 2}
+        }else if(kind != 2){return 2}
+        return checked
+    }
+    if(host.diagnostic_fact("shape_digit") != 0){
+        if(kind != 3 or host.diagnostic_fact("following_digit") != 0){return 3}
+        return host.diagnostic_fact("check_integer")
+    }
+    const first_byte:int = host.diagnostic_fact("shape_first")
+    if(first_byte == 34){
+        if(kind != 4 or host.diagnostic_fact("shape_single") != 0){return 4}
+        if(host.diagnostic_fact("shape_last") != 34){return 4}
+        return host.diagnostic_fact("check_string")
+    }
+    if(first_byte == 45 and host.diagnostic_fact("shape_second") == 62){
+        if(kind != 6 or host.diagnostic_fact("shape_pair") == 0){return 5}
+        return 0
+    }
+    if(kind != 5 or host.diagnostic_fact("shape_single") == 0){return 6}
+    if(first_byte >= 128 or first_byte == 35){return 6}
+    return 0
 }
 
 fn token_load()->int{
@@ -215,7 +252,7 @@ fn main()->int{
     if(mode == 4){return quoted_scan(1)}
     if(mode == 5){return source_span()}
     if(mode == 6){return trivia()}
-    if(mode == 7){return quoted_output()}
+    if(mode == 7){return quoted_output(0)}
     if(mode == 8){return token_search()}
     if(mode == 9){return token_number()}
     if(mode == 10 or mode == 11 or mode == 12){return token_span(mode)}
@@ -225,7 +262,14 @@ fn main()->int{
     if(mode == 16){return declaration_separator()}
     if(mode == 17){return case_magnitude()}
     if(mode == 18){return precision_zeros()}
+    if(mode == 19){return quoted_output(1)}
+    if(mode == 20){return token_shape()}
+    # 純流程查詢不需要來源。診斷以原語句位置為準，無有效來源時保留原錯誤。
     if(host.diagnostic_fact("query_flow") != 0){return flow()}
+    if(host.diagnostic_fact("program") == 0){return 0}
+    if(host.diagnostic_fact("single_source") != 0){return 0}
+    if(host.diagnostic_fact("has_origin") == 0){return 0}
+    if(host.diagnostic_fact("query_statement") != 0){return 1}
     if(host.diagnostic_fact("field") != 0){return 1}
     if(host.diagnostic_fact("other") != 0){return 0}
     if(host.diagnostic_fact("variant") != 0 and flow() != 0){return 3}

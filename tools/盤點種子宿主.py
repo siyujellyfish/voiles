@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """UTF-8：依實際種子建置組態盤點 C 宿主來源及巡覽候選。"""
 from pathlib import Path
+from collections import Counter
 import argparse
 import re
 import subprocess
@@ -13,11 +14,81 @@ NONCODE = re.compile(r'/\*.*?\*/|//[^\n]*|"(?:\\.|[^"\\])*"|'
                      r"'(?:\\.|[^'\\])*'", re.DOTALL)
 
 
-def loop_lines(text):
+FUNCTION = re.compile(r'^[A-Za-z_][\w *]*?\b(\w+)\s*\([^;{}]*\)\s*\{')
+GROUPS = ('分段', '釋放', '平台', '執行期')
+
+
+def code_mask(text):
     # 保留來源行號，排除字串中的 C 產碼及註解。
-    masked = NONCODE.sub(lambda m: ''.join('\n' if c == '\n' else ' '
-                                           for c in m.group()), text)
+    return NONCODE.sub(lambda m: re.sub(r'[^\n]', ' ', m.group()), text)
+
+
+def loop_lines(text):
+    masked = code_mask(text)
     return {masked.count('\n', 0, m.start()) + 1 for m in LOOP.finditer(masked)}
+
+
+def loop_owners(name, text, active):
+    """現有宿主的函式首行包含左大括號，辨識不到的巡覽須明確報錯。"""
+    owners = Counter()
+    wanted = loop_lines(text) & active
+    owner = None
+    depth = 0
+    for number, line in enumerate(code_mask(text).splitlines(), 1):
+        if number not in active:
+            continue
+        if owner is None:
+            match = FUNCTION.match(line)
+            if match:
+                owner = match[1]
+        if number in wanted:
+            if owner is None:
+                raise AssertionError(f'無法辨識巡覽所屬函式：{name}:{number}')
+            owners[name, owner] += 1
+        if owner is not None:
+            depth += line.count('{') - line.count('}')
+            if depth <= 0:
+                owner = None
+                depth = 0
+    return owners
+
+
+def review_table(text):
+    start, end = '<!-- compiler-loops-begin -->', '<!-- compiler-loops-end -->'
+    if text.count(start) != 1 or text.count(end) != 1 or text.index(start) >= text.index(end):
+        raise AssertionError('宿主巡覽清冊缺少唯一的核對表格')
+    rows = text.split(start)[1].split(end)[0].strip().splitlines()
+    expected, totals = Counter(), Counter()
+    for row in rows[2:]:
+        cols = [part.strip() for part in row.split('|')]
+        if len(cols) != 7 or cols[0] or cols[-1] or cols[1] not in GROUPS or not cols[5]:
+            raise AssertionError(f'無效的宿主巡覽清冊列：{row}')
+        _, group, name, fields, count, _, _ = cols
+        subtotal = 0
+        for field in fields.split('、'):
+            item = re.fullmatch(r'([A-Za-z_]\w*)(?:×([1-9]\d*))?', field)
+            if not item or (name, item[1]) in expected:
+                raise AssertionError(f'無效或重複的宿主巡覽：{name} {field}')
+            number = int(item[2] or 1)
+            expected[name, item[1]] = number
+            subtotal += number
+        if str(subtotal) != count:
+            raise AssertionError(f'函式列合計不一致：{row}')
+        totals[group] += subtotal
+    if not expected:
+        raise AssertionError('宿主巡覽清冊為空')
+    return expected, totals
+
+
+def check_boundaries(root, directory, sources, active):
+    review = root / 'AI-build/S6-169宿主巡覽清冊.md'
+    expected, totals = review_table(review.read_text(encoding='utf-8'))
+    actual = Counter()
+    for path, source in sources.items():
+        actual.update(loop_owners(path.relative_to(directory).as_posix(), source, active[path]))
+    if actual != expected:
+        raise AssertionError(f'後代宿主巡覽與清冊不同，未列入 {actual-expected}，已移除 {expected-actual}')
+    print('compiler_boundaries,' + ','.join(f'{group}={totals[group]}' for group in GROUPS))
 
 
 def source_map(directory):
@@ -95,8 +166,26 @@ def self_test(cc):
         assert on[h] & {2, 4} == {2}, on
         assert 2 in off[c] and 2 in on[c]
 
+    sample = ('static void first(void) {\n'
+              '    /* while (1) { */ const char *s = "}";\n'
+              '    while (*s) { ++s; }\n'
+              '    for (;;) break;\n}\n'
+              'static void second(void) { while (1) break; }\n')
+    assert loop_owners('f.c', sample, {1, 2, 3, 5, 6}) == {
+        ('f.c', 'first'): 1, ('f.c', 'second'): 1}
+    assert loop_owners('f.c', sample, set(range(1, 6))) == {('f.c', 'first'): 2}
+    sample_table = ('<!-- compiler-loops-begin -->\n標題\n分隔\n'
+                    '| 分段 | f.c | first×2、second | 3 | 例 |\n<!-- compiler-loops-end -->')
+    assert review_table(sample_table)[0] == {('f.c', 'first'): 2, ('f.c', 'second'): 1}
+    for invalid in ('first×2、first', 'first×0、second', 'first、second'):
+        try:
+            review_table(sample_table.replace('first×2、second', invalid))
+        except AssertionError:
+            continue
+        raise AssertionError('收下無效的清冊列')
 
-def inventory(root, cc):
+
+def inventory(root, cc, check=False):
     directory = (root / 'bootstrap/stage0').resolve()
     sources = source_map(directory)
     common, rebuilt, units = build_flags(root, directory)
@@ -143,6 +232,8 @@ def inventory(root, cc):
     # 候選不是已遷移比例，仍需逐項語意分類。
     if not totals['compiler'] or not totals['seed']:
         raise AssertionError('缺少有效宿主候選')
+    if check:
+        check_boundaries(root, directory, sources, results['compiler'][1])
     print('stage0_inventory_complete')
 
 
@@ -150,9 +241,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, default=ROOT)
     parser.add_argument('--cc', default='cc')
+    parser.add_argument('--check-boundaries', action='store_true', help='核對後代巡覽與已審清冊')
     args = parser.parse_args()
     self_test(args.cc)
-    inventory(args.root.resolve(), args.cc)
+    inventory(args.root.resolve(), args.cc, args.check_boundaries)
 
 
 if __name__ == '__main__':

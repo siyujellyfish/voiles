@@ -144,6 +144,56 @@ static void check_structured_names(void) {
     assert(!signature_of(entries[0]) && !record_type(entries[0]));
 }
 
+/* 固定表須保留稀疏遮罩，表內字串和來源只按跨度比對。 */
+static void check_fixed_names(void) {
+    const char *const reserved[]={
+        "fn","const","var","share","if","else","return","true","false","struct",
+        "async","while","for","import","and","or","not","is","none","break",
+        "continue","try","except"
+    };
+    char buffer[96];
+    for(size_t i=0;i<sizeof reserved/sizeof reserved[0];i++) {
+        size_t n=strlen(reserved[i]);
+        memcpy(buffer,reserved[i],n);
+        buffer[n]='_';
+        assert(keyword((Span){buffer,n}));
+        assert(!keyword((Span){buffer,n+1}));
+        buffer[0]='Z';
+        assert(!keyword((Span){buffer,n}));
+    }
+    const int masks[]={1,2,3,4,8};
+    for(size_t j=0;j<sizeof masks/sizeof masks[0];j++) {
+        int i=masks[j];
+        size_t n=strlen(optional_types[i]);
+        memcpy(buffer,optional_types[i],n);
+        assert(optional_signature_mask((Span){buffer,n})==i);
+        assert(!optional_signature_mask((Span){buffer,n-1}));
+    }
+    assert(!optional_signature_mask((Span){"Optional[int,str]",17}));
+    assert(!optional_signature_mask((Span){0}) && !keyword((Span){0}));
+    assert(!record_count);
+    for(int i=1;i<RECORD_LIST_BASE;i++) {
+        size_t n=strlen(collection_types[i]);
+        assert(n+1<sizeof buffer);
+        memcpy(buffer,collection_types[i],n);
+        buffer[n]='x';
+        assert(collection_type_kind((Span){buffer,n})==i);
+        assert(!collection_type_kind((Span){buffer,n+1}));
+    }
+    SeedRecord shadow={.name={"list[int]",9}};
+    records=&shadow; record_count=1;
+    assert(collection_type_kind((Span){"list[int]",9})==RECORD_LIST_BASE);
+    records=NULL; record_count=0;
+    assert(!collection_type_kind((Span){0}));
+#ifdef VOILES_LOCAL_RULES
+    const char *sparse[]={NULL,"abc",NULL,"abc"};
+    assert(fixed_name_id((Span){"abc",3},sparse,4)==2);
+    assert(!fixed_name_id((Span){"xyz",3},sparse,4));
+    assert(!fixed_name_id((Span){"abc",3},NULL,0));
+#endif
+    puts("固定關鍵字、Optional 遮罩及容器種類通過");
+}
+
 /* 驗證呼叫圖反向邊、未命中目標及別名前綴最大值。 */
 static void check_call_edges(void) {
     assert(!functions.count && !call_checks.count);
@@ -151,7 +201,7 @@ static void check_call_edges(void) {
     call_checks.items=calloc(LARGE,sizeof *call_checks.items);
     assert(call_checks.items);
     call_checks.count=call_checks.capacity=LARGE;
-    CallNode nodes[2]={{.incoming=SIZE_MAX},{.incoming=SIZE_MAX}};
+    CallNode nodes[2]={0};
     CallGraph graph={.nodes=nodes,.node_count=2};
     for(size_t i=0;i<LARGE;i++) call_checks.items[i].target=entries[i%2];
     call_checks.items[BOUNDARY].target=entries[2];
@@ -162,10 +212,20 @@ static void check_call_edges(void) {
         for(size_t i=LARGE;i>0;i--) {
             size_t j=i-1;
             if(j==BOUNDARY || j%2!=slot) continue;
-            assert(edge==j && call_checks.items[edge].callee==slot);
-            edge=call_checks.items[edge].next;
+            assert(edge==j+1 && call_checks.items[j].callee==slot);
+            edge=call_checks.items[j].next;
         }
-        assert(edge==SIZE_MAX);
+        assert(!edge);
+        nodes[0].queued=slot;
+        graph.front=0; graph.back=1;
+        size_t seen=0;
+        while(next_incoming(&graph)) {
+            assert(graph.current<LARGE && graph.current!=BOUNDARY && graph.current%2==slot);
+            if(!seen) assert(graph.current==LARGE-1-slot);
+            ++seen;
+        }
+        assert(seen==BOUNDARY && graph.current==slot && graph.front==1);
+        assert(!nodes[slot].incoming);
     }
     assert(call_checks.items[BOUNDARY].callee==SIZE_MAX);
     free(call_checks.items);
@@ -233,7 +293,7 @@ static void check_graph_passes(void) {
     call_checks.items[0].target=entries[1];
     call_checks.items[0].awaited=1;
     for(int scenario=0;scenario<3;scenario++) {
-        CallNode nodes[2]={{.incoming=SIZE_MAX},{.incoming=SIZE_MAX}};
+        CallNode nodes[2]={0};
         CallGraph graph={.nodes=nodes,.node_count=2};
         call_checks.items[BOUNDARY].active_view=scenario!=0;
         call_checks.items[LARGE-1].awaited=scenario==2;
@@ -273,6 +333,75 @@ static void check_signature_passes(void) {
     release_names(&seed_bool_calls);
     release_names(&seed_bool_functions);
     release_names(&functions);
+}
+
+/* 與前一組共同檢查 8 階段的 9 種失敗及模組旗標，精確覆蓋段末和下一段。 */
+static void check_signature_order(void) {
+    const size_t sizes[]={0,1,2047,2048,2049,4096,4097};
+    const Span main_name={"main",4},named={"value",5},type={"int",3};
+    assert(!functions.count && !calls.count && !list_functions.count && !unary_calls.count);
+    assert(verify_signatures()==7);
+    for(size_t k=0;k<sizeof sizes/sizeof sizes[0];k++) {
+        size_t count=sizes[k];
+        append(&functions,entries[0]);
+        append(&list_functions,entries[1]);
+        for(size_t i=0;i<count;i++) append(&calls,entries[0]);
+        assert(verify_signatures()==-1);
+        if(count) {
+            calls.items[0]=entries[2];
+            calls.items[count-1]=entries[1];
+            assert(verify_signatures()==8);
+            calls.items[count-1]=entries[2];
+            assert(verify_signatures()==9);
+            calls.items[0]=calls.items[count-1]=entries[0];
+        }
+        release_names(&list_functions);
+        assert(verify_signatures()==7);
+        append(&functions,main_name);
+        assert(verify_signatures()==0);
+        release_names(&functions);
+        release_names(&calls);
+    }
+    append(&functions,main_name);
+    append(&functions,entries[0]);
+    append(&unary_functions,entries[0]);
+    append(&parameters,named);
+    append(&parameter_types,type);
+    append(&decimal_functions,entries[0]);
+    append(&calls,entries[0]);
+    append(&nullary_calls,entries[0]);
+    for(size_t i=0;i<2049;i++) {
+        append(&unary_calls,entries[0]);
+        append(&named_arguments,named);
+        append(&argument_types,type);
+    }
+    unary_calls.items[2048]=entries[1];
+    assert(verify_signatures()==3);
+    unary_calls.items[2048]=entries[0];
+    named_arguments.items[2048]=entries[2];
+    argument_types.items[2048]=(Span){"bool",4};
+    assert(verify_signatures()==4);
+    int saved_rust=rust;
+    rust=1;
+    assert(verify_signatures()==5);
+    rust=saved_rust;
+    named_arguments.items[2048]=named;
+    assert(verify_signatures()==5);
+    argument_types.items[2048]=type;
+    assert(verify_signatures()==6);
+    release_names(&decimal_functions);
+    assert(verify_signatures()==3);
+    release_names(&nullary_calls);
+    assert(verify_signatures()==0);
+    release_names(&functions);
+    release_names(&unary_functions);
+    release_names(&parameters);
+    release_names(&parameter_types);
+    release_names(&calls);
+    release_names(&unary_calls);
+    release_names(&named_arguments);
+    release_names(&argument_types);
+    puts("簽章驗證次序、空表及模組跨段通過");
 }
 
 /* 驗證真實具名解析與槽位提交；每次呼叫保有獨立 given 表。 */
@@ -519,6 +648,63 @@ static void check_record_layout(void) {
     record_count=0;
 }
 
+/* 外層兩次跨段，欄位在外層段尾再跨段。原型碰到特殊清單要跳過，
+   同一段及下一段的形參和回傳型別都不得沿用上一筆的狀態。 */
+static void check_output_batches(void) {
+    const size_t count=4097;
+    assert(!functions.count && !list_functions.count && !text_results.count);
+    assert(!unary_functions.count && !parameter_types.count && !decimal_functions.count);
+    assert(!record_count && !records && !signature_count);
+    write_prototypes();
+    fill(&functions,count);
+    append(&list_functions,entries[2047]);
+    append(&text_results,entries[2048]);
+    append(&decimal_functions,entries[4095]);
+    append(&unary_functions,entries[0]);
+    append(&parameter_types,(Span){"str",3});
+    append(&unary_functions,entries[2048]);
+    append(&parameter_types,(Span){"list[int]",9});
+    append(&unary_functions,entries[4096]);
+    append(&parameter_types,(Span){"int",3});
+    write_prototypes();
+    release_names(&functions);
+    release_names(&list_functions);
+    release_names(&text_results);
+    release_names(&decimal_functions);
+    release_names(&unary_functions);
+    release_names(&parameter_types);
+
+    FILE *stream=tmpfile();
+    assert(stream);
+    emit_record_types(stream);
+    records=calloc(count,sizeof *records);
+    assert(records);
+    record_count=count;
+    const size_t selected[]={0,2047,2048,4095,4096};
+    for(size_t i=0;i<sizeof selected/sizeof selected[0];i++) {
+        SeedRecord *r=&records[selected[i]];
+        size_t fields=selected[i]==2047 ? 2049 : 1;
+        r->fields=(Names){.items=entries,.count=fields,.capacity=fields};
+        for(size_t j=0;j<fields;j++) {
+            int text=(i%2==1 || i==4) && (j==0 || j==2048);
+            append(&r->types,text?(Span){"str",3}:(Span){"int",3});
+            r->owns_text|=text;
+        }
+    }
+    emit_record_types(stream);
+    assert(!fflush(stream));
+    rewind(stream);
+    int byte;
+    while((byte=fgetc(stream))!=EOF) assert(putchar(byte)!=EOF);
+    assert(!ferror(stream) && !fclose(stream));
+    for(size_t i=0;i<sizeof selected/sizeof selected[0];i++)
+        release_names(&records[selected[i]].types);
+    free(records);
+    records=NULL;
+    record_count=0;
+    puts("跨段原型與多結構清理產碼比對完成");
+}
+
 /* 全域載入跨多段，布林不占整數槽位，義務只清空一次。
    可變性以來源身分登錄，避免同拼字的其他宣告被誤合併。 */
 static void check_global_slots(void) {
@@ -642,6 +828,84 @@ static void check_delimiter_boundaries(void) {
     source=saved_source;
     cursor=saved_cursor;
     free(input);
+}
+
+/* 對每個用途組合全部五個流程旗標及四個診斷條件。 */
+static void check_message_selection(void) {
+    int saved_program=program_diagnostics,saved_single=single_source_io;
+    const char *input="original";
+    size_t count=0;
+    for(int role=VALUE_OTHER;role<=VALUE_APPEND;role++) {
+        for(unsigned bits=0;bits<512;bits++) {
+            DiagnosticSite site={.role=(ValueRole)role,.object_result=!!(bits&1),
+                .text_result=!!(bits&2),.typed_signature=!!(bits&4),
+                .control_flow=!!(bits&8),.typed_local=!!(bits&16)};
+            program_diagnostics=!!(bits&32);
+            single_source_io=!!(bits&64);
+            if(bits&128) site.origin=(SourceSpan){"origin",input,{input,1}};
+            if(bits&256) site.field_error="field";
+            int ready=(bits&224)==160;
+            int flow=!(bits&1) && (bits&30);
+            int varied=role==VALUE_RETURN || role==VALUE_TEXT ||
+                       role==VALUE_DECIMAL || role==VALUE_REPLACE;
+            assert(flow_diagnostic(site)==flow && statement_ready(site)==ready);
+            const char *expected=NULL;
+            if(ready && site.field_error) expected=site.field_error;
+            else if(ready && role!=VALUE_OTHER) {
+                expected=flow && varied ? value_messages[role].flow : value_messages[role].plain;
+                assert(expected);
+            }
+            assert(value_message(site)==expected);
+            ++count;
+        }
+    }
+    program_diagnostics=saved_program;
+    single_source_io=saved_single;
+    printf("診斷用途與流程選擇 %zu 組通過\n",count);
+}
+
+static int diagnostic_rejection(const char *kind) {
+    const char *input="a\r\n  original";
+    DiagnosticSite site={.role=VALUE_RETURN,.control_flow=1,
+                         .origin={"origin.voil",input,{input+5,8}}};
+    program_diagnostics=1;
+    file="current.voil"; source="here\n!"; cursor=source+5;
+    if(!strcmp(kind,"site-field")) site.field_error="欄位錯誤";
+    else if(!strcmp(kind,"site-flow")) site.typed_local=1;
+    else if(!strcmp(kind,"site-plain")) site.object_result=1;
+    else if(!strcmp(kind,"site-single")) single_source_io=1;
+    else if(!strcmp(kind,"site-missing")) site.origin.token.p=NULL;
+    else if(!strcmp(kind,"site-statement")) statement_error(site,"語句錯誤");
+    else return 2;
+    value_failure_at(site,"原始錯誤");
+    return 99;
+}
+
+/* 路徑使用獨立串流，逐位驗證八進位，涵蓋每個非零位元組。 */
+static void check_site_paths(void) {
+    const size_t sizes[]={0,1,255,2047,2048,2049,LARGE};
+    char *input=malloc(LARGE+1);
+    assert(input);
+    for(size_t k=0;k<sizeof sizes/sizeof sizes[0];k++) {
+        size_t count=sizes[k];
+        for(size_t i=0;i<count;i++) input[i]=(char)(i%255+1);
+        input[count]=0;
+        FILE *stream=tmpfile();
+        assert(stream);
+        emit_site_path(stream,input);
+        assert(!fflush(stream));
+        rewind(stream);
+        for(size_t i=0;i<count;i++) {
+            unsigned byte=(unsigned char)input[i];
+            assert(fgetc(stream)=='\\');
+            assert(fgetc(stream)=='0'+(int)(byte>>6));
+            assert(fgetc(stream)=='0'+(int)((byte>>3)&7));
+            assert(fgetc(stream)=='0'+(int)(byte&7));
+        }
+        assert(fgetc(stream)==EOF && !ferror(stream) && !fclose(stream));
+    }
+    free(input);
+    puts("來源路徑八進位逐位元組通過");
 }
 
 /* 寬鬆掃描、嚴格產碼與小數探測均跨過分段，保留來源游標。 */
@@ -853,6 +1117,86 @@ static void check_token_lookup(void) {
     puts("精簡記號查詢及數值欄位通過");
 }
 
+/* 同位、相鄰、間隙及倒退不得重跑二分搜尋。舊索引不能跨表誤命中。 */
+static void check_token_hint(void) {
+    const char *saved_source=source,*saved_cursor=cursor;
+    assert(!tokens && !token_count);
+    SeedToken rows[]={{1,3,2},{4,6,2},{7,9,2},{9,9,9}};
+    source=" ab cd ef";
+    tokens=rows; token_count=4;
+    const size_t offsets[]={0,1,3,4,7,6,4,1,9,7,0};
+    const size_t expected[]={0,0,1,1,2,2,1,0,3,2,0};
+#ifdef VOILES_DIAGNOSTIC
+    token_hint=0;
+#endif
+    for(size_t i=0;i<sizeof offsets/sizeof *offsets;i++) {
+        cursor=source+offsets[i];
+#ifdef VOILES_DIAGNOSTIC
+        TokenSearch q={.high=token_count,.offset=offsets[i],.mid=SIZE_MAX};
+        SeedMachine machine={.context=&q,.host=token_search_host};
+        size_t index=expected[i];
+        int nearby=index<=token_hint+1 && token_hint<=index+1;
+        assert(voiles_diagnostic_entry(&machine)==0 && q.low==index && q.high==index);
+        assert((q.mid==SIZE_MAX)==nearby);
+#endif
+        assert(current_token()==&rows[expected[i]]);
+    }
+    cursor=source+9;
+    assert(current_token()==&rows[3]);
+    /* 表長相同、起點不同，隨後縮至只有 EOF。 */
+    SeedToken moved[]={{0,1,2},{2,3,2},{4,5,2},{5,5,9}};
+    tokens=moved; source="a b c"; cursor=source+3;
+    assert(current_token()==&moved[2]);
+    SeedToken empty[]={{0,0,9}};
+    tokens=empty; token_count=1; source=cursor="";
+    assert(current_token()==empty);
+    tokens=NULL; token_count=0;
+    source=saved_source; cursor=saved_cursor;
+    puts("精簡記號相鄰查詢與換表通過");
+}
+
+/* 逐筆檢查傳回索引，時間僅作同機量測，不設定跨機器時間門檻。 */
+static void benchmark_tokens(void) {
+    const char *const labels[]={"repeat","forward","backward","jump"};
+    enum { TRIALS=3, QUERIES=65536 };
+#ifdef VOILES_DIAGNOSTIC
+    const char *implementation="voil";
+#else
+    const char *implementation="c";
+#endif
+    char *input=malloc(4*LARGE+1);
+    SeedToken *table=malloc((LARGE+1)*sizeof *table);
+    assert(input && table);
+    for(size_t i=0;i<LARGE;i++) {
+        memcpy(input+4*i,"ab  ",4);
+        table[i]=(SeedToken){4*i,4*i+2,2};
+    }
+    input[4*LARGE]=0;
+    table[LARGE]=(SeedToken){4*LARGE,4*LARGE,9};
+    source=input; tokens=table; token_count=LARGE+1;
+    for(size_t kind=0;kind<4;kind++) {
+        for(int trial=0;trial<TRIALS;trial++) {
+            size_t sum=0;
+            clock_t start=clock();
+            for(size_t i=0;i<QUERIES;i++) {
+                size_t index=kind==0 ? LARGE/2 : kind==1 ? i%token_count :
+                             kind==2 ? LARGE-i%token_count : (i*7919)%token_count;
+                cursor=input+4*index;
+                const SeedToken *found=current_token();
+                assert(found==&table[index]);
+                sum+=(size_t)(found-table);
+            }
+            clock_t end=clock();
+            printf("%s,%d,%zu\n",labels[kind],trial,sum);
+            if(start!=(clock_t)-1 && end!=(clock_t)-1 && end>=start)
+                fprintf(stderr,"token_lookup,%s,%s,%d,%d,%.3f\n",implementation,labels[kind],
+                        trial,QUERIES,1000000.0*(double)(end-start)/(double)CLOCKS_PER_SEC);
+        }
+    }
+    tokens=NULL; token_count=0; source=cursor="";
+    free(table); free(input);
+}
+
 static int token_rejection(const char *kind) {
     file="token-rejection";
     source=cursor="ab  ";
@@ -913,6 +1257,10 @@ static void check_token_load(void) {
     input[8192]='\\'; input[8193]='\n';
     validate_span((SeedToken){0,LARGE+2,4});
     assert(cursor==source);
+    source=cursor="fn id 42 \"\" -> + -";
+    read_tokens("1 0 2\n2 3 5\n3 6 8\n4 9 11\n6 12 14\n5 15 16\n5 17 18\n9 18 18\n");
+    assert(token_count==8 && cursor==source && tokens[6].kind==5);
+    free(tokens); tokens=NULL; token_count=0;
     source=cursor="";
     read_tokens("9 0 0\n");
     assert(token_count==1 && tokens[0].kind==9 && cursor==source);
@@ -926,6 +1274,23 @@ static int token_span_rejection(const char *kind) {
     static char input[16390];
     file="token-span-rejection";
     source=cursor=input;
+    static const struct { const char *key,*text; size_t length; unsigned tag; } invalid[]={
+        {"span-keyword","fn",2,2}, {"span-identifier","fnn",3,1},
+        {"span-name-cut","abc",2,2}, {"span-int-cut","123",2,3},
+        {"span-name-order","a!c",2,1}, {"span-int-order","1a2",2,2},
+        {"span-short-quote","\"",1,4}, {"span-missing-quote","\"x",2,4},
+        {"span-quote-kind","\"\"",2,5}, {"span-arrow-cut","->",1,5},
+        {"span-arrow-kind","->",2,5}, {"span-symbol-wide","++",2,5},
+        {"span-hash","#",1,5}, {"span-high-byte","\xc2\xa2",1,5},
+        {"span-symbol-kind","+",1,6}
+    };
+    for(size_t i=0;i<sizeof invalid/sizeof invalid[0];i++) {
+        if(!strcmp(kind,invalid[i].key)) {
+            source=cursor=invalid[i].text;
+            validate_span((SeedToken){0,invalid[i].length,invalid[i].tag});
+            return 99;
+        }
+    }
     if(!strcmp(kind,"span-name")) {
         memset(input,'a',16385); input[16384]='!';
         validate_span((SeedToken){0,16385,2});
@@ -1107,10 +1472,15 @@ int main(int argc,char **argv) {
         assert(length>0 && (size_t)length<sizeof spelling[i]);
         entries[i]=(Span){spelling[i],(size_t)length};
     }
+    if(argc==2 && !strcmp(argv[1],"--benchmark-tokens")) {
+        benchmark_tokens();
+        return 0;
+    }
     if(argc==2 && !strcmp(argv[1],"--benchmark-membership")) {
         benchmark_membership();
         return 0;
     }
+    if(argc==2 && !strncmp(argv[1],"site-",5)) return diagnostic_rejection(argv[1]);
     if(argc==2 && !strncmp(argv[1],"quote-",6)) return quote_rejection(argv[1]);
     if(argc==2 && !strncmp(argv[1],"token-",6)) return token_rejection(argv[1]);
     if(argc==2 && !strncmp(argv[1],"span-",5)) return token_span_rejection(argv[1]);
@@ -1123,11 +1493,13 @@ int main(int argc,char **argv) {
     check_field_commit();
     check_name_search();
     check_structured_names();
+    check_fixed_names();
     check_call_edges();
     check_alias_prefix();
     check_method_boundaries();
     check_graph_passes();
     check_signature_passes();
+    check_signature_order();
     check_argument_mapping();
     check_membership_and_partials();
     check_argument_output();
@@ -1135,13 +1507,17 @@ int main(int argc,char **argv) {
     check_mixed_header(2050);
     check_record_construction();
     check_record_layout();
+    check_output_batches();
     check_global_slots();
     check_shared_slots();
     check_delimiter_boundaries();
     check_quote_fraction();
+    check_site_paths();
+    check_message_selection();
     check_source_spans();
     check_trivia_boundaries();
     check_token_lookup();
+    check_token_hint();
     check_token_load();
     check_source_boundaries();
     check_final_source_scans();
