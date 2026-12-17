@@ -48,5 +48,6 @@ fn scan()->int{
 }
 fn main()->int{
     if(host.unit_byte("mode") != 0){return scan()}
-    return decode(host.unit_byte("0"))
+    const lead:int = host.unit_byte("0")
+    return decode(lead)
 }
