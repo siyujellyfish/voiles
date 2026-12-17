@@ -4,28 +4,84 @@ typedef struct { size_t start, end; unsigned kind; } SeedToken;
 static SeedToken *tokens;
 static size_t token_count;
 
+#ifdef VOILES_DIAGNOSTIC
+typedef struct { size_t low,high,mid,offset; } TokenSearch;
+static int64_t token_search_host(void *context,const char *op,const char *key) {
+    TokenSearch *q=context;
+    if(strcmp(op,"diagnostic_fact")) abort();
+    if(!strcmp(key,"delimiter_mode")) return 8;
+    if(!strcmp(key,"token_probe")) {
+        if(q->low==q->high) return 0;
+        q->mid=q->low+(q->high-q->low)/2;
+        return tokens[q->mid].start<q->offset ? 1 : 2;
+    }
+    if(!strcmp(key,"token_right")) q->low=q->mid+1;
+    else if(!strcmp(key,"token_left")) q->high=q->mid;
+    else abort();
+    return 0;
+}
+#endif
 static const SeedToken *current_token(void) {
     size_t offset=(size_t)(cursor-source);
+#ifdef VOILES_DIAGNOSTIC
+    TokenSearch q={.high=token_count,.offset=offset};
+    SeedMachine machine={.context=&q,.host=token_search_host};
+    if(voiles_diagnostic_entry(&machine) || q.low!=q.high) abort();
+    size_t low=q.low;
+#else
     size_t low=0, high=token_count;
     while(low<high) {
         size_t mid=low+(high-low)/2;
         if(tokens[mid].start<offset) low=mid+1;
         else high=mid;
     }
+#endif
     if(low==token_count || (low && tokens[low-1].end>offset))
         error("解析位置不在記號邊界");
     return &tokens[low];
 }
 
+#ifdef VOILES_DIAGNOSTIC
+/* 數值與索引保留 size_t 表示，不經有號宿主回傳值截斷。 */
+typedef struct { const char *next; size_t value,budget; unsigned digit; } TokenNumber;
+static int64_t token_number_host(void *context,const char *op,const char *key) {
+    TokenNumber *q=context;
+    if(strcmp(op,"diagnostic_fact")) abort();
+    if(!strcmp(key,"delimiter_mode")) return 9;
+    if(!strcmp(key,"number_next")) {
+        if(!q->budget || !digit(*q->next)) return 0;
+        --q->budget;
+        q->digit=(unsigned)(*q->next++-'0');
+        return 1;
+    }
+    if(!strcmp(key,"number_overflow")) return q->value>(SIZE_MAX-q->digit)/10;
+    if(!strcmp(key,"number_commit")) { q->value=q->value*10+q->digit; return 0; }
+    abort();
+}
+#endif
 static size_t token_number(const char **row,char separator) {
     const char *p=*row;
     if(!digit(*p)) error("記號欄位需要十進位數字");
+#ifdef VOILES_DIAGNOSTIC
+    TokenNumber q={.next=p};
+    while(digit(*q.next)) {
+        const char *before=q.next;
+        q.budget=2048;
+        SeedMachine machine={.context=&q,.host=token_number_host};
+        int64_t result=voiles_diagnostic_entry(&machine);
+        if(result==-1) error("記號數值溢位");
+        if(result || q.next<=before || (digit(*q.next) && q.budget)) abort();
+    }
+    p=q.next;
+    size_t value=q.value;
+#else
     size_t value=0;
     while(digit(*p)) {
         unsigned d=(unsigned)(*p++-'0');
         if(value>(SIZE_MAX-d)/10) error("記號數值溢位");
         value=value*10+d;
     }
+#endif
     if(*p!=separator) error("記號列格式錯誤");
     *row=p+1;
     return value;
