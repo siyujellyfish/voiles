@@ -891,8 +891,9 @@ static void check_token_load(void) {
         assert(n>0 && n<64);
         used+=(size_t)n;
     }
-    input[4*LARGE]=0;
-    int n=snprintf(rows+used,64,"9 %zu %zu\n",4*LARGE,4*LARGE);
+    const size_t end=4*(size_t)LARGE;
+    input[end]=0;
+    int n=snprintf(rows+used,64,"9 %zu %zu\n",end,end);
     assert(n>0 && n<64);
     source=cursor=input;
     read_tokens(rows);
@@ -900,7 +901,7 @@ static void check_token_load(void) {
     for(size_t i=0;i<LARGE;i++) {
         assert(tokens[i].start==4*i && tokens[i].end==4*i+2 && tokens[i].kind==2);
     }
-    assert(tokens[LARGE].kind==9 && tokens[LARGE].start==4*LARGE && tokens[LARGE].end==4*LARGE);
+    assert(tokens[LARGE].kind==9 && tokens[LARGE].start==end && tokens[LARGE].end==end);
     free(tokens); tokens=NULL; token_count=0;
 
     memset(input,'a',LARGE); input[LARGE]=0;
