@@ -1,4 +1,39 @@
 /* Evaluate the discriminator once. An if-chain preserves surrounding loop targets. */
+#ifdef VOILES_DIAGNOSTIC
+typedef struct { uint64_t magnitude,limit; unsigned base,value; size_t budget; } CaseScan;
+static int64_t case_scan_host(void *context,const char *op,const char *key) {
+    CaseScan *q=context;
+    if(strcmp(op,"diagnostic_fact")) abort();
+    if(!strcmp(key,"delimiter_mode")) return 17;
+    if(!strcmp(key,"case_next")) {
+        if(!q->budget || !word(*cursor)) return 0;
+        --q->budget;
+        char c=*cursor++;
+        q->value=digit(c)?(unsigned)(c-'0'):c>='a' && c<='f'?(unsigned)(c-'a'+10):
+                 c>='A' && c<='F'?(unsigned)(c-'A'+10):16;
+        return 1;
+    }
+    if(!strcmp(key,"case_valid")) return q->value<q->base;
+    if(!strcmp(key,"case_overflow")) return q->magnitude>(q->limit-q->value)/q->base;
+    if(!strcmp(key,"case_commit")) { q->magnitude=q->magnitude*q->base+q->value; return 0; }
+    abort();
+}
+static uint64_t scan_case_magnitude(unsigned base,uint64_t limit,int initializer,const char *literal) {
+    CaseScan q={.base=base,.limit=limit};
+    while(word(*cursor)) {
+        const char *before=cursor;
+        q.budget=2048;
+        SeedMachine machine={.context=&q,.host=case_scan_host};
+        int64_t result=voiles_diagnostic_entry(&machine);
+        if(result==2 && initializer && program_diagnostics && !single_source_io) {
+            cursor=literal; error("語法錯誤: 整數初值超出範圍");
+        }
+        if(result==1 || result==2) value_failure("無效整數模式");
+        if(result || cursor<=before || (word(*cursor) && q.budget)) abort();
+    }
+    return q.magnitude;
+}
+#endif
 static int64_t case_integer(int initializer) {
     int negative=take("-");
     space();
@@ -7,7 +42,11 @@ static int64_t case_integer(int initializer) {
     if(cursor[0]=='0' && cursor[1]=='x') { base=16; cursor+=2; }
     else if(cursor[0]=='0' && digit(cursor[1])) error("整數常值前導零");
     const char *start=cursor;
-    uint64_t magnitude=0, limit=(uint64_t)INT64_MAX+negative;
+    uint64_t limit=(uint64_t)INT64_MAX+negative;
+#ifdef VOILES_DIAGNOSTIC
+    uint64_t magnitude=scan_case_magnitude(base,limit,initializer,literal);
+#else
+    uint64_t magnitude=0;
     while(word(*cursor)) {
         char c=*cursor++;
         unsigned value=digit(c)?(unsigned)(c-'0'):c>='a' && c<='f'?(unsigned)(c-'a'+10):
@@ -20,6 +59,7 @@ static int64_t case_integer(int initializer) {
         }
         magnitude=magnitude*base+value;
     }
+#endif
     if(cursor==start) error("模式需要整數常值");
     if(magnitude>(uint64_t)INT64_MAX) return INT64_MIN;
     return negative?-(int64_t)magnitude:(int64_t)magnitude;

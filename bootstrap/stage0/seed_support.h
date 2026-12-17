@@ -169,6 +169,112 @@ static inline int scan_seed_symbol(const char *unterminated) {
     return c;
 }
 
+/* 診斷游標修整可只接受水平空白，或包括 CR/LF；不跨呼叫者下界。 */
+#ifdef VOILES_DIAGNOSTIC
+typedef struct { const char *next,*floor; size_t budget; int all,forward; } SourceTrim;
+static int64_t source_trim_host(void *context,const char *op,const char *key) {
+    SourceTrim *q=context;
+    if(strcmp(op,"diagnostic_fact")) abort();
+    if(!strcmp(key,"delimiter_mode")) return 14;
+    if(!strcmp(key,"trim_next")) {
+        if(!q->budget) return 2;
+        if(!q->forward && q->next==q->floor) return 0;
+        char c=q->forward ? *q->next : q->next[-1];
+        if(c!=' ' && c!='\t' && !(q->all && (c=='\r' || c=='\n'))) return 0;
+        --q->budget;
+        q->next+=q->forward ? 1 : -1;
+        return 1;
+    }
+    abort();
+}
+#endif
+static inline const char *trim_source(const char *p,const char *floor,int all,int forward) {
+#ifdef VOILES_DIAGNOSTIC
+    SourceTrim q={.next=p,.floor=floor,.all=all,.forward=forward};
+    for(;;) {
+        const char *before=q.next;
+        q.budget=2048;
+        SeedMachine machine={.context=&q,.host=source_trim_host};
+        int64_t result=voiles_diagnostic_entry(&machine);
+        if(!result) return q.next;
+        if(result!=2 || q.budget || q.next==before) abort();
+    }
+#else
+    while(forward || p>floor) {
+        char c=forward ? *p : p[-1];
+        if(c!=' ' && c!='\t' && !(all && (c=='\r' || c=='\n'))) break;
+        p+=forward ? 1 : -1;
+    }
+    return p;
+#endif
+}
+
+#ifdef VOILES_DIAGNOSTIC
+typedef struct { const SeedToken *next; size_t end,budget; } SymbolChain;
+static int64_t symbol_chain_host(void *context,const char *op,const char *key) {
+    SymbolChain *q=context;
+    if(strcmp(op,"diagnostic_fact")) abort();
+    if(!strcmp(key,"delimiter_mode")) return 15;
+    if(!strcmp(key,"chain_next")) {
+        if(!q->budget) return 2;
+        const SeedToken *t=q->next;
+        if(t->end>=q->end || t->kind!=5 || t+1>=tokens+token_count ||
+           t[1].kind!=5 || t->end!=t[1].start) return 0;
+        --q->budget;
+        ++q->next;
+        return 1;
+    }
+    abort();
+}
+#endif
+static const SeedToken *scan_symbol_chain(const SeedToken *t,size_t end) {
+#ifdef VOILES_DIAGNOSTIC
+    SymbolChain q={.next=t,.end=end};
+    /* 單一記號是最常見情形，無需額外執行機器。 */
+    if(t->end>=end || t->kind!=5) return t;
+    for(;;) {
+        const SeedToken *before=q.next;
+        q.budget=2048;
+        SeedMachine machine={.context=&q,.host=symbol_chain_host};
+        int64_t result=voiles_diagnostic_entry(&machine);
+        if(!result) return q.next;
+        if(result!=2 || q.budget || q.next<=before) abort();
+    }
+#else
+    while(t->end<end && t->kind==5 && t[1].kind==5 && t->end==t[1].start) ++t;
+    return t;
+#endif
+}
+#ifdef VOILES_DIAGNOSTIC
+typedef struct { size_t budget; } PrecisionZero;
+static int64_t precision_zero_host(void *context,const char *op,const char *key) {
+    PrecisionZero *q=context;
+    if(strcmp(op,"diagnostic_fact")) abort();
+    if(!strcmp(key,"delimiter_mode")) return 18;
+    if(!strcmp(key,"zero_next")) {
+        if(!q->budget) return 2;
+        if(*cursor!='0' || cursor[1]!='0') return 0;
+        --q->budget;
+        ++cursor;
+        return 1;
+    }
+    abort();
+}
+#endif
+static inline void skip_precision_zeros(void) {
+#ifdef VOILES_DIAGNOSTIC
+    while(*cursor=='0' && cursor[1]=='0') {
+        const char *before=cursor;
+        PrecisionZero q={.budget=2048};
+        SeedMachine machine={.context=&q,.host=precision_zero_host};
+        int64_t result=voiles_diagnostic_entry(&machine);
+        if(!result) return;
+        if(result!=2 || q.budget || cursor<=before) abort();
+    }
+#else
+    while(*cursor=='0' && cursor[1]=='0') ++cursor;
+#endif
+}
 static inline int take(const char *token) {
     space();
     size_t size=strlen(token);
@@ -177,7 +283,7 @@ static inline int take(const char *token) {
         const SeedToken *t=current_token();
         size_t end=t->start+size;
         /* Comparisons consist of two adjacent symbol tokens. */
-        while(t->end<end && t->kind==5 && t[1].kind==5 && t->end==t[1].start) ++t;
+        t=scan_symbol_chain(t,end);
         if(t->end!=end) return 0;
     }
     cursor+=size;
@@ -211,23 +317,53 @@ static inline void statement_site(void) {
     for(const unsigned char *p=(const unsigned char *)file;*p;++p) fprintf(out,"\\%03o",*p);
     fprintf(out,":%zu:%zu\"\n",line,column);
 }
+#ifdef VOILES_DIAGNOSTIC
+typedef struct { const char *end; size_t budget; int separated; } DeclarationScan;
+static int64_t declaration_scan_host(void *context,const char *op,const char *key) {
+    DeclarationScan *q=context;
+    if(strcmp(op,"diagnostic_fact")) abort();
+    if(!strcmp(key,"delimiter_mode")) return 16;
+    if(!strcmp(key,"declaration_next")) {
+        if(cursor>=q->end || !q->budget) return 0;
+        --q->budget;
+        return 1;
+    }
+    if(!strcmp(key,"declaration_symbol")) { (void)scan_seed_symbol("字串未結束"); return 0; }
+    if(!strcmp(key,"declaration_trivia")) { q->separated=skip_source_trivia(); return 0; }
+    abort();
+}
+#endif
+static int declaration_separator(const char *end) {
+#ifdef VOILES_DIAGNOSTIC
+    DeclarationScan q={.end=end};
+    while(cursor<end) {
+        const char *before=cursor;
+        q.budget=2048;
+        SeedMachine machine={.context=&q,.host=declaration_scan_host};
+        if(voiles_diagnostic_entry(&machine) || cursor<=before || (cursor<end && q.budget)) abort();
+    }
+    return q.separated;
+#else
+    int separated=0;
+    while(cursor<end) {
+        (void)scan_seed_symbol("字串未結束");
+        separated=skip_source_trivia();
+    }
+    return separated;
+#endif
+}
 static inline void finish_declaration(void) {
     if(!public_cli) return;
     space();
     if(!*cursor || *cursor=='}') return;
-    const char *p=cursor;
-    while(p>source && (p[-1]==' ' || p[-1]=='\t')) --p;
+    const char *p=trim_source(cursor,source,0,0);
     if(p==source || p[-1]=='\r' || p[-1]=='\n') return;
     /* 預讀可能已越過註解。從宣告起點重新找出最後一段空白，
        不能逆向配對引號，字串內也可能有跳脫引號。 */
     if(p-source>=3 && !memcmp(p-3,"\"\"\"",3) && diagnostic.origin.input==source && diagnostic.origin.token.p) {
         const char *end=cursor;
         cursor=diagnostic.origin.token.p;
-        int separated=0;
-        while(cursor<end) {
-            (void)scan_seed_symbol("字串未結束");
-            separated=skip_source_trivia();
-        }
+        int separated=declaration_separator(end);
         cursor=end;
         if(separated) return;
     }

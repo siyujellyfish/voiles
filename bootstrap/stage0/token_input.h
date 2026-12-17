@@ -87,21 +87,67 @@ static size_t token_number(const char **row,char separator) {
     return value;
 }
 
+#ifdef VOILES_DIAGNOSTIC
+/* 字串記號只核對跨度，不提前套用一般字串的 ASCII／跳脫語意。 */
+typedef struct { const char *next,*end; size_t budget; int mode; } TokenSpan;
+static int64_t token_span_host(void *context,const char *op,const char *key) {
+    TokenSpan *q=context;
+    if(strcmp(op,"diagnostic_fact")) abort();
+    if(!strcmp(key,"delimiter_mode")) return q->mode;
+    if(!strcmp(key,"validate_next")) {
+        if(q->next==q->end || !q->budget) return 0;
+        --q->budget;
+        return 1;
+    }
+    if(!strcmp(key,"validate_word")) return word(*q->next);
+    if(!strcmp(key,"validate_digit")) return digit(*q->next);
+    if(!strcmp(key,"validate_byte")) return (unsigned char)*q->next;
+    if(!strcmp(key,"validate_end")) return q->next==q->end;
+    if(!strcmp(key,"validate_advance")) { ++q->next; return 0; }
+    abort();
+}
+static void validate_token_body(const char *p,const char *end,int mode) {
+    TokenSpan q={.next=p,.end=end,.mode=mode};
+    while(q.next<q.end) {
+        const char *before=q.next;
+        q.budget=2048;
+        SeedMachine machine={.context=&q,.host=token_span_host};
+        int64_t result=voiles_diagnostic_entry(&machine);
+        if(result==1) error("無效名稱跨度");
+        if(result==2) error("整數跨度錯誤");
+        if(result==3) error("字串跨度錯誤");
+        if(result==4) error("字串跳脫未完成");
+        if(result || q.next<=before || q.next>q.end || (q.next<q.end && q.budget)) abort();
+    }
+}
+#endif
 static void validate_span(SeedToken t) {
     const char *p=source+t.start, *end=source+t.end;
     if(first(*p)) {
+#ifdef VOILES_DIAGNOSTIC
+        validate_token_body(p,end,10);
+#else
         for(const char *q=p;q<end;q++) if(!word(*q)) error("無效名稱跨度");
+#endif
         if(word(*end)) error("名稱遭截斷");
         if(t.kind!=(keyword((Span){p,t.end-t.start}) ? 1u : 2u)) error("名稱分類錯誤");
     } else if(digit(*p)) {
         if(t.kind!=3 || digit(*end)) error("整數記號錯誤");
+#ifdef VOILES_DIAGNOSTIC
+        validate_token_body(p,end,11);
+#else
         for(;p<end;p++) if(!digit(*p)) error("整數跨度錯誤");
+#endif
     } else if(*p=='"') {
         if(t.kind!=4 || end-p<2 || end[-1]!='"') error("字串記號錯誤");
+#ifdef VOILES_DIAGNOSTIC
+        validate_token_body(p+1,end-1,12);
+#else
         for(++p;p<end-1;p++) {
             if(*p=='"' || *p=='\r' || *p=='\n') error("字串跨度錯誤");
             if(*p=='\\' && ++p==end-1) error("字串跳脫未完成");
         }
+#endif
     } else if(*p=='-' && p[1]=='>') {
         if(t.kind!=6 || end-p!=2) error("箭頭記號錯誤");
     } else if(t.kind!=5 || end-p!=1 || (unsigned char)*p>=128 || *p=='#') {
@@ -177,7 +223,63 @@ static int skip_source_trivia(void) {
     return result;
 }
 
+#ifdef VOILES_DIAGNOSTIC
+typedef struct {
+    const char *rows;
+    size_t length,capacity,budget,kind,start,end;
+    SeedToken item;
+    int done;
+} TokenLoad;
+static int64_t token_load_host(void *context,const char *op,const char *key) {
+    TokenLoad *q=context;
+    if(strcmp(op,"diagnostic_fact")) abort();
+    if(!strcmp(key,"delimiter_mode")) return 13;
+    if(!strcmp(key,"row_next")) {
+        if(q->done || !q->budget) return 0;
+        --q->budget;
+        skip_source_trivia();
+        q->kind=token_number(&q->rows,' ');
+        q->start=token_number(&q->rows,' ');
+        q->end=token_number(&q->rows,'\n');
+        q->item=(SeedToken){q->start,q->end,(unsigned)q->kind};
+        return 1;
+    }
+    if(!strcmp(key,"row_position")) return q->start==(size_t)(cursor-source) && q->end<=q->length && q->end>=q->start;
+    if(!strcmp(key,"row_eof")) return q->kind==9;
+    if(!strcmp(key,"row_eof_valid")) return q->start==q->length && q->end==q->length && !*q->rows;
+    if(!strcmp(key,"row_kind_valid")) return q->kind>=1 && q->kind<=6 && q->start!=q->end;
+    if(!strcmp(key,"row_validate")) { validate_span(q->item); return 0; }
+    if(!strcmp(key,"row_append")) {
+        if(token_count==q->capacity) {
+            if(q->capacity>SIZE_MAX/sizeof *tokens/2) error("記號過多");
+            q->capacity=q->capacity ? q->capacity*2 : 128;
+            SeedToken *next=realloc(tokens,q->capacity*sizeof *tokens);
+            if(!next) error("記憶體不足");
+            tokens=next;
+        }
+        tokens[token_count++]=q->item;
+        return 0;
+    }
+    if(!strcmp(key,"row_finish")) { q->done=1; return 0; }
+    if(!strcmp(key,"row_advance")) { cursor=source+q->end; return 0; }
+    abort();
+}
+#endif
 static void read_tokens(const char *rows) {
+#ifdef VOILES_DIAGNOSTIC
+    TokenLoad q={.rows=rows,.length=strlen(source)};
+    while(!q.done) {
+        size_t before=token_count;
+        q.budget=2048;
+        SeedMachine machine={.context=&q,.host=token_load_host};
+        int64_t result=voiles_diagnostic_entry(&machine);
+        if(result==1) error("記號與來源位置不符");
+        if(result==2) error("記號結尾錯誤");
+        if(result==3) error("記號類別或長度錯誤");
+        if(result || token_count<=before || (!q.done && q.budget)) abort();
+    }
+    cursor=source;
+#else
     size_t length=strlen(source), capacity=0;
     for(;;) {
         skip_source_trivia();
@@ -205,4 +307,5 @@ static void read_tokens(const char *rows) {
         cursor=source+end;
     }
     cursor=source;
+#endif
 }

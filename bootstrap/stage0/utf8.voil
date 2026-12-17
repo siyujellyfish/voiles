@@ -4,8 +4,7 @@ fn continuation(byte:int)->bool{
     return byte >= 128 and byte <= 191
 }
 
-fn main()->int{
-    const lead:int = host.unit_byte("0")
+fn decode(lead:int)->int{
     const second:int = host.unit_byte("1")
     if(lead < 194 or lead > 244){return -1}
     if(not continuation(second)){return -1}
@@ -21,4 +20,34 @@ fn main()->int{
     const fourth:int = host.unit_byte("3")
     if(not continuation(fourth)){return -1}
     return 4
+}
+
+# 以原解碼核心巡覽整份來源；拒絕 U+FFFD 消耗三位元組，其餘非法位元組逐一恢復。
+fn scan()->int{
+    var status:int = 0
+    while(host.unit_byte("next") != 0){
+        const lead:int = host.unit_byte("0")
+        if(lead < 128){
+            status = status + host.unit_byte("advance1")
+        }else{
+            const width:int = decode(lead)
+            if(width == -1){
+                status = status + host.unit_byte("bad1") + host.unit_byte("advance1")
+            }else if(width == -3){
+                status = status + host.unit_byte("bad3") + host.unit_byte("advance3")
+            }else if(width == 2){
+                status = status + host.unit_byte("advance2")
+            }else if(width == 3){
+                status = status + host.unit_byte("advance3")
+            }else{
+                status = status + host.unit_byte("advance4")
+            }
+        }
+    }
+    return status
+}
+fn main()->int{
+    if(host.unit_byte("mode") != 0){return scan()}
+    const lead:int = host.unit_byte("0")
+    return decode(lead)
 }
