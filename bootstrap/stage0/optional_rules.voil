@@ -23,8 +23,18 @@ fn candidates()->int{
     return mask
 }
 
+# -1 留給容器型別，0 表示已辨認 Optional 但簽章不支援該組合。
+fn signature()->int{
+    if(host.optional_take("Optional") == 0){return -1}
+    const mask:int = candidates()
+    if(mask == 8 or (mask >= 1 and mask <= 4)){return mask}
+    return 0
+}
+
 fn main()->int{
-    if(host.optional_fact("scan") != 0){return candidates()}
+    const scan:int = host.optional_fact("scan")
+    if(scan == 2){return signature()}
+    if(scan == 1){return candidates()}
     const tag:int = host.optional_fact("test")
     if(host.optional_fact("alternative") != 0){
         if(tag != 0){return 0}

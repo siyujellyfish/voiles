@@ -639,11 +639,11 @@ static inline void emit_bool_value(void) {
     }
 }
 static inline void boolean_expression(void);
+static int scan_optional_candidates(void);
 
 #ifdef VOILES_LOCAL_HEADERS
 #include "seed_runtime.h"
 extern int64_t voiles_local_headers_entry(SeedMachine *);
-static int scan_optional_candidates(void);
 typedef struct { int kind, mask; Span n; } LocalHeader;
 static int64_t header_host(void *context,const char *op,const char *key) {
     LocalHeader *h=context;

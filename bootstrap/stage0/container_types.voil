@@ -24,19 +24,11 @@ fn property(query:int,kind:int)->int{
     return 0
 }
 
-fn main()->int{
-    const query:int = host.container_fact("query")
-    if(query != 0){
-        const kind:int = host.container_fact("kind")
-        return property(query,kind)
-    }
-    const key:int = host.container_fact("key")
-    const boolean:int = host.container_fact("boolean")
-    if(host.container_fact("nested") != 0){
+fn classify(key:int,nested:int,mask:int,boolean:int)->int{
+    if(nested != 0){
         if(key > 1 or boolean != 0){return 0}
         return 3 + key
     }
-    const mask:int = host.container_fact("optional")
     if(mask != 0){
         if(key > 1){return 0}
         var pair:int = 0
@@ -60,4 +52,74 @@ fn main()->int{
         return 9
     }
     return 0
+}
+
+# 預讀失敗由呼叫者還原游標。已辨識的結構名稱仍須保留原本的硬錯誤。
+fn probe_key()->int{
+    if(host.collection_take("dict") != 0){
+        if(host.collection_take("{") == 0){return -1}
+        if(host.collection_take("str") != 0){return 1}
+        if(host.collection_take("int") != 0){return 2}
+        if(host.collection_take("bool") != 0){return 3}
+        return -1
+    }
+    if(host.collection_take("list") == 0 or host.collection_take("[") == 0){return -1}
+    return 0
+}
+
+fn probe()->int{
+    const key:int = probe_key()
+    if(key < 0){return 0}
+    if(key != 0){
+        if(host.collection_take(",") == 0){return 0}
+    }else{
+        const qualified:int = host.container_fact("qualified")
+        var status:int = 0
+        if(qualified != 0){
+            status = host.container_fact("name")
+            status = status + host.expect(".")
+            if(host.container_fact("private") != 0){return -1}
+        }
+        const record:int = host.container_fact("record")
+        if(record != 0){
+            if(qualified == 0 and host.container_fact("imported") != 0){return 0}
+            status = status + host.container_fact("name")
+            status = status + host.expect("]")
+            if(host.container_fact("owns_text") != 0){return -2}
+            return record + status
+        }
+    }
+    const nested:int = host.collection_take("list")
+    if(nested != 0 and host.collection_take("[") == 0){return 0}
+    var mask:int = 0
+    var boolean:int = 0
+    if(host.collection_take("Optional") != 0){
+        if(nested != 0 or key > 1){return 0}
+        mask = host.container_fact("candidates")
+        if(mask == 0){return 0}
+    }else{
+        boolean = host.collection_take("bool")
+        if(boolean == 0 and host.collection_take("int") == 0){return 0}
+    }
+    const kind:int = classify(key,nested,mask,boolean)
+    if(kind == 0){return 0}
+    if(nested != 0 and host.collection_take("]") == 0){return 0}
+    if(key == 0){
+        if(host.collection_take("]") == 0){return 0}
+    }else if(host.collection_take("}") == 0){return 0}
+    return kind
+}
+
+fn main()->int{
+    const query:int = host.container_fact("query")
+    if(query == 7){return probe()}
+    if(query != 0){
+        const kind:int = host.container_fact("kind")
+        return property(query,kind)
+    }
+    const key:int = host.container_fact("key")
+    const nested:int = host.container_fact("nested")
+    const mask:int = host.container_fact("optional")
+    const boolean:int = host.container_fact("boolean")
+    return classify(key,nested,mask,boolean)
 }

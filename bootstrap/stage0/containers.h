@@ -11,9 +11,17 @@ static int *collection_kinds;
 #ifdef VOILES_CONTAINER_TYPES
 #include "seed_runtime.h"
 extern int64_t voiles_container_types_entry(SeedMachine *);
-typedef struct { int query, kind, key, nested, optional, boolean; } ContainerType;
+enum { IS_DICT=1, TEXT_KEY, BOOL_KEY, BOOL_VALUE, ELEMENT_MASK, NESTED_LIST, PROBE_COLLECTION };
+typedef struct {
+    int query, kind, key, nested, optional, boolean;
+    SeedRecord *record;
+} ContainerType;
 static int64_t container_host(void *context,const char *op,const char *key) {
     ContainerType *t=context;
+    if(t->query==PROBE_COLLECTION) {
+        if(!strcmp(op,"collection_take")) return take(key);
+        if(!strcmp(op,"expect")) { expect(key); return 0; }
+    }
     if(strcmp(op,"container_fact")) abort();
     if(!strcmp(key,"query")) return t->query;
     if(!strcmp(key,"kind")) return t->kind;
@@ -21,6 +29,17 @@ static int64_t container_host(void *context,const char *op,const char *key) {
     if(!strcmp(key,"nested")) return t->nested;
     if(!strcmp(key,"optional")) return t->optional;
     if(!strcmp(key,"boolean")) return t->boolean;
+    if(t->query!=PROBE_COLLECTION) abort();
+    if(!strcmp(key,"qualified")) return qualified_module.n && same(peek_word(),qualified_module);
+    if(!strcmp(key,"name")) { (void)name(); return 0; }
+    if(!strcmp(key,"private")) { Span n=peek_word(); return n.n && n.p[0]=='_'; }
+    if(!strcmp(key,"imported")) return reading_imported_entry;
+    if(!strcmp(key,"record")) {
+        t->record=record_type(peek_word());
+        return t->record ? RECORD_LIST_BASE+(int)(t->record-records) : 0;
+    }
+    if(!strcmp(key,"owns_text") && t->record) return t->record->owns_text;
+    if(!strcmp(key,"candidates")) return scan_optional_candidates();
     abort();
 }
 static int container_query(ContainerType t) {
@@ -30,7 +49,6 @@ static int container_query(ContainerType t) {
 static int container_type(int key,int nested,int optional,int boolean) {
     return container_query((ContainerType){.key=key,.nested=nested,.optional=optional,.boolean=boolean});
 }
-enum { IS_DICT=1, TEXT_KEY, BOOL_KEY, BOOL_VALUE, ELEMENT_MASK, NESTED_LIST };
 static int container_property(int kind,int query) {
     return container_query((ContainerType){.query=query,.kind=kind});
 }
@@ -157,6 +175,14 @@ static int collection_type_kind(Span type) {
 /* 前置簽章掃描不能吞掉掃描器專用 list[Record] ABI。 */
 static int scan_collection_type(void) {
     const char *saved=cursor;
+#ifdef VOILES_CONTAINER_TYPES
+    int kind=container_query((ContainerType){.query=PROBE_COLLECTION});
+    if(kind==-1) error("私有結構");
+    if(kind==-2) error("結構清單目前限純值欄位");
+    if(kind<0) abort();
+    if(!kind) cursor=saved;
+    return kind;
+#else
     int dict=take("dict"), key=0, nested=0, optional=0, boolean=0;
     if(dict) {
         if(!take("{")) goto fail;
@@ -197,6 +223,7 @@ static int scan_collection_type(void) {
 fail:
     cursor=saved;
     return 0;
+#endif
 }
 static void register_collection(Span n,int kind) {
     if(kind<=0 || (kind>=RECORD_LIST_BASE && (size_t)(kind-RECORD_LIST_BASE)>=record_count)) abort();
@@ -226,7 +253,7 @@ static size_t collection_move_floor;
 #ifdef VOILES_BORROWS
 extern int64_t voiles_collection_entry(SeedMachine *);
 /* 數值與 collection_access.voil 的 access 約定相同。 */
-enum OptionalAccess { COPY_OPTIONAL=3, MOVE_DECLARATION, MOVE_ARGUMENT, MOVE_RETURN, RESTORE_OPTIONAL, JOIN_COLLECTION, READ_OPTIONAL };
+enum OptionalAccess { COPY_OPTIONAL=3, MOVE_DECLARATION, MOVE_ARGUMENT, MOVE_RETURN, RESTORE_OPTIONAL, JOIN_COLLECTION, READ_OPTIONAL, CALL_OPTIONAL };
 typedef struct { Span name; size_t slot; int access, target; } CollectionAccess;
 
 static int64_t collection_fact(void *context,const char *op,const char *fact) {
@@ -237,11 +264,8 @@ static int64_t collection_fact(void *context,const char *op,const char *fact) {
         return 0;
     }
     if(strcmp(op,"collection_fact")) abort();
-    if(!strcmp(fact,"candidate")) return !query->target || (optional_mask(query->name)&query->target)!=0;
-    if(!strcmp(fact,"all_changed")) return query->target;
-    if(!strcmp(fact,"subset")) return !(optional_mask(query->name)&~query->target);
-    if(!strcmp(fact,"exact")) return optional_mask(query->name)==query->target;
-    if(!strcmp(fact,"has_text")) return (optional_mask(query->name)&4)!=0;
+    if(!strcmp(fact,"actual")) return optional_mask(query->name);
+    if(!strcmp(fact,"target") || !strcmp(fact,"all_changed")) return query->target;
     if(!strcmp(fact,"outside_block")) return nesting>1 && query->slot<scope_base[nesting-1].ints;
     if(!strcmp(fact,"present")) return collection_kind(query->name)!=0;
     if(!strcmp(fact,"access")) return query->access;

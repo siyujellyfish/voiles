@@ -587,18 +587,26 @@ env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror \
     -Dvoiles_seed_entry=voiles_local_rules_entry -I"$src" -c "$work/pending_rules.c" -o "$work/pending_rules.o"
 env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror -I"$src" \
     "$root/tools/核對種子初始化分段.c" -o "$work/pending-original"
-for unit in call_checks method_lookup signatures call_arguments signature_output function_headers record_rules native_records native_prototypes diagnostic decimal_expression; do
+for unit in call_checks method_lookup signatures call_arguments signature_output function_headers record_rules native_records native_prototypes diagnostic decimal_expression container_types optional_rules text_borrows collection_access; do
     "$work/seed/compiler" emit-c "$src/$unit.voil" > "$work/$unit-probe.c"
+    case "$unit" in
+        text_borrows) symbol=borrow ;;
+        collection_access) symbol=collection ;;
+        *) symbol=$unit ;;
+    esac
     env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror \
-        "-Dvoiles_seed_entry=voiles_${unit}_entry" -I"$src" -c "$work/$unit-probe.c" -o "$work/$unit-probe.o"
+        "-Dvoiles_seed_entry=voiles_${symbol}_entry" -I"$src" -c "$work/$unit-probe.c" -o "$work/$unit-probe.o"
 done
 env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror -DVOILES_LOCAL_RULES \
     -DVOILES_CALL_CHECKS -DVOILES_METHOD_LOOKUP -DVOILES_SIGNATURES \
-    -DVOILES_CALL_ARGUMENTS -DVOILES_SIGNATURE_OUTPUT -DVOILES_FUNCTION_HEADERS -DVOILES_RECORD_RULES -DVOILES_NATIVE_RECORDS -DVOILES_NATIVE_PROTOTYPES -DVOILES_DIAGNOSTIC -DVOILES_DECIMAL_EXPRESSION -I"$src" \
+    -DVOILES_CALL_ARGUMENTS -DVOILES_SIGNATURE_OUTPUT -DVOILES_FUNCTION_HEADERS -DVOILES_RECORD_RULES -DVOILES_NATIVE_RECORDS -DVOILES_NATIVE_PROTOTYPES -DVOILES_DIAGNOSTIC -DVOILES_DECIMAL_EXPRESSION \
+    -DVOILES_CONTAINER_TYPES -DVOILES_OPTIONAL_RULES -DVOILES_BORROWS -I"$src" \
     "$root/tools/核對種子初始化分段.c" "$work/pending_rules.o" \
     "$work/call_checks-probe.o" "$work/method_lookup-probe.o" "$work/signatures-probe.o" \
     "$work/call_arguments-probe.o" "$work/signature_output-probe.o" \
-    "$work/function_headers-probe.o" "$work/record_rules-probe.o" "$work/native_records-probe.o" "$work/native_prototypes-probe.o" "$work/diagnostic-probe.o" "$work/decimal_expression-probe.o" -o "$work/pending-rebuilt"
+    "$work/function_headers-probe.o" "$work/record_rules-probe.o" "$work/native_records-probe.o" "$work/native_prototypes-probe.o" "$work/diagnostic-probe.o" "$work/decimal_expression-probe.o" \
+    "$work/container_types-probe.o" "$work/optional_rules-probe.o" \
+    "$work/text_borrows-probe.o" "$work/collection_access-probe.o" -o "$work/pending-rebuilt"
 "$work/pending-original" > "$work/pending-original.out"
 "$work/pending-rebuilt" > "$work/pending-rebuilt.out"
 cmp "$work/pending-original.out" "$work/pending-rebuilt.out"
@@ -607,7 +615,8 @@ for invalid in quote-invalid-escape quote-trailing-escape quote-unclosed quote-n
     span-keyword span-identifier span-name-cut span-int-cut span-name-order span-int-order \
     span-short-quote span-missing-quote span-quote-kind span-arrow-cut span-arrow-kind \
     span-symbol-wide span-hash span-high-byte span-symbol-kind \
-    site-field site-flow site-plain site-single site-missing site-statement; do
+    site-field site-flow site-plain site-single site-missing site-statement \
+    type-private type-owned type-dot type-close; do
     for implementation in original rebuilt; do
         status=0
         "$work/pending-$implementation" "$invalid" > "$work/quote-$implementation.out" 2> "$work/quote-$implementation.err" || status=$?
@@ -622,6 +631,10 @@ for invalid in quote-invalid-escape quote-trailing-escape quote-unclosed quote-n
         site-plain) expected='origin.voil:2:3: 靜態錯誤: 需要已驗證的 int 返回值' ;;
         site-single|site-missing) expected='current.voil:2:1: 原始錯誤' ;;
         site-statement) expected='origin.voil:2:3: 語句錯誤' ;;
+        type-private) expected='pending-boundary:1:10: 私有結構' ;;
+        type-owned) expected='pending-boundary:1:11: 結構清單目前限純值欄位' ;;
+        type-dot) expected='pending-boundary:1:10: .' ;;
+        type-close) expected='pending-boundary:1:11: ]' ;;
         *) continue ;;
     esac
     printf '%s\n' "$expected" > "$work/expected-site.err"
