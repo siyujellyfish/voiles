@@ -96,7 +96,7 @@ static void digit_exports(void) {
 #endif
 static void emit_source_site(void) {
     fputs("#define SEED_SITE \"",stdout);
-    for(const unsigned char *p=(const unsigned char *)file;*p;p++) printf("\\%03o",*p);
+    emit_site_path(stdout,file);
     puts("\"");
 }
 
@@ -171,6 +171,7 @@ typedef struct {
     Span name, parameter;
     SeedSignature *signature;
     SeedRecord *result, *record;
+    size_t next, limit;
 } PrototypeOutput;
 
 static int64_t prototype_host(void *context,const char *op,const char *key) {
@@ -178,6 +179,14 @@ static int64_t prototype_host(void *context,const char *op,const char *key) {
     if(!strcmp(op,"c_part")) { fputs(key,stdout); return 0; }
     if(!strcmp(op,"c_line")) { puts(key); return 0; }
     if(strcmp(op,"prototype")) abort();
+    if(!strcmp(key,"next")) {
+        if(f->next==f->limit) return 0;
+        if(f->next>=functions.count) abort();
+        Span n=functions.items[f->next];
+        *f=(PrototypeOutput){.name=n,.signature=signature_of(n),.result=factory(n),
+                             .next=f->next+1,.limit=f->limit};
+        return 1;
+    }
     if(!strcmp(key,"special_list")) return contains(&list_functions,f->name);
     if(!strcmp(key,"factory")) return f->result!=NULL;
     if(!strcmp(key,"node")) return f->signature && node_signature_type(f->signature->result);
@@ -251,13 +260,16 @@ static void write_prelude(int digits) {
 }
 
 static void write_prototypes(void) {
-    for(size_t i=0;i<functions.count;i++) {
 #ifdef VOILES_NATIVE_PROTOTYPES
-        Span n=functions.items[i];
-        PrototypeOutput frame={.name=n,.signature=signature_of(n),.result=factory(n)};
+    PrototypeOutput frame={0};
+    while(frame.next<functions.count) {
+        size_t remaining=functions.count-frame.next;
+        frame.limit=frame.next+(remaining>2048 ? 2048 : remaining);
         SeedMachine machine={.context=&frame,.host=prototype_host};
-        voiles_native_prototypes_entry(&machine);
+        if(voiles_native_prototypes_entry(&machine) || frame.next!=frame.limit) abort();
+    }
 #else
+    for(size_t i=0;i<functions.count;i++) {
         if(contains(&list_functions,functions.items[i])) continue;
         SeedSignature *sig=signature_of(functions.items[i]);
         SeedRecord *factory_record=factory(functions.items[i]);
@@ -275,8 +287,8 @@ static void write_prototypes(void) {
             break;
         }
         puts(");");
-#endif
     }
+#endif
 }
 
 static void write_startup(int digits,int entry,int module) {
@@ -591,17 +603,19 @@ int main(int argc,char **argv) {
              "build|pack <入口.voil> -o <執行檔> | emit-c|emit-rust <來源.voil> [--tokens 記號檔]");
         return 0;
     }
-    if(mode==MODE_RUN)
-        return native_command(argv[2],NULL,RUN,argc==3 ? NULL : argv+4);
+    if(mode==MODE_RUN) {
+        size_t count=argc>4 ? (size_t)(argc-4) : 0;
+        return native_command(argv[2],NULL,RUN,count ? argv+4 : NULL,count);
+    }
     if(mode==MODE_TEST) {
         char *path=join_path(argc==2 ? "." : argv[2],"test.voil");
         if(!path) {perror("malloc");return 1;}
-        int result=native_command(path,NULL,TEST,NULL);
+        int result=native_command(path,NULL,TEST,NULL,0);
         free(path);
         return result;
     }
     if(mode==MODE_BUILD || mode==MODE_PACK)
-        return native_command(argv[2],argv[4],mode==MODE_PACK ? PACK : BUILD,NULL);
+        return native_command(argv[2],argv[4],mode==MODE_PACK ? PACK : BUILD,NULL,0);
 #endif
     if(mode==MODE_USAGE) {
         fputs("用法：voiles-seed emit-c|emit-rust 檔案.voil [--tokens 精簡記號檔]\n",stderr); return 2;

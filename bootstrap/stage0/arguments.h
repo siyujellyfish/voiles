@@ -27,9 +27,13 @@ static const char *const optional_types[9]={
     [4]="Optional[str]", [8]="Optional[float]"
 };
 static int optional_signature_mask(Span t) {
+#ifdef VOILES_LOCAL_RULES
+    return (int)fixed_name_id(t,optional_types+1,sizeof optional_types/sizeof optional_types[0]-1);
+#else
     for(int mask=1;mask<=8;mask++)
         if(optional_types[mask] && is(t,optional_types[mask])) return mask;
     return 0;
+#endif
 }
 static Span scan_signature_type(void) {
     const char *saved=cursor;

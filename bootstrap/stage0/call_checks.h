@@ -28,7 +28,8 @@ static size_t remember_call(Span target,int awaited) {
     return index;
 }
 
-/* 每個函式只入列一次。反向邊以呼叫編號串接，SIZE_MAX 代表空串列。 */
+/* 每個函式只入列一次。incoming 及 next 用呼叫索引加一，calloc 的零值即空串列。
+   函式索引、佇列和 g->current 保持從零起算，未解析目標仍用 SIZE_MAX。 */
 typedef struct { size_t incoming, queued; int waits; } CallNode;
 typedef struct {
     /* nodes[i].queued 依入列順序索引，其餘欄位依函式編號索引。 */
@@ -57,8 +58,9 @@ static int mark_caller(CallGraph *g) {
 static int next_incoming(CallGraph *g) {
     if(g->front>=g->back) abort();
     CallNode *node=&g->nodes[g->nodes[g->front].queued];
-    if(node->incoming==SIZE_MAX) { ++g->front; return 0; }
-    g->current=node->incoming;
+    if(!node->incoming) { ++g->front; return 0; }
+    if(node->incoming>call_checks.count) abort();
+    g->current=node->incoming-1;
     node->incoming=call_checks.items[g->current].next;
     return 1;
 }
@@ -76,7 +78,7 @@ static void link_callee(CallGraph *g) {
     CallCheck *c=&call_checks.items[g->current];
     size_t j=c->callee;
     c->next=g->nodes[j].incoming;
-    g->nodes[j].incoming=g->current;
+    g->nodes[j].incoming=g->current+1;
 }
 
 #ifdef VOILES_CALL_CHECKS
@@ -215,7 +217,6 @@ static void verify_calls(void) {
     size_t count=async_functions.count ? functions.count : 0;
     g.nodes=calloc(count,sizeof *g.nodes);
     if(!g.nodes && count) error("記憶體不足");
-    for(size_t i=0;i<count;i++) g.nodes[i].incoming=SIZE_MAX;
     g.node_count=count;
     build_call_edges(&g);
     int failure=check_graph(&g);

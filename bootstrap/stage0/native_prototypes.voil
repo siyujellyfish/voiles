@@ -16,11 +16,19 @@ fn unary()->int{
     return host.c_part(", int64_t")
 }
 
-fn main()->int{
+fn emit_prototype()->int{
     if(host.prototype("special_list") != 0){return 0}
     var status:int = result() + host.prototype("name") + host.c_part("(SeedMachine *, unsigned")
     if(host.prototype("signature") != 0){status = status + host.prototype("parameters")}
     if(host.prototype("decimal") != 0){status = status + host.c_part(", int64_t, int64_t")}
     if(host.prototype("unary") != 0){status = status + unary()}
     return status + host.c_line(");")
+}
+
+fn main()->int{
+    var status:int = 0
+    while(host.prototype("next") != 0){
+        status = status + emit_prototype()
+    }
+    return status
 }

@@ -106,14 +106,28 @@ static void seed_record(void) {
 #ifdef VOILES_NATIVE_RECORDS
 #include "seed_runtime.h"
 extern int64_t voiles_native_records_entry(SeedMachine *);
-typedef struct { FILE *stream; size_t id, field, limit; int phase; } RecordLayout;
+typedef struct { FILE *stream; size_t id, next, field, limit; int phase; } RecordLayout;
+static void layout_fields(const RecordLayout *parent,int phase);
 static int64_t layout_host(void *context,const char *op,const char *key) {
     RecordLayout *f=context;
-    SeedRecord *r=&records[f->id];
     if(!strcmp(op,"c_part")) { fputs(key,f->stream); return 0; }
     if(!strcmp(op,"c_line")) { fprintf(f->stream,"%s\n",key); return 0; }
     if(strcmp(op,"layout")) abort();
     if(!strcmp(key,"phase")) return f->phase;
+    if(!strcmp(key,"next_record")) {
+        if(f->phase) abort();
+        if(f->next==f->limit) return 0;
+        if(f->next>=record_count) abort();
+        f->id=f->next++;
+        return 1;
+    }
+    if(f->id>=record_count) abort();
+    SeedRecord *r=&records[f->id];
+    if(!strcmp(key,"emit_fields") || !strcmp(key,"emit_cleanup")) {
+        if(f->phase) abort();
+        layout_fields(f,!strcmp(key,"emit_fields") ? 1 : 2);
+        return 0;
+    }
     if(!strcmp(key,"empty")) return !r->fields.count;
     if(!strcmp(key,"owns_text")) return r->owns_text;
     if(!strcmp(key,"next")) {
@@ -128,36 +142,24 @@ static int64_t layout_host(void *context,const char *op,const char *key) {
     if(!strcmp(key,"field")) { fprintf(f->stream,"%zu",f->field-1); return 0; }
     abort();
 }
-/* 每個產碼階段僅開始及結束一次，欄位游標跨段保留。
-   清理巡覽重新從第一個欄位開始，沿用原始欄位編號。 */
-static void layout_phase(RecordLayout *f,int phase) {
-    f->phase=phase;
-    if(phase==1 || phase==4) {
-        size_t count=records[f->id].fields.count;
-        while(f->field<count) {
-            size_t remaining=count-f->field;
-            f->limit=f->field+(remaining>2048 ? 2048 : remaining);
-            SeedMachine machine={.context=f,.host=layout_host};
-            if(voiles_native_records_entry(&machine) || f->field!=f->limit) abort();
-        }
-        return;
+/* 外層結構與內層欄位採用不同游標。子機器分段時保留外層輸出位置。 */
+static void layout_fields(const RecordLayout *parent,int phase) {
+    RecordLayout pass={.stream=parent->stream,.id=parent->id,.phase=phase};
+    size_t count=records[pass.id].fields.count;
+    while(pass.field<count) {
+        size_t remaining=count-pass.field;
+        pass.limit=pass.field+(remaining>2048 ? 2048 : remaining);
+        SeedMachine machine={.context=&pass,.host=layout_host};
+        if(voiles_native_records_entry(&machine) || pass.field!=pass.limit) abort();
     }
-    SeedMachine machine={.context=f,.host=layout_host};
-    if(voiles_native_records_entry(&machine)) abort();
 }
 static void emit_record_types(FILE *stream) {
-    for(size_t i=0;i<record_count;i++) {
-        RecordLayout frame={.stream=stream,.id=i};
-        layout_phase(&frame,0);
-        layout_phase(&frame,1);
-        layout_phase(&frame,2);
-        if(records[i].owns_text) {
-            frame.field=0;
-            layout_phase(&frame,3);
-            layout_phase(&frame,4);
-            layout_phase(&frame,5);
-        }
-        layout_phase(&frame,6);
+    RecordLayout frame={.stream=stream};
+    while(frame.next<record_count) {
+        size_t remaining=record_count-frame.next;
+        frame.limit=frame.next+(remaining>2048 ? 2048 : remaining);
+        SeedMachine machine={.context=&frame,.host=layout_host};
+        if(voiles_native_records_entry(&machine) || frame.next!=frame.limit) abort();
     }
 }
 #else

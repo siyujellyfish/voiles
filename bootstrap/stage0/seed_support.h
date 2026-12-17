@@ -49,15 +49,22 @@ static inline int digit(char c) { return c>='0' && c<='9'; }
 static inline int word(char c) { return first(c) || digit(c); }
 static inline int same(Span a,Span b) { return a.n==b.n && !memcmp(a.p,b.p,a.n); }
 static inline int is(Span a,const char *s) { return same(a,(Span){s,strlen(s)}); }
+#ifdef VOILES_LOCAL_RULES
+static size_t fixed_name_id(Span,const char *const *,size_t);
+#endif
 static inline int keyword(Span result) {
     static const char *const words[]={
         "fn","const","var","share","if","else","return","true","false","struct",
         "async","while","for","import","and","or","not","is","none","break",
         "continue","try","except"
     };
+#ifdef VOILES_LOCAL_RULES
+    return fixed_name_id(result,words,sizeof words/sizeof words[0])!=0;
+#else
     for(size_t i=0;i<sizeof words/sizeof words[0];i++)
         if(is(result,words[i])) return 1;
     return 0;
+#endif
 }
 #include "token_input.h"
 static inline void space(void) {
@@ -297,6 +304,7 @@ static inline void reject_condition_type(void) {
     }
 }
 static inline int starts(const char *token);
+static void emit_site_path(FILE *stream,const char *path);
 static inline void statement_site(void) {
     if(!program_diagnostics || rust || host_imported) return;
     space();
@@ -314,7 +322,7 @@ static inline void statement_site(void) {
     size_t line,column;
     voiles_position(source,cursor,&line,&column);
     fputs("\n#undef SEED_SITE\n#define SEED_SITE \"",out);
-    for(const unsigned char *p=(const unsigned char *)file;*p;++p) fprintf(out,"\\%03o",*p);
+    emit_site_path(out,file);
     fprintf(out,":%zu:%zu\"\n",line,column);
 }
 #ifdef VOILES_DIAGNOSTIC
@@ -414,23 +422,27 @@ static inline int host_arity(Span n) {
     return -1;
 }
 #ifdef VOILES_DIAGNOSTIC
-typedef struct { const char *next,*end; size_t budget; } QuotedOutput;
+typedef struct { const char *next,*end; size_t budget; FILE *stream; int path; } QuotedOutput;
 static int64_t quoted_output_host(void *context,const char *op,const char *key) {
     QuotedOutput *q=context;
     if(strcmp(op,"diagnostic_fact")) abort();
-    if(!strcmp(key,"delimiter_mode")) return 7;
+    if(!strcmp(key,"delimiter_mode")) return q->path ? 19 : 7;
     if(!strcmp(key,"output_next")) {
         if(q->next==q->end || !q->budget) return 0;
         --q->budget;
         return 1;
     }
+    if(!strcmp(key,"output_octal")) {
+        fprintf(q->stream,"\\%03o",(unsigned)(unsigned char)*q->next++);
+        return 0;
+    }
     if(!strcmp(key,"output_question")) return *q->next=='?';
-    if(!strcmp(key,"output_escape")) { fputc('\\',out); return 0; }
-    if(!strcmp(key,"output_byte")) { fputc(*q->next++,out); return 0; }
+    if(!strcmp(key,"output_escape")) { fputc('\\',q->stream); return 0; }
+    if(!strcmp(key,"output_byte")) { fputc(*q->next++,q->stream); return 0; }
     abort();
 }
-static void emit_quoted_c(const char *start,const char *end) {
-    QuotedOutput q={.next=start,.end=end};
+static void emit_encoded_bytes(FILE *stream,const char *start,const char *end,int path) {
+    QuotedOutput q={.next=start,.end=end,.stream=stream,.path=path};
     while(q.next<q.end) {
         const char *before=q.next;
         q.budget=2048;
@@ -438,7 +450,19 @@ static void emit_quoted_c(const char *start,const char *end) {
         if(voiles_diagnostic_entry(&machine) || q.next<=before || (q.next<q.end && q.budget)) abort();
     }
 }
+static void emit_quoted_c(const char *start,const char *end) {
+    emit_encoded_bytes(out,start,end,0);
+}
 #endif
+/* 路徑固定逐位元組輸出三位八進位，包含非 ASCII、引號和反斜線。 */
+static void emit_site_path(FILE *stream,const char *path) {
+#ifdef VOILES_DIAGNOSTIC
+    emit_encoded_bytes(stream,path,path+strlen(path),1);
+#else
+    for(const unsigned char *p=(const unsigned char *)path;*p;++p)
+        fprintf(stream,"\\%03o",(unsigned)*p);
+#endif
+}
 static inline void string_literal(void) {
     space();
     const char *start=cursor;

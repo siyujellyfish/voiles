@@ -5,20 +5,30 @@ static SeedToken *tokens;
 static size_t token_count;
 
 #ifdef VOILES_DIAGNOSTIC
+/* 僅保存索引，不保留記號指標。每次按當前表重驗 lower_bound 的兩側，
+   因此來源倒退、表被替換或重配後，舊提示也不會跳過邊界診斷。 */
+static size_t token_hint;
 typedef struct { size_t low,high,mid,offset; } TokenSearch;
+static int token_candidate(TokenSearch *q,size_t index) {
+    if(index>=token_count) return 3;
+    if(tokens[index].start<q->offset) return 1;
+    if(index && tokens[index-1].start>=q->offset) return 2;
+    q->low=q->high=index;
+    return 0;
+}
 static int64_t token_search_host(void *context,const char *op,const char *key) {
     TokenSearch *q=context;
     if(strcmp(op,"diagnostic_fact")) abort();
-    if(!strcmp(key,"delimiter_mode")) return 8;
-    if(!strcmp(key,"token_probe")) {
-        if(q->low==q->high) return 0;
-        q->mid=q->low+(q->high-q->low)/2;
-        return tokens[q->mid].start<q->offset ? 1 : 2;
-    }
-    if(!strcmp(key,"token_right")) q->low=q->mid+1;
-    else if(!strcmp(key,"token_left")) q->high=q->mid;
-    else abort();
-    return 0;
+    if(!strcmp(key,"token_right_probe")) q->low=q->mid+1;
+    else if(!strcmp(key,"token_left_probe")) q->high=q->mid;
+    else if(!strcmp(key,"delimiter_mode")) return 8;
+    else if(!strcmp(key,"token_here")) return token_candidate(q,token_hint);
+    else if(!strcmp(key,"token_after")) return token_candidate(q,token_hint+1);
+    else if(!strcmp(key,"token_before")) return token_candidate(q,token_hint-1);
+    else if(strcmp(key,"token_probe")) abort();
+    if(q->low==q->high) return 0;
+    q->mid=q->low+(q->high-q->low)/2;
+    return tokens[q->mid].start<q->offset ? 1 : 2;
 }
 #endif
 static const SeedToken *current_token(void) {
@@ -38,6 +48,9 @@ static const SeedToken *current_token(void) {
 #endif
     if(low==token_count || (low && tokens[low-1].end>offset))
         error("解析位置不在記號邊界");
+#ifdef VOILES_DIAGNOSTIC
+    token_hint=low;
+#endif
     return &tokens[low];
 }
 
@@ -120,40 +133,66 @@ static void validate_token_body(const char *p,const char *end,int mode) {
         if(result || q.next<=before || q.next>q.end || (q.next<q.end && q.budget)) abort();
     }
 }
-#endif
+/* 記號表已保證非空且位於來源內。次位可讀到結尾 NUL，箭頭判斷
+   不能因為輸入記號被錯誤切成一位就改用一般符號規則。 */
+typedef struct { const char *start,*end; unsigned kind; } TokenShape;
+static int64_t token_shape_host(void *context,const char *op,const char *key) {
+    const TokenShape *q=context;
+    const char *p=q->start,*end=q->end;
+    if(strcmp(op,"diagnostic_fact")) abort();
+    if(!strcmp(key,"delimiter_mode")) return 20;
+    if(!strcmp(key,"shape_kind")) return q->kind;
+    if(!strcmp(key,"shape_name")) return first(*p);
+    if(!strcmp(key,"shape_digit")) return digit(*p);
+    if(!strcmp(key,"shape_keyword")) return keyword((Span){p,(size_t)(end-p)});
+    if(!strcmp(key,"following_word")) return word(*end);
+    if(!strcmp(key,"following_digit")) return digit(*end);
+    if(!strcmp(key,"shape_first")) return (unsigned char)*p;
+    if(!strcmp(key,"shape_second")) return (unsigned char)p[1];
+    if(!strcmp(key,"shape_last")) return (unsigned char)end[-1];
+    if(!strcmp(key,"shape_single")) return end-p==1;
+    if(!strcmp(key,"shape_pair")) return end-p==2;
+    if(!strcmp(key,"check_name")) validate_token_body(p,end,10);
+    else if(!strcmp(key,"check_integer")) validate_token_body(p,end,11);
+    else if(!strcmp(key,"check_string") && end-p>=2) validate_token_body(p+1,end-1,12);
+    else abort();
+    return 0;
+}
+static void validate_span(SeedToken t) {
+    TokenShape shape={source+t.start,source+t.end,t.kind};
+    SeedMachine machine={.context=&shape,.host=token_shape_host};
+    int64_t result=voiles_diagnostic_entry(&machine);
+    if(result==1) error("名稱遭截斷");
+    if(result==2) error("名稱分類錯誤");
+    if(result==3) error("整數記號錯誤");
+    if(result==4) error("字串記號錯誤");
+    if(result==5) error("箭頭記號錯誤");
+    if(result==6) error("種子需要精簡模式的有效記號");
+    if(result) abort();
+}
+#else
 static void validate_span(SeedToken t) {
     const char *p=source+t.start, *end=source+t.end;
     if(first(*p)) {
-#ifdef VOILES_DIAGNOSTIC
-        validate_token_body(p,end,10);
-#else
         for(const char *q=p;q<end;q++) if(!word(*q)) error("無效名稱跨度");
-#endif
         if(word(*end)) error("名稱遭截斷");
         if(t.kind!=(keyword((Span){p,t.end-t.start}) ? 1u : 2u)) error("名稱分類錯誤");
     } else if(digit(*p)) {
         if(t.kind!=3 || digit(*end)) error("整數記號錯誤");
-#ifdef VOILES_DIAGNOSTIC
-        validate_token_body(p,end,11);
-#else
         for(;p<end;p++) if(!digit(*p)) error("整數跨度錯誤");
-#endif
     } else if(*p=='"') {
         if(t.kind!=4 || end-p<2 || end[-1]!='"') error("字串記號錯誤");
-#ifdef VOILES_DIAGNOSTIC
-        validate_token_body(p+1,end-1,12);
-#else
         for(++p;p<end-1;p++) {
             if(*p=='"' || *p=='\r' || *p=='\n') error("字串跨度錯誤");
             if(*p=='\\' && ++p==end-1) error("字串跳脫未完成");
         }
-#endif
     } else if(*p=='-' && p[1]=='>') {
         if(t.kind!=6 || end-p!=2) error("箭頭記號錯誤");
     } else if(t.kind!=5 || end-p!=1 || (unsigned char)*p>=128 || *p=='#') {
         error("種子需要精簡模式的有效記號");
     }
 }
+#endif
 
 /* 註解內部的換行不分隔語句。 */
 #ifdef VOILES_DIAGNOSTIC
@@ -267,6 +306,7 @@ static int64_t token_load_host(void *context,const char *op,const char *key) {
 #endif
 static void read_tokens(const char *rows) {
 #ifdef VOILES_DIAGNOSTIC
+    token_hint=0;
     TokenLoad q={.rows=rows,.length=strlen(source)};
     while(!q.done) {
         size_t before=token_count;

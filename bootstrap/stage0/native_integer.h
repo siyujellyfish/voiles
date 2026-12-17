@@ -10,8 +10,7 @@ static void emit_arithmetic_site(const char *position) {
     voiles_position(source,position,&line,&column);
     const char *base=strrchr(file,'/');
     fputs("seed_site=\"",out);
-    for(const unsigned char *p=(const unsigned char *)(base ? base+1 : file);*p;++p)
-        fprintf(out,"\\%03o",*p);
+    emit_site_path(out,base ? base+1 : file);
     fprintf(out,":%zu:%zu\";\n",line,column);
 }
 
