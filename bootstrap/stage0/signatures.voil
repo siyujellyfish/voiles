@@ -1,11 +1,20 @@
 import host
 
+# 單參數與多參數都只能吃掉單一等號。沒有標籤時從原位解析運算式。
+fn argument_label()->int{
+    if(host.signature_fact("word") == 0){return 0}
+    if(host.at("==") == 0 and host.scan_take("=") != 0){return 1}
+    return host.signature_fact("restore")
+}
+
 fn argument_order()->int{
-    if(host.signature_fact("labeled") != 0){
-        if(host.signature_fact("found") == 0){return 1}
+    const labeled:int = argument_label()
+    if(labeled != 0){
+        if(host.signature_fact("resolve") == 0){return 1}
     }else if(host.signature_fact("after_named") != 0){return 2}
     if(host.signature_fact("given") != 0){return 3}
-    return 0
+    if(labeled != 0){return host.signature_fact("accept_named")}
+    return host.signature_fact("accept")
 }
 
 fn verify_phase(phase:int)->int{
@@ -51,7 +60,9 @@ fn verify_phase(phase:int)->int{
 }
 
 fn main()->int{
-    if(host.signature_fact("argument") != 0){return argument_order()}
+    const mode:int = host.signature_fact("argument")
+    if(mode == 2){return argument_label()}
+    if(mode == 1){return argument_order()}
     # 同一階段耗盡整張表才前進，分段續讀不得改變錯誤優先順序。
     var phase:int = host.signature_fact("phase")
     var status:int = 0

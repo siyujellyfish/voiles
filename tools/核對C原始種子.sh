@@ -575,7 +575,7 @@ done
 python=$(command -v python3)
 # 種子宿主來源盤點在測試端執行，不將 Python 加入原生自舉建置依賴。
 PYTHONUTF8=1 "$python" "$root/tools/盤點種子宿主.py" --root "$root" --check-boundaries
-env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子延後簽章.py" "$work/standalone-parser" "$work/seed/compiler"
+env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子延後簽章.py" "$work/standalone-parser" "$work/seed/compiler" "$work/seed/lexer"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子原生輸出.py" "$work/standalone-parser" "$work/seed/compiler"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子編譯流程.py" "$work/standalone-parser" "$work/seed/compiler"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子區域規則.py" "$work/standalone-parser" "$work/seed/compiler"
@@ -617,6 +617,8 @@ for invalid in quote-invalid-escape quote-trailing-escape quote-unclosed quote-n
     span-symbol-wide span-hash span-high-byte span-symbol-kind \
     site-field site-flow site-plain site-single site-missing site-statement \
     move-end move-name move-open move-dot move-arg move-kind move-return move-floor move-write move-borrow move-optional \
+    mixed-record mixed-repeat mixed-type mixed-result \
+    header-opt header-prefix header-list header-ret-opt header-ret-list header-incomplete \
     arg-borrow arg-true arg-false type-private type-owned type-dot type-close; do
     for implementation in original rebuilt; do
         status=0
@@ -641,6 +643,16 @@ for invalid in quote-invalid-escape quote-trailing-escape quote-unclosed quote-n
         move-return) expected='pending-boundary:1:1: 靜態錯誤: 回傳型別不符' ;;
         move-write) expected='pending-boundary:2:3: 靜態錯誤: 容器操作的權限或參數型別不符' ;;
         move-floor|move-borrow|move-optional) expected='pending-boundary:1:1: 靜態錯誤: 容器需要具型別常值或有效的整筆移動來源' ;;
+        mixed-record) expected='pending-boundary:1:1: 多參數目前需要 int 或 str' ;;
+        mixed-repeat) expected='pending-boundary:2:2: 重複形參' ;;
+        mixed-type) expected='pending-boundary:2:7: 不支援的多參數型別' ;;
+        mixed-result) expected='pending-boundary:2:1: int' ;;
+        header-opt) expected='pending-boundary:2:15: Optional 形參不符或跨等待' ;;
+        header-prefix) expected='pending-boundary:2:1: Optional 形參不符或跨等待' ;;
+        header-list) expected='pending-boundary:2:11: 容器形參型別不符或跨等待' ;;
+        header-ret-opt) expected='pending-boundary:2:19: Optional 返回不符或跨等待' ;;
+        header-ret-list) expected='pending-boundary:2:14: 容器返回型別不符或跨等待' ;;
+        header-incomplete) expected='pending-boundary:1:5: 容器返回型別不符或跨等待' ;;
         arg-borrow) expected='pending-boundary:2:2: 引數借用衝突' ;;
         arg-true|arg-false) expected='pending-boundary:1:1: 靜態錯誤: 需要已驗證的 int 返回值' ;;
         type-private) expected='pending-boundary:1:10: 私有結構' ;;

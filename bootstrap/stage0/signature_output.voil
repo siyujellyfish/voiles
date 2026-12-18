@@ -1,7 +1,20 @@
 import host
 
+fn returns_node()->int{
+    if(host.output_fact("scalar") == 0){return 0}
+    if(host.output_fact("return_collection") != 0){return 1}
+    return host.output_fact("return_optional")
+}
+
+# 形參宣告與進入函式時的持有者初始化須使用同一分類。
+fn node_type()->int{
+    if(host.output_fact("collection") != 0){return 1}
+    if(host.output_fact("optional") != 0){return 1}
+    return 0
+}
+
 fn emit_type()->int{
-    if(host.output_fact("node") != 0){return host.output_step("node")}
+    if(node_type() != 0){return host.output_step("node")}
     if(host.output_fact("text") != 0){return host.output_step("text")}
     if(host.output_fact("bool") != 0){return host.output_step("bool")}
     return host.output_step("integer")
@@ -10,8 +23,9 @@ fn emit_type()->int{
 fn main()->int{
     var status:int = 0
     const phase:int = host.output_fact("phase")
+    if(phase == 4){return node_type()}
     if(phase == 0){
-        if(host.output_fact("return_node") != 0){
+        if(returns_node() != 0){
             status = host.output_step("return_node")
         }else if(host.output_fact("return_text") != 0){
             status = host.output_step("return_text")
@@ -28,7 +42,7 @@ fn main()->int{
     }else if(phase == 3){
         while(host.output_step("next") != 0){
             if(host.output_fact("bool") == 0){
-                if(host.output_fact("node") != 0){
+                if(node_type() != 0){
                     status = status + host.output_step("own_node")
                 }else if(host.output_fact("text") != 0){
                     status = status + host.output_step("own_text")

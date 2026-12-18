@@ -1,14 +1,30 @@
 import host
 
+# 依預掃描簽章重讀來源。正值表示可登錄，負值保留不符的類別。
+fn node_type()->int{
+    const mask:int = host.function_fact("optional")
+    if(mask != 0){
+        if(host.scan_take("Optional") == 0 or host.function_step("candidates") != mask){return -1}
+        return 1
+    }
+    const kind:int = host.function_fact("collection")
+    if(kind == 0){return 0}
+    if(host.function_step("scan_collection") != kind){return -2}
+    return 2
+}
+
 fn parameter()->int{
     if(host.function_step("name") == 0){return -3}
     var status:int = host.expect(":")
     if(host.function_fact("async") != 0){status = status + host.function_step("wait_parameter")}
     if(host.function_fact("bool") != 0){return status + host.function_step("bool")}
-    if(host.function_fact("optional") != 0){
-        if(host.function_step("optional") == 0){return -4}
-    }else if(host.function_fact("collection") != 0){
-        if(host.function_step("collection") == 0){return -5}
+    const node:int = node_type()
+    if(node == -1){return -4}
+    if(node == -2){return -5}
+    if(node == 1){
+        status = status + host.function_step("optional")
+    }else if(node == 2){
+        status = status + host.function_step("collection")
     }else if(host.function_fact("float") != 0){
         status = status + host.function_step("float")
     }else{
@@ -23,15 +39,18 @@ fn result_type()->int{
     if(host.function_fact("bool") != 0){return status + host.function_step("return_bool")}
     if(host.function_fact("none") != 0){return status + host.function_step("return_none")}
     if(host.function_fact("str") != 0){return status + host.function_step("return_text")}
-    if(host.function_fact("optional") != 0){
-        if(host.function_step("return_optional") == 0){return -6}
-        return status
-    }
-    if(host.function_fact("collection") != 0){
-        if(host.function_step("return_collection") == 0){return -7}
-        return status
-    }
+    const node:int = node_type()
+    if(node == -1){return -6}
+    if(node == -2){return -7}
+    if(node == 1){return status + host.function_step("return_optional")}
+    if(node == 2){return status + host.function_step("return_collection")}
     return status + host.expect("int")
+}
+
+# 一般函式入口已讀過首項，空型別跨度代表 int，str 的持有者也已登錄。
+fn text_first()->int{
+    if(host.function_fact("typed") != 0 and host.function_fact("str") == 0){return -10}
+    return host.function_step("append")
 }
 
 fn text_parameters()->int{
@@ -141,6 +160,7 @@ fn main()->int{
     const phase:int = host.function_fact("phase")
     if(phase == 3){return text_parameters()}
     if(phase == 4){return text_result()}
+    if(phase == 5){return text_first()}
     if(phase == 0){
         if(host.function_fact("main") != 0){return -1}
         if(host.function_fact("shared") != 0){return -2}

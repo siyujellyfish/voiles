@@ -4,6 +4,8 @@ import subprocess
 import sys
 import tempfile
 
+compilers = sys.argv[1:3]
+lexer = sys.argv[3] if len(sys.argv) > 3 else None
 text_fn = 'fn f(n:str)->int{return 42}'
 int_fn = 'fn f()->int{return 42}'
 bool_fn = 'fn f()->bool{return true}'
@@ -31,7 +33,7 @@ with tempfile.TemporaryDirectory() as directory:
         for lines in ((main, fn), (fn, main)):
             path.write_text('\n'.join(lines) + '\n', encoding='utf-8')
             expected = f'{path}:3:1: {message}\n' if message else ''
-            for compiler in sys.argv[1:]:
+            for compiler in compilers:
                 result = subprocess.run([compiler, 'check', path], capture_output=True,
                                         encoding='utf-8', timeout=10)
                 if (result.returncode, result.stdout, result.stderr) != (int(bool(message)), '', expected):
@@ -52,26 +54,52 @@ with tempfile.TemporaryDirectory() as directory:
     ]:
         path.write_text('fn diff(left:int,right:int)->int{return left-right}\n'
                         'fn main()->int{return diff(' + args + ')}\n', encoding='utf-8')
-        for compiler in sys.argv[1:]:
+        for compiler in compilers:
             # 初代解析器在隔離驗收中已移離執行期，僅由後代實際執行。
-            mode = 'run' if not diagnostic and compiler == sys.argv[-1] else 'check'
+            mode = 'run' if not diagnostic and compiler == compilers[-1] else 'check'
             result = subprocess.run([compiler, mode, path], capture_output=True, encoding='utf-8', timeout=15)
             expected = (1, '', f'{path}:2:{diagnostic}\n') if diagnostic else (0, '42\n' if mode == 'run' else '', '')
             if (result.returncode, result.stdout, result.stderr) != expected:
                 raise AssertionError((args, expected, result))
-    def verify_signature(lines, accepted):
+
+    def verify_signature(lines, accepted, *, compact=False):
         path.write_text('\n'.join(lines) + '\n', encoding='utf-8')
         outputs = [subprocess.run([c, 'emit-c', path], capture_output=True, encoding='utf-8', timeout=15)
-                   for c in sys.argv[1:]]
+                   for c in compilers]
+        if compact and lexer:
+            rows = path.with_suffix('.tokens')
+            with rows.open('w', encoding='utf-8') as stream:
+                subprocess.run([lexer, path, '--compact'], stdout=stream, check=True, timeout=10)
+            outputs.append(subprocess.run([compilers[-1], 'emit-c', path, '--tokens', rows],
+                                          capture_output=True, encoding='utf-8', timeout=15))
         for result in outputs:
             if (result.returncode != int(not accepted) or bool(result.stderr) == accepted or
                     bool(result.stdout) != accepted or
                     (result.stdout, result.stderr) != (outputs[0].stdout, outputs[0].stderr)):
                 raise AssertionError((lines, [r.stderr for r in outputs]))
         if accepted:
-            actual = subprocess.run([sys.argv[-1], 'run', path], capture_output=True, encoding='utf-8', timeout=15)
+            actual = subprocess.run([compilers[-1], 'run', path], capture_output=True, encoding='utf-8', timeout=15)
             if (actual.returncode, actual.stdout, actual.stderr) != (0, '42\n', ''):
                 raise AssertionError((lines, actual))
+
+    # 單一等號才是名稱分隔。註解、跨行及巢狀呼叫不能改變辨識或拒絕位置。
+    predicate = 'fn f(b:bool,n:int)->int{if(b){return n}else{return 0}}'
+    for args, valid in [
+        ('x==1,n=42', True), ('x!=0,n=42', True), ('n=42,b=x==1', True),
+        ('x # 註解\r\n ==1,n # 註解\r\n=42', True),
+        ('x """ 註解 """ ==1,n=42', True), ('x==1,n=f(x==1,n=42)', True),
+        ('n=42,x==1', False), ('b=x==1,b=42', False), ('x = = 1,n=42', False),
+    ]:
+        main = 'fn main()->int{\nvar x:int=1\nreturn f(' + args + ')\n}'
+        for lines in ((main, predicate), (predicate, main)):
+            verify_signature(lines, valid, compact=True)
+    for arg, valid in [
+        ('n # 註解\r\n="a"', True), ('s # 註解\r\n', True), ('s.move()', True),
+        ('n=="a"', False), ('x="a"', False),
+    ]:
+        main = 'fn main()->int{\nvar s:str="a"\nreturn f(' + arg + ')\n}'
+        for lines in ((main, text_fn), (text_fn, main)):
+            verify_signature(lines, valid, compact=True)
 
     # 比對前向與一般宣告的實際產碼，涵蓋布林不佔用一般槽位的情形。
     for fn, body in [
