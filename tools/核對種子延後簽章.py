@@ -109,6 +109,19 @@ with tempfile.TemporaryDirectory() as directory:
         for lines in ((fn, main), (main, fn)):
             verify_signature(lines, valid)
 
+    # 具名呼叫按來源順序讀取，後續實參不可再讀取或移交同一個容器。
+    fn = 'fn f(a:list[int],b:list[int],n:int)->int{return len(a)+len(b)+n}'
+    for args, valid in [
+        ('n=len(xs)+38,b=ys.move(),a=xs.move()', True),
+        ('xs.move(),ys.move(),len(xs)+38', False),
+        ('b=xs.move(),n=39,a=xs.move()', False),
+        ('xs.move(),ys.move(,39', False),
+        ('xs.move(),ys.copy(),39', False),
+    ]:
+        main = 'fn main()->int{\nvar xs:list[int]=[1]\nvar ys:list[int]=[2,3]\nreturn f(' + args + ')\n}'
+        for lines in ((fn, main), (main, fn)):
+            verify_signature(lines, valid)
+
     # 字串與整數混合的多參數函式沿用獨立路徑，必須先宣告。
     for params, expr, args, valid in [
         ('a:str,b:int', 'b', '"a",42', True),
@@ -122,6 +135,29 @@ with tempfile.TemporaryDirectory() as directory:
         main = f'fn main()->int{{return f({args})}}'
         for lines, accepted in [((fn, main), valid), ((main, fn), False)]:
             verify_signature(lines, accepted)
+
+    # 借用以持有者為準，獨立呼叫之間不得共用暫存。比較實際 C 或完整診斷。
+    pair = 'fn f(a:str,b:str)->int{return 42}'
+    prefix = 'fn main()->int{\nvar x:str="*"\nvar y:str="*"\n'
+    for args, valid in [
+        ('x,x', True), ('b=y,a=x.move()', True), ('b=y.move(),a=x', True),
+        ('b=x,a=x.move()', False), ('a=x.move(),b=x', False),
+        ('x,x[0]', False), ('x,y[0]', True), ('x,x[0]="*"', False),
+        ('b=x,a=alias.move()', False), ('alias,x.move()', False),
+        ('x.move(),alias', False), ('x,alias', True), ('x # 註解\r\n, y', True),
+    ]:
+        alias = 'const alias:str=x.borrow()\n' if 'alias' in args else ''
+        verify_signature((pair, prefix + alias + 'return f(' + args + ')\n}'), valid)
+    verify_signature((pair, prefix + 'var n:int=f(x,y)\nreturn f(x.move(),y.move())\n}'), True)
+    consumer = 'fn f(a:str,b:int)->int{var z:str=a.move()\nreturn b}'
+    for arg, valid in [('x', False), ('x.move()', True), ('"*"', True)]:
+        verify_signature((consumer, prefix + 'return f(' + arg + ',42)\n}'), valid)
+
+    for mask in ('int', 'bool', 'int,bool', 'str', 'float'):
+        fn = 'fn f(a:Optional[' + mask + '],b:int)->int{return b}'
+        for arg in ('true', 'false'):
+            main = 'fn main()->int{\nreturn f(b=42,a=' + arg + ')\n}'
+            verify_signature((fn, main), mask in ('bool', 'int,bool'))
 
     # 先掃描所有簽章再解析函式體。略過完整註解、字串、巢狀區塊及非函式宣告。
     for function in [

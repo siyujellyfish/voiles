@@ -616,7 +616,8 @@ for invalid in quote-invalid-escape quote-trailing-escape quote-unclosed quote-n
     span-short-quote span-missing-quote span-quote-kind span-arrow-cut span-arrow-kind \
     span-symbol-wide span-hash span-high-byte span-symbol-kind \
     site-field site-flow site-plain site-single site-missing site-statement \
-    type-private type-owned type-dot type-close; do
+    move-end move-name move-open move-dot move-arg move-kind move-return move-floor move-write move-borrow move-optional \
+    arg-borrow arg-true arg-false type-private type-owned type-dot type-close; do
     for implementation in original rebuilt; do
         status=0
         "$work/pending-$implementation" "$invalid" > "$work/quote-$implementation.out" 2> "$work/quote-$implementation.err" || status=$?
@@ -631,6 +632,17 @@ for invalid in quote-invalid-escape quote-trailing-escape quote-unclosed quote-n
         site-plain) expected='origin.voil:2:3: 靜態錯誤: 需要已驗證的 int 返回值' ;;
         site-single|site-missing) expected='current.voil:2:1: 原始錯誤' ;;
         site-statement) expected='origin.voil:2:3: 語句錯誤' ;;
+        move-end) expected='pending-boundary:2:10: )' ;;
+        move-name) expected='pending-boundary:2:5: move' ;;
+        move-open) expected='pending-boundary:2:9: (' ;;
+        move-dot) expected='pending-boundary:2:4: .' ;;
+        move-arg) expected='pending-boundary:2:4: 容器實參型別不符' ;;
+        move-kind) expected='pending-boundary:2:4: 容器元素型別不符' ;;
+        move-return) expected='pending-boundary:1:1: 靜態錯誤: 回傳型別不符' ;;
+        move-write) expected='pending-boundary:2:3: 靜態錯誤: 容器操作的權限或參數型別不符' ;;
+        move-floor|move-borrow|move-optional) expected='pending-boundary:1:1: 靜態錯誤: 容器需要具型別常值或有效的整筆移動來源' ;;
+        arg-borrow) expected='pending-boundary:2:2: 引數借用衝突' ;;
+        arg-true|arg-false) expected='pending-boundary:1:1: 靜態錯誤: 需要已驗證的 int 返回值' ;;
         type-private) expected='pending-boundary:1:10: 私有結構' ;;
         type-owned) expected='pending-boundary:1:11: 結構清單目前限純值欄位' ;;
         type-dot) expected='pending-boundary:1:10: .' ;;

@@ -250,14 +250,22 @@ static int collection_kind(Span n) {
 }
 
 static size_t collection_move_floor;
+/* 數值與 collection_access.voil 的 access 約定相同。 */
+enum CollectionMode {
+    READ_COLLECTION, WRITE_COLLECTION, MOVE_COLLECTION, COPY_OPTIONAL, MOVE_DECLARATION,
+    MOVE_ARGUMENT, MOVE_RETURN, RESTORE_OPTIONAL, JOIN_COLLECTION, READ_OPTIONAL,
+    CALL_OPTIONAL, COLLECTION_ARGUMENT, COLLECTION_DIAGNOSTIC, CALL_COLLECTION, OPTIONAL_DIAGNOSTIC
+};
 #ifdef VOILES_BORROWS
 extern int64_t voiles_collection_entry(SeedMachine *);
-/* 數值與 collection_access.voil 的 access 約定相同。 */
-enum OptionalAccess { COPY_OPTIONAL=3, MOVE_DECLARATION, MOVE_ARGUMENT, MOVE_RETURN, RESTORE_OPTIONAL, JOIN_COLLECTION, READ_OPTIONAL, CALL_OPTIONAL };
 typedef struct { Span name; size_t slot; int access, target; } CollectionAccess;
 
 static int64_t collection_fact(void *context,const char *op,const char *fact) {
     CollectionAccess *query=context;
+    if(query->access==MOVE_COLLECTION || query->access==COLLECTION_ARGUMENT) {
+        if(!strcmp(op,"at")) return at(fact);
+        if(!strcmp(op,"expect")) { expect(fact); return 0; }
+    }
     if(!strcmp(op,"collection_state")) {
         if(strcmp(fact,"moved") && strcmp(fact,"owned")) abort();
         record_node_state(locals.items[query->slot],!strcmp(fact,"moved"));
@@ -267,7 +275,7 @@ static int64_t collection_fact(void *context,const char *op,const char *fact) {
     if(!strcmp(fact,"actual")) return optional_mask(query->name);
     if(!strcmp(fact,"target") || !strcmp(fact,"all_changed")) return query->target;
     if(!strcmp(fact,"outside_block")) return nesting>1 && query->slot<scope_base[nesting-1].ints;
-    if(!strcmp(fact,"present")) return collection_kind(query->name)!=0;
+    if(!strcmp(fact,"kind")) return declared_collection(locals.items[query->slot]);
     if(!strcmp(fact,"access")) return query->access;
     if(!strcmp(fact,"outside_move_scope")) return query->slot<collection_move_floor;
     Span binding=locals.items[query->slot];
@@ -290,61 +298,88 @@ static int readable_optional(Span n,int candidate) {
 #endif
 }
 
-static void reject_collection_return(void) {
-    if(program_diagnostics && !single_source_io && return_site && last_emitted_site==return_site) {
-        cursor=last_emitted_site;
-        error("靜態錯誤: 回傳型別不符");
+/* 診斷不依賴區域槽位。找不到名稱時也可查詢返回語句。 */
+typedef struct { int failure, use, declaration; } CollectionError;
+#ifdef VOILES_BORROWS
+static int64_t collection_error_fact(void *context,const char *op,const char *fact) {
+    const CollectionError *q=context;
+    if(strcmp(op,"collection_fact")) abort();
+    if(!strcmp(fact,"access")) return COLLECTION_DIAGNOSTIC;
+    if(!strcmp(fact,"failure")) return q->failure;
+    if(!strcmp(fact,"use")) return q->use;
+    if(!strcmp(fact,"declaration")) return q->declaration;
+    if(!strcmp(fact,"program")) return program_diagnostics;
+    if(!strcmp(fact,"single")) return single_source_io;
+    if(!strcmp(fact,"return")) return return_site!=NULL;
+    if(!strcmp(fact,"same")) return return_site==last_emitted_site;
+    abort();
+}
+#endif
+static int collection_error_site(CollectionError q) {
+#ifdef VOILES_BORROWS
+    SeedMachine machine={.context=&q,.host=collection_error_fact};
+    return (int)voiles_collection_entry(&machine);
+#else
+    if(!program_diagnostics || single_source_io) return 0;
+    if(q.use==OPTIONAL_DIAGNOSTIC) return q.declaration ? 3 : 0;
+    if(q.failure==1 || (q.failure==5 && q.use==COLLECTION_ARGUMENT))
+        return return_site && last_emitted_site==return_site;
+    if(q.use==WRITE_COLLECTION && (q.failure==2 || q.failure==3)) return 2;
+    return q.declaration && (q.failure==2 || q.failure==4) ? 3 : 0;
+#endif
+}
+static void collection_diagnostic(int result,int use,const char *receiver,const char *declaration) {
+    switch(collection_error_site((CollectionError){result,use,declaration!=NULL})) {
+        case 0: return;
+        case 1: cursor=return_site; error("靜態錯誤: 回傳型別不符"); break;
+        case 2: cursor=receiver; error("靜態錯誤: 容器操作的權限或參數型別不符"); break;
+        case 3: cursor=declaration; error("靜態錯誤: 容器需要具型別常值或有效的整筆移動來源"); break;
+        default: abort();
     }
 }
+static void reject_collection_return(void) {
+    collection_diagnostic(1,READ_COLLECTION,NULL,NULL);
+}
 
-static size_t checked_collection_slot(Span n,int write,const char *declaration) {
-    size_t id=local_index(n);
+static int collection_access_result(size_t id,int mode,int target) {
 #ifdef VOILES_BORROWS
-    CollectionAccess query={n,id,write,0};
+    CollectionAccess query={locals.items[id],id,mode,target};
     SeedMachine machine={.context=&query,.host=collection_fact};
-    int result=(int)voiles_collection_entry(&machine);
+    return (int)voiles_collection_entry(&machine);
 #else
-    int result=0;
-    if(!collection_kind(n)) result=1;
-    else {
-        Span d=locals.items[id];
-        if(node_moved(d)) result=1;
-        else if(write && (declaration_in(&selections,d) || declaration_in(&borrowed_nodes,d))) result=2;
-        else if(write==1 && !writable_slot(id)) result=3;
-        else if(write==2 && id<collection_move_floor) result=4;
-    }
+    Span d=locals.items[id];
+    int kind=declared_collection(d);
+    if(!kind || node_moved(d)) return 1;
+    if(mode==READ_COLLECTION) return 0;
+    if(declaration_in(&selections,d) || declaration_in(&borrowed_nodes,d)) return 2;
+    if(mode==WRITE_COLLECTION) return writable_slot(id) ? 0 : 3;
+    if(id<collection_move_floor) return 4;
+    if(kind!=target || (mode==COLLECTION_ARGUMENT && !at("."))) return 5;
+    expect("."); expect("move"); expect("("); expect(")");
+    record_node_state(d,1);
+    return 0;
 #endif
-    if(result==1) {
-        reject_collection_return();
-        error("容器不存在或已移交");
+}
+static size_t checked_collection_slot(Span n,int mode,int target,const char *declaration) {
+    size_t id=local_index(n);
+    int result=collection_access_result(id,mode,target);
+    if(!result) return id;
+    collection_diagnostic(result,mode,n.p,declaration);
+    switch(result) {
+        case 1: error("容器不存在或已移交"); break;
+        case 2: error("容器仍有元素借用"); break;
+        case 3: error("容器不可變"); break;
+        case 4: error("容器移交後仍有可達路徑"); break;
+        case 5: error(mode==COLLECTION_ARGUMENT ? "容器實參型別不符" : "容器元素型別不符"); break;
+        default: abort();
     }
-    if((result==2 || result==3) && write==1 && program_diagnostics && !single_source_io) {
-        cursor=n.p;
-        error("靜態錯誤: 容器操作的權限或參數型別不符");
-    }
-    if(result==2 || result==4) {
-        if(program_diagnostics && !single_source_io && declaration) {
-            cursor=declaration;
-            error("靜態錯誤: 容器需要具型別常值或有效的整筆移動來源");
-        }
-        if(result==4) error("容器移交後仍有可達路徑");
-        error("容器仍有元素借用");
-    }
-    if(result==3) error("容器不可變");
     return id;
 }
-
 static size_t collection_slot(Span n,int write) {
-    return checked_collection_slot(n,write,NULL);
+    return checked_collection_slot(n,write ? WRITE_COLLECTION : READ_COLLECTION,0,NULL);
 }
-
 static void node_move_at(Span n,int kind,const char *declaration) {
-    size_t id=checked_collection_slot(n,2,declaration);
-    if(collection_kind(n)!=kind) error("容器元素型別不符");
-    expect("."); expect("move"); expect("("); expect(")");
-#ifndef VOILES_BORROWS
-    record_node_state(locals.items[id],1);
-#endif
+    size_t id=checked_collection_slot(n,MOVE_COLLECTION,kind,declaration);
     fprintf(out,"move_node(&local_%zu)",id);
 }
 
@@ -387,10 +422,7 @@ static int initializer_kind(int mask) {
 #endif
 
 static void candidate_diagnostic(int result,const char *declaration) {
-    if(result && declaration && program_diagnostics && !single_source_io) {
-        cursor=declaration;
-        error("靜態錯誤: 容器需要具型別常值或有效的整筆移動來源");
-    }
+    if(result) collection_diagnostic(result,OPTIONAL_DIAGNOSTIC,NULL,declaration);
     if(result==1) error("Optional 已移交");
     if(result==4) error("不可跨作用域移交 Optional");
     if(result) error("Optional 候選型別或所有權不符");
