@@ -54,13 +54,17 @@ fn text()->int{
         indexed = indexed + host.assign_write("{ int64_t position=") + host.assign_step("index") + host.expect("=")
         indexed = indexed + host.assign_write("; AUTO_TEXT rhs=")
         if(host.at("\"") != 0){indexed = indexed + host.assign_step("literal")}
-        else{indexed = indexed + host.assign_step("retain")}
-        return indexed + host.assign_step("store_index")
+        else{
+            indexed = indexed + host.assign_write("retain(local_") + host.assign_step("source_slot") + host.assign_write(")")
+        }
+        indexed = indexed + host.assign_write("; AUTO_TEXT replaced=replace_text(&local_") + host.assign_step("owner_slot")
+        return indexed + host.assign_write(",position,rhs,SEED_SITE); (void)replaced; }\n")
     }
     var status:int = host.expect("=")
     if(host.assign_fact("owner") == 0){return -8}
     status = status + host.assign_step("invalidate") + host.assign_write("{ AUTO_TEXT rhs=")
-    return status + host.assign_step("expression") + host.assign_step("revive") + host.assign_step("store")
+    status = status + host.assign_step("expression") + host.assign_step("revive")
+    return status + host.assign_write("; store(&") + host.assign_step("local") + host.assign_write(",take(&rhs)); }\n")
 }
 
 fn assign()->int{

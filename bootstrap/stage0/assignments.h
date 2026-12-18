@@ -80,12 +80,10 @@ static int64_t assign_host(void *context,const char *op,const char *key) {
     else if(!strcmp(key,"invalidate")) invalidate_borrows(id);
     else if(!strcmp(key,"index")) text_index();
     else if(!strcmp(key,"literal")) text_literal(0);
-    else if(!strcmp(key,"retain")) fprintf(out,"retain(local_%zu)",text_id(name()));
-    else if(!strcmp(key,"store_index"))
-        fprintf(out,"; AUTO_TEXT replaced=replace_text(&local_%zu,position,rhs,SEED_SITE); (void)replaced; }\n",f->owner);
+    else if(!strcmp(key,"source_slot")) fprintf(out,"%zu",text_id(name()));
+    else if(!strcmp(key,"owner_slot")) fprintf(out,"%zu",f->owner);
     else if(!strcmp(key,"expression")) text_expression();
     else if(!strcmp(key,"revive")) restore_text(id);
-    else if(!strcmp(key,"store")) fprintf(out,"; store(&local_%zu,take(&rhs)); }\n",id);
     else if(!strcmp(key,"optional"))
         run_candidate((CandidateFrame){.assignment=1,.target=id,.mask=optional_mask(n),.use=OPTIONAL_ITEM});
     else if(!strcmp(key,"field")) record_write(id);
