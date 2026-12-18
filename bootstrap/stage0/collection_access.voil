@@ -1,10 +1,39 @@
 import host
 
+# 候選位元依序為 int、bool、str、float。讀取允許交集，複製和函式結果要求子集。
+fn subset(actual:int,target:int)->int{
+    var bit:int = 1
+    while(bit <= actual){
+        if(actual // bit % 2 != 0 and target // bit % 2 == 0){return 0}
+        bit = bit * 2
+    }
+    return 1
+}
+
+fn overlap(actual:int,target:int)->int{
+    var bit:int = 1
+    while(bit <= actual and bit <= target){
+        if(actual // bit % 2 != 0 and target // bit % 2 != 0){return 1}
+        bit = bit * 2
+    }
+    return 0
+}
+
 fn main()->int{
     const mode:int = host.collection_fact("access")
+    if(mode == 10){
+        const result:int = host.collection_fact("actual")
+        if(result == 0 or host.collection_fact("imported") != 0){return 5}
+        const allowed:int = host.collection_fact("target")
+        if(subset(result,allowed) == 0){return 5}
+        return 0
+    }
     if(mode == 9){
         if(host.collection_fact("moved") != 0){return 1}
-        if(host.collection_fact("candidate") == 0){return 5}
+        const candidate:int = host.collection_fact("target")
+        if(candidate == 0){return 0}
+        const mask:int = host.collection_fact("actual")
+        if(overlap(mask,candidate) == 0){return 5}
         return 0
     }
     if(mode == 8){
@@ -18,10 +47,12 @@ fn main()->int{
     }
     if(mode >= 3){
         if(host.collection_fact("moved") != 0){return 1}
+        const actual:int = host.collection_fact("actual")
+        const target:int = host.collection_fact("target")
         if(mode == 3){
-            if(host.collection_fact("subset") == 0 or host.collection_fact("has_text") != 0){return 5}
+            if(subset(actual,target) == 0 or actual // 4 % 2 != 0){return 5}
         }else{
-            if(host.collection_fact("exact") == 0 or host.collection_fact("borrowed") != 0){return 5}
+            if(actual != target or host.collection_fact("borrowed") != 0){return 5}
             if(mode == 4 and host.collection_fact("outside_move_scope") != 0){return 4}
             if(mode == 5 and host.collection_fact("outside_block") != 0){return 4}
             return host.collection_state("moved")

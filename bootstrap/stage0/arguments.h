@@ -37,6 +37,15 @@ static int optional_signature_mask(Span t) {
 }
 static Span scan_signature_type(void) {
     const char *saved=cursor;
+#ifdef VOILES_OPTIONAL_RULES
+    int mask=optional_rule((OptionalQuery){.scan=2});
+    if(mask>0) {
+        if(mask>8 || !optional_types[mask]) abort();
+        return (Span){optional_types[mask],strlen(optional_types[mask])};
+    }
+    if(!mask) { cursor=saved; return (Span){0}; }
+    if(mask!=-1) abort();
+#else
     if(take("Optional")) {
         int mask=scan_optional_candidates();
         if(mask>0 && mask<=8 && optional_types[mask])
@@ -44,9 +53,12 @@ static Span scan_signature_type(void) {
         cursor=saved;
         return (Span){0};
     }
+#endif
     int k=scan_collection_type();
     if(k>=RECORD_LIST_BASE) return records[k-RECORD_LIST_BASE].name;
     if(k) return (Span){collection_types[k],strlen(collection_types[k])};
+    /* Optional 探測可能已略過空白或註解，兩條路徑失敗都須完整退回。 */
+    cursor=saved;
     return (Span){0};
 }
 static int node_signature_type(Span t) {
@@ -772,11 +784,33 @@ static int at_optional_call(void) {
     SeedSignature *sig=signature_of(n);
     return sig && optional_signature_mask(sig->result) && at_collection_call();
 }
+#ifdef VOILES_BORROWS
+/* 呼叫結果尚無區域槽位，只提供簽章與模組事實。 */
+typedef struct { int result,target,imported; } OptionalCall;
+static int64_t optional_call_fact(void *context,const char *op,const char *fact) {
+    OptionalCall *q=context;
+    if(strcmp(op,"collection_fact")) abort();
+    if(!strcmp(fact,"access")) return CALL_OPTIONAL;
+    if(!strcmp(fact,"actual")) return q->result;
+    if(!strcmp(fact,"target")) return q->target;
+    if(!strcmp(fact,"imported")) return q->imported;
+    abort();
+}
+#endif
+static int optional_call_allowed(int result,int mask,int imported) {
+#ifdef VOILES_BORROWS
+    OptionalCall q={result,mask,imported};
+    SeedMachine machine={.context=&q,.host=optional_call_fact};
+    return voiles_collection_entry(&machine)==0;
+#else
+    return result && !(result&~mask) && !imported;
+#endif
+}
 static void optional_call(int mask) {
     Span target=name();
     SeedSignature *sig=signature_of(target);
     int result=sig?optional_signature_mask(sig->result):0;
-    if(!result || (result&~mask) || imported_count) error("Optional 返回候選不符");
+    if(!optional_call_allowed(result,mask,imported_count!=0)) error("Optional 返回候選不符");
     expect("(");
     fputs("SEED_CHECK(",out); multi_call(sig); remember_call(target,0); fputs(")",out);
 }

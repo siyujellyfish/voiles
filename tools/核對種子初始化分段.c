@@ -194,6 +194,183 @@ static void check_fixed_names(void) {
     puts("固定關鍵字、Optional 遮罩及容器種類通過");
 }
 
+/* 預讀成功只取走型別，未識別時連開頭的空白也必須退回。 */
+static void expect_collection_probe(const char *type,int expected) {
+    char input[128];
+    int n=snprintf(input,sizeof input," \r\n%s;next",type);
+    assert(n>0 && (size_t)n<sizeof input);
+    source=cursor=input;
+    assert(scan_collection_type()==expected);
+    assert(cursor==(expected ? strchr(input,';') : input));
+    if(!expected) assert(!scan_collection_type() && cursor==input);
+    source=cursor="";
+}
+
+static void check_collection_probes(void) {
+    assert(!record_count && !qualified_module.n && !reading_imported_entry && !tokens);
+    char prefix[96];
+    for(int i=1;i<RECORD_LIST_BASE;i++) {
+        const char *type=collection_types[i];
+        size_t n=strlen(type);
+        assert(n<sizeof prefix);
+        expect_collection_probe(type,i);
+        for(size_t j=0;j<n;j++) {
+            memcpy(prefix,type,j);
+            prefix[j]=0;
+            expect_collection_probe(prefix,0);
+        }
+    }
+    const char *invalid[]={"dict{float,int}","dict{int,bool","dict{str int}",
+        "dict{int,list[int]}","list[list[bool]]","dict{bool,Optional[int]}",
+        "list[Optional[int,int]]","list[Optional[float,int]]","list[list[Optional[int]]]",
+        "list[Unknown]","dict{str,Unknown}","list[intx]","listx[int]","list[]","dict{}"};
+    for(size_t j=0;j<sizeof invalid/sizeof *invalid;j++) expect_collection_probe(invalid[j],0);
+    expect_collection_probe("dict { str , list [ int ] }",4);
+    expect_collection_probe("list[ # 型別\n Optional[bool, int] ]",OPTIONAL_UNION_LIST);
+    SeedRecord types[]={{.name={"Point",5}},{.name={"Color",5}}};
+    records=types; record_count=2;
+    qualified_module=(Span){"mod",3};
+    expect_collection_probe("list[Color]",RECORD_LIST_BASE+1);
+    expect_collection_probe("list[mod.Point]",RECORD_LIST_BASE);
+    expect_collection_probe("list[mod.Missing]",0);
+    reading_imported_entry=1;
+    expect_collection_probe("list[Point]",0);
+    expect_collection_probe("list[mod.Color]",RECORD_LIST_BASE+1);
+    reading_imported_entry=0; qualified_module=(Span){0};
+    records=NULL; record_count=0;
+    source=cursor=" list[int]X";
+    read_tokens("2 1 5\n5 5 6\n2 6 9\n5 9 10\n2 10 11\n9 11 11\n");
+    assert(scan_collection_type()==1 && cursor==source+10);
+    free(tokens); tokens=NULL; token_count=0;
+    source=cursor="";
+    puts("容器預讀、全部截斷位置、結構可見性與游標還原通過");
+}
+
+static void expect_signature_probe(const char *input,const char *expected) {
+    source=cursor=input;
+    Span t=scan_signature_type();
+    if(expected) {
+        assert(is(t,expected));
+        assert(*cursor==';');
+    } else assert(!t.n && cursor==source);
+    source=cursor="";
+}
+
+static void check_signature_probes(void) {
+    char input[128];
+    for(int mask=1;mask<=8;mask++) {
+        if(!optional_types[mask]) continue;
+        const char *type=optional_types[mask];
+        int n=snprintf(input,sizeof input," \r\n%s;next",type);
+        assert(n>0 && (size_t)n<sizeof input);
+        expect_signature_probe(input,type);
+        char *end=strchr(input,';');
+        assert(end);
+        while(end>input) {
+            *--end=0;
+            expect_signature_probe(input,NULL);
+        }
+    }
+    expect_signature_probe(" Optional [bool, int];","Optional[int,bool]");
+    expect_signature_probe("Optional[int,str];",NULL);
+    expect_signature_probe("Optional[bool,str];",NULL);
+    expect_signature_probe("Optional[int,bool,str];",NULL);
+    expect_signature_probe("Optional[float,int];",NULL);
+    expect_signature_probe("Optional[str,str];",NULL);
+    expect_signature_probe("Optional[];",NULL);
+    expect_signature_probe("Optional[bool,];",NULL);
+    expect_signature_probe("OptionalX[int];",NULL);
+    expect_signature_probe(" \r\n # 註解\n Opt;",NULL);
+    expect_signature_probe(" \r\n # 註解\n list[bool;",NULL);
+    expect_signature_probe(" \r\n # 註解\n Optional[int,];",NULL);
+    expect_signature_probe(" \r\n # 註解\n dict{str,bool};","dict{str,bool}");
+    expect_signature_probe("list[Optional[int,str]];","list[Optional[int,str]]");
+    expect_signature_probe("dict{str,Optional[bool,str]};","dict{str,Optional[bool,str]}");
+    expect_signature_probe("list[Optional[str,bool,int]];","list[Optional[int,bool,str]]");
+    expect_signature_probe("list[Optional[int,int]];",NULL);
+    puts("Optional 簽章、候選順序與容器預讀分流通過");
+}
+
+#ifdef VOILES_BORROWS
+/* 同一來源與目標下，同時核對拒絕順序及實際寫入的移交事件。 */
+static void check_access_events(Span n,int actual,int target) {
+    for(int mode=COPY_OPTIONAL;mode<=MOVE_RETURN;mode++) {
+        for(unsigned flags=0;flags<16;flags++) {
+            int moved=!!(flags&1), borrowed=!!(flags&2);
+            node_changes.count=0;
+            if(moved) record_node_state(n,1);
+            borrowed_nodes.count=0;
+            if(borrowed) append(&borrowed_nodes,n);
+            collection_move_floor=!!(flags&4);
+            nesting=2; scope_base[1].ints=!!(flags&8);
+            int expected=0;
+            if(moved) expected=1;
+            else if(mode==COPY_OPTIONAL) {
+                if((actual&~target) || (actual&4)) expected=5;
+            } else if(actual!=target || borrowed) expected=5;
+            else if(mode==MOVE_DECLARATION && (flags&4)) expected=4;
+            else if(mode==MOVE_ARGUMENT && (flags&8)) expected=4;
+            CollectionAccess q={n,0,mode,target};
+            SeedMachine machine={.context=&q,.host=collection_fact};
+            assert(voiles_collection_entry(&machine)==expected);
+            int changed=!expected && mode!=COPY_OPTIONAL;
+            assert(node_changes.count==(size_t)(moved+changed));
+            assert(node_moved(n)==(moved || changed));
+        }
+    }
+    scope_base[1].ints=nesting=collection_move_floor=0;
+    borrowed_nodes.count=node_changes.count=0;
+}
+#endif
+
+static void check_optional_masks(void) {
+    assert(!locals.count && !node_changes.count && !borrowed_nodes.count);
+    assert(!nesting && !collection_move_floor && !scope_base[1].ints);
+    Span n=entries[0];
+    append(&locals,n);
+    for(int actual=0;actual<16;actual++) {
+        register_optional(n,actual);
+        assert(optional_mask(n)==actual);
+        for(int target=0;target<16;target++) {
+            for(int imported=0;imported<=1;imported++)
+                assert(optional_call_allowed(actual,target,imported)==
+                       (actual && !(actual&~target) && !imported));
+            assert(readable_optional(n,target)==(!target || (actual&target)));
+            record_node_state(n,1);
+            assert(!readable_optional(n,target));
+            node_changes.count=0;
+#ifdef VOILES_BORROWS
+            check_access_events(n,actual,target);
+#endif
+        }
+        optional_ints.count=optional_integer_values.count=optional_boolean_values.count=0;
+        optional_strings.count=optional_decimals.count=0;
+    }
+    release_names(&optional_ints);
+    release_names(&optional_integer_values);
+    release_names(&optional_boolean_values);
+    release_names(&optional_strings);
+    release_names(&optional_decimals);
+    release_names(&borrowed_nodes);
+    release_names(&locals);
+    free(node_changes.items); node_changes.items=NULL; node_changes.capacity=0;
+    puts("Optional 讀取與回傳遮罩、匯入限制及移交狀態通過");
+}
+
+static int collection_rejection(const char *kind) {
+    SeedRecord types[]={{.name={"Point",5}},{.name={"Text",4},.owns_text=1}};
+    records=types; record_count=2;
+    qualified_module=(Span){"mod",3};
+    if(!strcmp(kind,"type-private")) source="list[mod._Hidden]";
+    else if(!strcmp(kind,"type-owned")) source="list[Text]";
+    else if(!strcmp(kind,"type-dot")) source="list[mod Point]";
+    else if(!strcmp(kind,"type-close")) source="list[Point";
+    else abort();
+    cursor=source;
+    (void)scan_collection_type();
+    return 2;
+}
+
 /* 驗證呼叫圖反向邊、未命中目標及別名前綴最大值。 */
 static void check_call_edges(void) {
     assert(!functions.count && !call_checks.count);
@@ -1480,6 +1657,7 @@ int main(int argc,char **argv) {
         benchmark_membership();
         return 0;
     }
+    if(argc==2 && !strncmp(argv[1],"type-",5)) return collection_rejection(argv[1]);
     if(argc==2 && !strncmp(argv[1],"site-",5)) return diagnostic_rejection(argv[1]);
     if(argc==2 && !strncmp(argv[1],"quote-",6)) return quote_rejection(argv[1]);
     if(argc==2 && !strncmp(argv[1],"token-",6)) return token_rejection(argv[1]);
@@ -1494,6 +1672,9 @@ int main(int argc,char **argv) {
     check_name_search();
     check_structured_names();
     check_fixed_names();
+    check_collection_probes();
+    check_signature_probes();
+    check_optional_masks();
     check_call_edges();
     check_alias_prefix();
     check_method_boundaries();
