@@ -1,16 +1,25 @@
 import host
 
+fn local_name()->int{
+    return host.instance_write("local_") + host.instance_step("local_id")
+}
+
+fn declare()->int{
+    var status:int = host.instance_write("SeedRecord") + host.instance_step("record_id")
+    return status + host.instance_write(" ") + local_name() + host.instance_write("={0};\n")
+}
+
 fn from_local()->int{
     var status:int = host.instance_step("lookup")
     if(host.instance_fact("same") == 0){return -4}
     status = status + host.instance_step("live") + host.instance_step("complete")
-    status = status + host.instance_step("assign")
+    status = status + local_name() + host.instance_write("=")
     if(host.instance_take(".") != 0){
         status = status + host.expect("move") + host.expect("(") + host.expect(")")
         status = status + host.instance_step("move")
     }else{
         if(host.instance_fact("text") != 0){return -5}
-        status = status + host.instance_step("copy")
+        status = status + host.instance_write("local_") + host.instance_step("copy")
     }
     return status + host.instance_write(";\n")
 }
@@ -29,15 +38,20 @@ fn binding()->int{
     }else{
         status = status + host.instance_step("rewind")
     }
-    if(host.instance_fact("text") != 0){status = status + host.instance_step("cleanup")}
-    status = status + host.instance_step("declare")
+    if(host.instance_fact("text") != 0){
+        status = status + host.instance_write("__attribute__((cleanup(drop_")
+        status = status + host.instance_step("record_id") + host.instance_write("))) ")
+    }
+    status = status + declare()
     if(host.instance_fact("matches") != 0){
         status = status + host.instance_step("arguments")
         if(mutable != 0){status = status + host.instance_step("mutable_constructor")}
         else{status = status + host.instance_step("constant_constructor")}
         if(host.instance_fact("partial") != 0){status = status + host.instance_step("track")}
     }else if(host.instance_fact("factory") != 0){
-        status = status + host.expect("(") + host.expect(")") + host.instance_step("factory")
+        status = status + host.expect("(") + host.expect(")") + local_name()
+        status = status + host.instance_write("=SEED_CHECK(v_") + host.instance_step("factory")
+        status = status + host.instance_write("(s,depth+1));\n")
     }else{
         status = status + from_local()
         if(status != 0){return status}
@@ -53,19 +67,23 @@ fn append_item()->int{
         status = host.expect(".")
     }
     if(host.instance_fact("element") == 0){return -7}
-    status = status + host.instance_write("{ ") + host.instance_step("declare")
+    status = status + host.instance_write("{ ") + declare()
     status = status + host.instance_step("arguments") + host.instance_step("validate_item")
     status = status + host.instance_write("AUTO_NODE item=node(RECORD,0,SEED_SITE);\n")
     while(host.instance_fact("more") != 0){
+        status = status + host.instance_write("add_item(item,NULL,node(")
         if(host.instance_fact("bool") != 0){
-            status = status + host.instance_step("BOOLEAN")
+            status = status + host.instance_write("BOOLEAN")
         }else if(host.instance_fact("float") != 0){
-            status = status + host.instance_step("DECIMAL")
+            status = status + host.instance_write("DECIMAL")
         }else{
-            status = status + host.instance_step("INTEGER")
+            status = status + host.instance_write("INTEGER")
         }
+        status = status + host.instance_write(",") + local_name() + host.instance_write(".f")
+        status = status + host.instance_step("field_id") + host.instance_write(",SEED_SITE),SEED_SITE);\n")
     }
-    return status + host.instance_step("append")
+    status = status + host.instance_write("add_item(local_") + host.instance_step("list_id")
+    return status + host.instance_write(",NULL,move_node(&item),SEED_SITE); }\n")
 }
 
 fn main()->int{

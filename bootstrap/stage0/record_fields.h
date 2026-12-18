@@ -17,6 +17,8 @@ static int member_fact(MemberFrame *m,const char *key) {
     if(!strcmp(key,"declaration")) return m->mode==MEMBER_DECL;
     if(!strcmp(key,"arguments")) return m->mode==MEMBER_ARGS;
     if(!strcmp(key,"write")) return m->mode==MEMBER_WRITE;
+    if(!strcmp(key,"member_value")) return diagnostic.role==VALUE_MEMBER;
+    if(!strcmp(key,"record_value")) return diagnostic.role==VALUE_RECORD;
     if(!strcmp(key,"rust")) return rust;
     if(!strcmp(key,"duplicate_type")) return record_type(m->n) || contains(&functions,m->n);
     if(!strcmp(key,"method")) return starts("fn");
@@ -30,17 +32,20 @@ static int member_fact(MemberFrame *m,const char *key) {
 }
 
 static void member_emit(MemberFrame *m,const char *key) {
-    if(!strcmp(key,"store")) fprintf(out,"store(&local_%zu.f%zu,",m->id,m->slot);
+    if(!strcmp(key,"local")) fprintf(out,"%zu",m->id);
+    else if(!strcmp(key,"field")) fprintf(out,"%zu",m->slot);
     else if(!strcmp(key,"string")) text_expression();
-    else if(!strcmp(key,"close")) fputs(");\n",out);
-    else if(!strcmp(key,"assign")) fprintf(out,"local_%zu.f%zu=",m->id,m->slot);
     else if(!strcmp(key,"decimal")) decimal_expression();
-    else if(!strcmp(key,"end")) fputs(";\n",out);
-    else if(!strcmp(key,"begin")) fputs("{\n",out);
     else if(!strcmp(key,"boolean")) boolean_expression();
-    else if(!strcmp(key,"store_bool")) fprintf(out,"local_%zu.f%zu=done || part; }\n",m->id,m->slot);
     else if(!strcmp(key,"integer")) native_sum(0);
-    else if(!strcmp(key,"store_int")) fprintf(out,"local_%zu.f%zu=operand_0; }\n",m->id,m->slot);
+    else if(!strcmp(key,"member_str")) diagnostic.field_error="靜態錯誤: 需要獨立字串欄位值";
+    else if(!strcmp(key,"member_float")) diagnostic.field_error="靜態錯誤: 需要 decimal64 欄位值";
+    else if(!strcmp(key,"member_bool")) diagnostic.field_error="靜態錯誤: 需要 bool 欄位值";
+    else if(!strcmp(key,"member_int")) diagnostic.field_error="靜態錯誤: 需要 int 欄位值";
+    else if(!strcmp(key,"record_str")) diagnostic.field_error="靜態錯誤: 需要獨立字串建構值";
+    else if(!strcmp(key,"record_float")) diagnostic.field_error="靜態錯誤: 需要 decimal64 建構值";
+    else if(!strcmp(key,"record_bool")) diagnostic.field_error="靜態錯誤: 需要布林建構值";
+    else if(!strcmp(key,"record_int")) diagnostic.field_error="靜態錯誤: 需要整數建構值";
     else abort();
 }
 
@@ -51,6 +56,7 @@ static int64_t member_host(void *context,const char *op,const char *key) {
     if(!strcmp(op,"member_take")) return take(key);
     if(!strcmp(op,"at")) return at(key);
     if(!strcmp(op,"expect")) { expect(key); return 0; }
+    if(!strcmp(op,"c_part")) { fputs(key,out); return 0; }
     if(strcmp(op,"member_step")) abort();
     if(m->mode==MEMBER_EMIT) member_emit(m,key);
     else if(!strcmp(key,"name")) m->n=name();

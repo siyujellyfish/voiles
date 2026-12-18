@@ -1,37 +1,80 @@
 import host
 
+fn field()->int{
+    return host.expect("self") + host.expect(".") + host.body_action("lookup")
+}
+
 fn operand(flag:int)->int{
-    if(host.at("self") != 0){return host.body_action("field")}
+    if(host.at("self") != 0){
+        var status:int = field()
+        if(flag != 0){
+            if(host.body_action("bool") == 0){return -3}
+        }else if(host.body_action("int") == 0){return -3}
+        return status + host.c_part("self->f") + host.body_action("slot")
+    }
     if(flag != 0){
         if(host.at("true") != 0 or host.at("false") != 0){return host.body_action("literal_bool")}
     }else if(host.body_action("digit") != 0){return host.body_action("literal_int")}
-    return host.body_action("argument")
+    if(host.body_action("parameter") == 0 or host.body_action("matches") == 0){return -4}
+    if(flag != 0){
+        if(host.body_action("arg_bool") == 0){return -4}
+    }else if(host.body_action("arg_int") == 0){return -4}
+    return host.c_part("arg")
 }
 
-fn expression(flag:int)->int{
-    var status:int = host.body_action("begin")
-    status = status + operand(flag)
-    if(flag == 0){
-        while(host.at("+") != 0 or host.at("-") != 0){
-            if(host.at("-") != 0){
-                status = status + host.body_action("subtract")
-            }else{
-                status = status + host.body_action("add")
-            }
-            status = status + operand(0)
-            status = status + host.body_action("close")
-        }
+fn first_operand(writing:int)->int{
+    var status:int = host.body_action("site")
+    var flag:int = 0
+    if(writing != 0){
+        status = status + field()
+        if(host.body_action("constant") != 0){return -1}
+        flag = host.body_action("bool")
+        if(flag == 0 and host.body_action("int") == 0){return -2}
+        status = status + host.expect("=") + host.body_action("target")
+    }else{
+        status = status + host.expect("return")
+        flag = host.body_action("result_bool")
     }
-    return status + host.body_action("end")
+    status = status + host.c_part("{ int64_t value=") + host.body_action("space") + operand(flag)
+    if(status != 0){return status}
+    return flag
 }
 
-fn main()->int{
+fn next_operand()->int{
     var status:int = 0
-    while(host.at("self") != 0){
-        const flag:int = host.body_action("target")
-        status = status + expression(flag)
-        status = status + host.body_action("store")
+    if(host.at("-") != 0){
+        status = host.expect("-") + host.c_part("; value=seed_sub(value,")
+    }else{
+        status = host.expect("+") + host.c_part("; value=seed_add(value,")
     }
-    const result:int = host.body_action("return")
-    return status + expression(result)
+    status = status + host.body_action("space") + operand(0)
+    if(status != 0){return status}
+    return host.c_part(")")
+}
+
+# 0 讀下一句，1 繼續寫入式，2 繼續返回式。只在完整運算元之間換段。
+fn main()->int{
+    var state:int = host.body_action("resume")
+    var left:int = 2048
+    while(left > 0){
+        var flag:int = 0
+        if(state == 0){
+            const writing:int = host.at("self")
+            flag = first_operand(writing)
+            if(flag < 0){return flag}
+            if(writing != 0){state = 1}else{state = 2}
+        }else{
+            const result:int = next_operand()
+            if(result != 0){return result}
+        }
+        if(flag != 0 or (host.at("+") == 0 and host.at("-") == 0)){
+            var status:int = host.c_part("; ")
+            if(state == 2){return status}
+            status = status + host.c_part("self->f") + host.body_action("write_slot") + host.c_part("=value; }\n")
+            if(status != 0){return status}
+            state = 0
+        }
+        left = left - 1
+    }
+    return state + 1
 }

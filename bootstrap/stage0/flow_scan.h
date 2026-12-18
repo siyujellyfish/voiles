@@ -3,13 +3,24 @@ extern int64_t voiles_flow_scan_entry(SeedMachine *);
 static int delayed_declaration(void);
 
 typedef enum { SCAN_BLOCK, SCAN_DIAGNOSTIC, SCAN_STATEMENT } ScanMode;
-typedef struct { ScanMode mode; Span n; } ScanFrame;
+typedef struct {
+    ScanMode mode;
+    Span n;
+    int64_t depth;
+    int budget, resume, final_block;
+} ScanFrame;
 
 static int64_t look_host(void *context,const char *op,const char *key) {
     ScanFrame *f=context;
     if(!strcmp(op,"at")) return at(key);
     if(!strcmp(op,"look_take")) return take(key);
     if(!strcmp(op,"look_step")) {
+        if(!strcmp(key,"next")) {
+            if(!f->budget) return 0;
+            --f->budget;
+            return 1;
+        }
+        if(!strcmp(key,"final")) { f->final_block=1; return 0; }
         if(!strcmp(key,"symbol"))
             return scan_seed_symbol(f->mode==SCAN_DIAGNOSTIC ? NULL : "字串未結束");
         if(!strcmp(key,"control")) diagnostic.control_flow=1;
@@ -23,6 +34,9 @@ static int64_t look_host(void *context,const char *op,const char *key) {
         return 0;
     }
     if(strcmp(op,"look_fact")) abort();
+    if(!strcmp(key,"resume")) return f->resume;
+    if(!strcmp(key,"depth")) return f->depth;
+    if(!strcmp(key,"final")) return f->final_block;
     if(!strcmp(key,"block")) return f->mode==SCAN_BLOCK;
     if(!strcmp(key,"inspect")) return f->mode==SCAN_DIAGNOSTIC;
     if(!strcmp(key,"end")) { space(); return !*cursor; }
@@ -43,8 +57,17 @@ static int scan_flow(ScanMode mode) {
     const char *saved=cursor;
     ScanFrame frame={.mode=mode};
     if(mode==SCAN_STATEMENT) frame.n=peek_word();
-    SeedMachine machine={.context=&frame,.host=look_host};
-    int64_t result=voiles_flow_scan_entry(&machine);
+    int64_t result;
+    do {
+        const char *start=cursor;
+        frame.budget=2048;
+        SeedMachine machine={.context=&frame,.host=look_host};
+        result=voiles_flow_scan_entry(&machine);
+        if(result<2) break;
+        if(frame.budget || cursor<=start) abort();
+        frame.depth=result-2;
+        frame.resume=1;
+    } while(1);
     /* Failed block scans report the offending symbol. Only a committed
        signature scan consumes input on success. */
     if(result==-1) error("缺少區塊結尾");

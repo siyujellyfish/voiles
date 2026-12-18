@@ -41,8 +41,10 @@ static int64_t dispatch_host(void *context,const char *op,const char *key) {
     else if(!strcmp(key,"parameter")) d->key.parameter=name();
     else if(!strcmp(key,"type")) d->key.type=name();
     else if(!strcmp(key,"boolean_result")) d->key.boolean=1;
-    else if(!strcmp(key,"header"))
-        fprintf(out,"static int64_t method_%zu(SeedRecord%zu *self",method_count,(size_t)(d->record-records));
+    else if(!strcmp(key,"method_id")) fprintf(out,"%zu",d->mode==METHOD_DECLARE ? method_count : d->index);
+    else if(!strcmp(key,"record_id")) fprintf(out,"%zu",(size_t)(d->record-records));
+    else if(!strcmp(key,"local_id")) fprintf(out,"%zu",d->id);
+    else if(!strcmp(key,"field_id")) fprintf(out,"%zu",d->slot);
     else if(!strcmp(key,"body")) {
         MethodBody body={.record=d->record,.method=&d->key};
         parse_method_body(&body);
@@ -53,16 +55,14 @@ static int64_t dispatch_host(void *context,const char *op,const char *key) {
         Method m=methods[d->index];
         check_record((RecordQuery){.op=CALL_METHOD,.same_result=m.boolean==!strcmp(d->expected,"bool"),
                                    .writes=m.writes,.mutable=writable_slot(d->id)});
-    } else if(!strcmp(key,"call")) fprintf(out,"SEED_CHECK(method_%zu(&local_%zu",d->index,d->id);
+    }
     else if(!strcmp(key,"boolean")) emit_bool_value();
     else if(!strcmp(key,"literal")) integer_literal();
     else if(!strcmp(key,"local")) local_value(name());
     else if(!strcmp(key,"live")) require_live_record(locals.items[d->id]);
     else if(!strcmp(key,"complete")) require_complete(locals.items[d->id]);
     else if(!strcmp(key,"slot")) d->slot=field_index(d->record,d->key.name);
-    else if(!strcmp(key,"byte")) fprintf(out,"byte_at(local_%zu.f%zu,",d->id,d->slot);
     else if(!strcmp(key,"index")) text_index();
-    else if(!strcmp(key,"read")) fprintf(out,"local_%zu.f%zu",d->id,d->slot);
     else abort();
     return 0;
 }
