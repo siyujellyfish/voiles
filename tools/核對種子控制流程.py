@@ -202,9 +202,10 @@ fn ready()->bool{return self.ok}
             rows = path.with_suffix('.tokens')
             with rows.open('w', encoding='utf-8') as stream:
                 subprocess.run([lexer, path, '--compact'], stdout=stream, check=True, timeout=10)
-            packed = result(rebuilt, 'emit-c', '--tokens', rows)
-            if packed != actual:
-                raise AssertionError((source, '精簡記號', packed[0], packed[2], code, err))
+            for binary in (seed, rebuilt):
+                packed = result(binary, 'emit-c', '--tokens', rows)
+                if packed != actual:
+                    raise AssertionError((source, binary, '精簡記號', packed[0], packed[2], code, err))
         if valid and execute:
             executed = result(rebuilt, 'run')
             if executed != (0, '42\n', ''):
@@ -233,6 +234,27 @@ fn ready()->bool{return self.ok}
         'var n:int=0\nfor i in 0..2{n=n+21}\nreturn n',
     ]:
         probe(body, public=True)
+    # 字串欄位先保存整段預設值，建構時才重讀。精簡記號不能拆開兩端引號。
+    note = 'struct Note{const text:str = # 預設\r\n"*" \nvar n:int=42\nvar b:bool=true\nvar d:float=4.2}'
+    make = 'var a:Note=Note()\n'
+    for public in (False, True):
+        probe(make + 'var b:Note=a.move()\nreturn b.text[0][0]', prefix=note, public=public)
+        probe(make + 'if(a.b){return a.n}else{return 0}', prefix=note, public=public)
+        probe(make + 'if(a.d!=4.2){return 0}else{return a.n}', prefix=note, public=public)
+        probe(make + 'var b:Note=a\nreturn 0', False, prefix=note, public=public,
+              reason='結構型別、具名欄位或建構值無效' if public else '字串結構需要顯式移交')
+        probe(make + 'var b:Note=a.move()\nreturn a.n', False, prefix=note, public=public)
+    for literal in ['""', '"甲"', r'"*\"\\\n"', '"# }"', '"??!"']:
+        prefix = 'struct Note{var text:str=' + literal + '\nvar flag:bool=false\nconst tail:str="*"}'
+        probe(make + 'var b:Note=Note()\nif(b.flag){return 0}else{return a.tail[0][0]}', prefix=prefix)
+    for size in (2047, 2048, 2049):
+        prefix = 'struct Note{var text:str="' + 'a' * size + r'\"*"}'
+        probe(make + 'return 42', prefix=prefix, execute=False)
+    for kind, bad in [('str', '1'), ('bool', '42'), ('float', 'true'), ('int', 'false')]:
+        probe('return 0', False, prefix=f'struct Note{{var text:{kind}={bad}}}')
+    probe('return 0', False, prefix='struct Note{var n:int=4.2}', public=True,
+          reason='結構欄位型別或預設值缺少有效證明')
+
     probe('var c:Cell=Cell(n=1)\nc.n=42\nreturn c.n', prefix='struct Cell{var n:int}')
     probe('var text:str="x"\ntext[0]="*"\nreturn text[0][0]')
     probe('if(true){return 42}else{return 1}')

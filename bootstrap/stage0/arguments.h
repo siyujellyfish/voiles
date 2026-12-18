@@ -61,9 +61,13 @@ static Span scan_signature_type(void) {
     cursor=saved;
     return (Span){0};
 }
+#ifdef VOILES_SIGNATURE_OUTPUT
+static int node_signature_type(Span t);
+#else
 static int node_signature_type(Span t) {
     return collection_type_kind(t) || optional_signature_mask(t);
 }
+#endif
 
 static void store_signature(SeedSignature sig) {
     SeedSignature *next=realloc(signatures,(signature_count+1)*sizeof *next);
@@ -213,7 +217,7 @@ typedef struct {
     SeedSignature *sig;
     size_t index, limit;
     Span n, type;
-    int asynchronous, phase;
+    int asynchronous, phase, scanned;
 } FunctionHeader;
 
 static int64_t function_host(void *context,const char *op,const char *key) {
@@ -226,13 +230,13 @@ static int64_t function_host(void *context,const char *op,const char *key) {
         if(!strcmp(key,"entry")) return 0;
         if(!strcmp(key,"phase")) return h->phase;
         if(!strcmp(key,"more")) return h->index<h->limit;
-        if(!strcmp(key,"mixed")) return !sig->scalar;
+        if(!strcmp(key,"typed")) return h->type.n!=0;
         if(!strcmp(key,"main")) return is(sig->function,"main");
         if(!strcmp(key,"shared")) return shared_text.count!=0;
         if(!strcmp(key,"async")) return h->asynchronous;
         if(!strcmp(key,"first")) return h->index==1;
-        if(!strcmp(key,"optional")) return optional_signature_mask(h->type)!=0;
-        if(!strcmp(key,"collection")) return collection_type_kind(h->type)!=0;
+        if(!strcmp(key,"optional")) return optional_signature_mask(h->type);
+        if(!strcmp(key,"collection")) return collection_type_kind(h->type);
         return is(h->type,key);
     }
     if(strcmp(op,"function_step")) abort();
@@ -261,19 +265,16 @@ static int64_t function_host(void *context,const char *op,const char *key) {
     else if(!strcmp(key,"bool")) { expect("bool"); append(&bool_consts,h->n); }
     else if(!strcmp(key,"float")) { expect("float"); append(&decimal_locals,h->n); uses_decimal=1; }
     else if(!strcmp(key,"local")) append(&locals,h->n);
+    else if(!strcmp(key,"candidates")) return h->scanned=scan_optional_candidates();
+    else if(!strcmp(key,"scan_collection")) return h->scanned=scan_collection_type();
     else if(!strcmp(key,"optional") || !strcmp(key,"return_optional")) {
-        int mask=optional_signature_mask(h->type);
-        if(!take("Optional") || scan_optional_candidates()!=mask) return 0;
-        if(!strcmp(key,"optional")) register_optional(h->n,mask);
-        else optional_result=mask;
+        if(!strcmp(key,"optional")) register_optional(h->n,h->scanned);
+        else optional_result=h->scanned;
         uses_nodes=uses_text=1;
-        return 1;
-    } else if(!strcmp(key,"collection") || !strcmp(key,"return_collection")) {
-        int kind=collection_type_kind(h->type);
-        if(scan_collection_type()!=kind) return 0;
-        if(!strcmp(key,"collection")) register_collection(h->n,kind);
-        else { collection_result=kind; uses_nodes=uses_text=1; }
-        return 1;
+    } else if(!strcmp(key,"collection")) register_collection(h->n,h->scanned);
+    else if(!strcmp(key,"return_collection")) {
+        collection_result=h->scanned;
+        uses_nodes=uses_text=1;
     } else if(!strcmp(key,"return_bool")) {
         expect("bool"); seed_returns_bool=1; append(&seed_bool_functions,sig->function);
     } else if(!strcmp(key,"return_none")) { expect("none"); none_result=1; }
@@ -303,10 +304,12 @@ static int scalar_header(FunctionHeader *h) {
 }
 /* 混合形參由來源增長，段末不消耗下一個逗號。 */
 static int mixed_header(FunctionHeader *h) {
+    int result=function_header_phase(h,5);
+    if(result) return result;
     do {
         if(h->index>SIZE_MAX-2048) abort();
         h->limit=h->index+2048;
-        int result=function_header_phase(h,3);
+        result=function_header_phase(h,3);
         if(result) return result;
         if(h->index!=h->limit && at(",")) abort();
     } while(at(","));
@@ -330,9 +333,12 @@ static int64_t signature_output_host(void *context,const char *op,const char *ke
     if(!strcmp(op,"output_fact")) {
         if(!strcmp(key,"phase")) return f->phase;
         if(!strcmp(key,"prototype")) return f->prototype;
-        if(!strcmp(key,"return_node")) return sig->scalar && (collection_result || optional_result);
+        if(!strcmp(key,"scalar")) return sig->scalar;
+        if(!strcmp(key,"return_collection")) return collection_result;
+        if(!strcmp(key,"return_optional")) return optional_result;
         if(!strcmp(key,"return_text")) return text_result;
-        if(!strcmp(key,"node")) return node_signature_type(f->type);
+        if(!strcmp(key,"collection")) return collection_type_kind(f->type);
+        if(!strcmp(key,"optional")) return optional_signature_mask(f->type);
         if(!strcmp(key,"text")) return is(f->type,"str");
         if(!strcmp(key,"bool")) return is(f->type,"bool");
         abort();
@@ -367,6 +373,12 @@ static int64_t signature_output_host(void *context,const char *op,const char *ke
     else if(!strcmp(key,"advance")) ++f->slot;
     else abort();
     return 0;
+}
+/* 預掃描、呼叫與原型共用形參分類，不假造簽章也不產生文字。 */
+static int node_signature_type(Span t) {
+    SignatureOutput frame={.phase=4,.type=t};
+    SeedMachine machine={.context=&frame,.host=signature_output_host};
+    return (int)voiles_signature_output_entry(&machine);
 }
 static void signature_output_phase(SignatureOutput *f,int phase) {
     f->phase=phase;
@@ -483,6 +495,19 @@ static void scalar_declaration(SeedSignature *sig,int asynchronous,const char *f
 }
 
 static void multi_signature(Span n,Span parameter,Span type) {
+#ifdef VOILES_FUNCTION_HEADERS
+    /* 不讓查詢端看見只有部分形參的簽章。 */
+    SeedSignature draft={.function=n};
+    FunctionHeader frame={.sig=&draft,.n=parameter,.type=type};
+    seed_returns_bool=0;
+    int result=mixed_header(&frame);
+    if(result==-8) error("重複形參");
+    if(result==-9) error("不支援的多參數型別");
+    if(result==-10) error("多參數目前需要 int 或 str");
+    if(result) abort();
+    store_signature(draft);
+    SeedSignature *sig=&signatures[signature_count-1];
+#else
     if(type.n && !is(type,"str")) error("多參數目前需要 int 或 str");
     SeedSignature *next=realloc(signatures,(signature_count+1)*sizeof *next);
     if(!next) error("記憶體不足");
@@ -493,13 +518,6 @@ static void multi_signature(Span n,Span parameter,Span type) {
     append(&sig->names,parameter);
     append(&sig->types,type);
     append(&locals,parameter);
-#ifdef VOILES_FUNCTION_HEADERS
-    seed_returns_bool=0;
-    FunctionHeader frame={.sig=sig};
-    int result=mixed_header(&frame);
-    if(result==-8) error("重複形參");
-    if(result==-9) error("不支援的多參數型別");
-#else
     while(take(",")) {
         Span arg=name();
         if(contains(&locals,arg)) error("重複形參");
@@ -536,6 +554,65 @@ static void multi_signature(Span n,Span parameter,Span type) {
 #endif
 }
 
+/* 每次呼叫持有各自的參數表，求值仍保持來源順序。 */
+typedef struct {
+    const SeedSignature *signature;
+    unsigned char *given;
+    int named;
+} ArgumentOrder;
+
+#ifdef VOILES_SIGNATURES
+#include "seed_runtime.h"
+extern int64_t voiles_signatures_entry(SeedMachine *);
+/* 試讀只寫這一筆暫存，通過順序與重複檢查後才更新呼叫狀態。 */
+typedef struct {
+    ArgumentOrder *order;
+    const char *saved;
+    Span label;
+    size_t slot;
+} ArgumentProbe;
+static int64_t argument_fact(void *context,const char *op,const char *key) {
+    ArgumentProbe *q=context;
+    ArgumentOrder *order=q->order;
+    if(!strcmp(op,"at")) return at(key);
+    if(!strcmp(op,"scan_take")) return take(key);
+    if(strcmp(op,"signature_fact")) abort();
+    if(!strcmp(key,"argument")) return order ? 1 : 2;
+    if(!strcmp(key,"word")) {
+        q->label=peek_word();
+        if(!q->label.n) return 0;
+        cursor=q->label.p+q->label.n;
+        return 1;
+    }
+    if(!strcmp(key,"restore")) { cursor=q->saved; return 0; }
+    if(!order) abort();
+    if(!strcmp(key,"resolve")) {
+        q->slot=first_name_index(&order->signature->names,q->label);
+        return q->slot!=SIZE_MAX;
+    }
+    if(!strcmp(key,"after_named")) return order->named;
+    if(q->slot>=order->signature->names.count) abort();
+    if(!strcmp(key,"given")) return order->given[q->slot];
+    if(!strcmp(key,"accept_named")) order->named=1;
+    else if(strcmp(key,"accept")) abort();
+    order->given[q->slot]=1;
+    return 0;
+}
+static int argument_probe(ArgumentProbe *q) {
+    SeedMachine machine={.context=q,.host=argument_fact};
+    return (int)voiles_signatures_entry(&machine);
+}
+static Span argument_label(void) {
+    ArgumentProbe q={.saved=cursor};
+    return argument_probe(&q) ? q.label : (Span){0};
+}
+static int resolve_argument(ArgumentOrder *order,size_t *slot) {
+    ArgumentProbe q={.order=order,.saved=cursor,.slot=*slot};
+    int result=argument_probe(&q);
+    if(!result) *slot=q.slot;
+    return result;
+}
+#else
 static Span argument_label(void) {
     const char *saved=cursor;
     Span n=peek_word();
@@ -547,56 +624,27 @@ static Span argument_label(void) {
     return (Span){0};
 }
 
-/* 每次呼叫持有各自的參數表，求值仍保持來源順序。 */
-typedef struct {
-    const SeedSignature *signature;
-    unsigned char *given;
-    size_t slot;
-    int named, labeled;
-} ArgumentOrder;
-
-#ifdef VOILES_SIGNATURES
-#include "seed_runtime.h"
-extern int64_t voiles_signatures_entry(SeedMachine *);
-static int64_t argument_fact(void *context,const char *op,const char *key) {
-    ArgumentOrder *order=context;
-    if(strcmp(op,"signature_fact")) abort();
-    if(!strcmp(key,"argument")) return 1;
-    if(!strcmp(key,"labeled")) return order->labeled;
-    if(!strcmp(key,"after_named")) return order->named;
-    if(!strcmp(key,"found")) return order->slot<order->signature->names.count;
-    if(order->slot>=order->signature->names.count) abort();
-    if(!strcmp(key,"given")) return order->given[order->slot];
-    abort();
+static int resolve_argument(ArgumentOrder *order,size_t *slot) {
+    Span label=argument_label();
+    const Names *names=&order->signature->names;
+    size_t target=label.n ? first_name_index(names,label) : *slot;
+    if(target>=names->count) return 1;
+    if(!label.n && order->named) return 2;
+    if(order->given[target]) return 3;
+    order->named |= label.n!=0;
+    order->given[target]=1;
+    *slot=target;
+    return 0;
 }
 #endif
 
 static size_t argument_slot(ArgumentOrder *order,size_t position) {
-    Span label=argument_label();
-    const Names *names=&order->signature->names;
-    order->labeled=label.n!=0;
-    order->slot=position;
-    if(order->labeled) {
-        size_t slot=first_name_index(names,label);
-        /* 保留既有未命中哨兵，具名順序及重複檢查不受搜尋介面影響。 */
-        order->slot=slot==SIZE_MAX ? names->count : slot;
-    }
-#ifdef VOILES_SIGNATURES
-    SeedMachine machine={.context=order,.host=argument_fact};
-    int64_t failure=voiles_signatures_entry(&machine);
-#else
-    int failure=0;
-    if(order->slot==names->count) failure=1;
-    else if(!order->labeled && order->named) failure=2;
-    else if(order->given[order->slot]) failure=3;
-#endif
+    int failure=resolve_argument(order,&position);
     if(failure==1) error("未知具名引數");
     if(failure==2) error("具名引數之後需要參數名稱");
     if(failure==3) error("重複具名引數");
-    if(failure || order->slot>=names->count) abort();
-    order->named |= order->labeled;
-    order->given[order->slot]=1;
-    return order->slot;
+    if(failure || position>=order->signature->names.count) abort();
+    return position;
 }
 
 typedef struct {

@@ -11,7 +11,6 @@ static Names record_bindings, binding_types;
 static Names parameter_types, argument_types, factories, factory_types;
 static SeedRecord *returned_record;
 static int uses_text;
-static void default_value(Span type);
 static void record_method(SeedRecord *record);
 static inline int at(const char *token);
 static unsigned nesting;
@@ -70,6 +69,7 @@ static SeedRecord *allocate_record(Span n) {
     return r;
 }
 #ifndef VOILES_RECORD_FIELDS
+static void default_value(Span type);
 static void seed_record(void) {
     if(rust) error("結構種子目前只支援 C 輸出");
     expect("struct"); Span n=name();

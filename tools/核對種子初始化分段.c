@@ -701,6 +701,59 @@ static void check_signature_order(void) {
     puts("簽章驗證次序、空表及模組跨段通過");
 }
 
+/* 沒有單一等號時，呼叫端須能從略過空白及註解之前重新解析原式。 */
+static void check_argument_labels(void) {
+    const char *saved_source=source,*saved_cursor=cursor;
+    const char *plain[]={"", "  ", " 42", " x", " x==1", " x # 註解\r\n ==1",
+                         "x!=1", "x.move()", "x(1)", " \"x=1\"", "# x=\r\n+1"};
+    assert(!tokens);
+    for(size_t i=0;i<sizeof plain/sizeof *plain;i++) {
+        source=cursor=plain[i];
+        assert(!argument_label().n && cursor==source);
+    }
+    char *input=malloc(LARGE+64);
+    assert(input);
+    memset(input,' ',LARGE);
+    strcpy(input+LARGE,"item # 註解\r\n ==42");
+    source=cursor=input;
+    assert(!argument_label().n && cursor==source);
+    strcpy(input+LARGE,"item # 註解\r\n =42");
+    Span label=argument_label();
+    assert(label.p==input+LARGE && is(label,"item") && !strcmp(cursor,"42"));
+    free(input);
+    /* 等號各占一個精簡記號。倒退後再次查詢不得命中後方的記號。 */
+    source=cursor=" x ==1";
+    read_tokens("2 1 2\n5 3 4\n5 4 5\n3 5 6\n9 6 6\n");
+    assert(!argument_label().n && cursor==source);
+    assert(is(name(),"x") && take("==") && !strcmp(cursor,"1"));
+    free(tokens); tokens=NULL; token_count=0;
+    source=saved_source; cursor=saved_cursor;
+}
+
+static void check_argument_orders(void) {
+    const char *saved_source=source,*saved_cursor=cursor;
+    Span names[]={{"a",1},{"b",1},{"c",1}};
+    SeedSignature sig={.names={.items=names,.count=3,.capacity=3}};
+    const char *args[]={"a=42"," b # 註解\r\n=42","c=42","z=42"," a==42","42"};
+    for(size_t pos=0;pos<3;pos++) for(int named=0;named<2;named++)
+    for(unsigned mask=0;mask<8;mask++) for(size_t i=0;i<sizeof args/sizeof *args;i++) {
+        unsigned char given[3];
+        for(size_t k=0;k<3;k++) given[k]=(mask>>k)&1;
+        ArgumentOrder order={.signature=&sig,.given=given,.named=named};
+        source=cursor=args[i];
+        size_t slot=pos, target=i<3 ? i : pos;
+        int expected=i==3 ? 1 : i>=4 && named ? 2 : given[target] ? 3 : 0;
+        assert(resolve_argument(&order,&slot)==expected);
+        assert(slot==(expected ? pos : target));
+        assert(order.named==(named || (!expected && i<3)));
+        assert(i<4 ? !strcmp(cursor,"42") : cursor==source);
+        for(size_t k=0;k<3;k++)
+            assert(given[k]==(((mask>>k)&1) || (!expected && k==target)));
+    }
+    source=saved_source; cursor=saved_cursor;
+    puts("具名引數、等號回退及 288 組提交狀態通過");
+}
+
 /* 驗證真實具名解析與槽位提交；每次呼叫保有獨立 given 表。 */
 static void check_argument_mapping(void) {
     SeedSignature sig={.names={.items=entries,.count=LARGE,.capacity=LARGE}};
@@ -766,6 +819,95 @@ static void check_membership_and_partials(void) {
     partials=NULL;
     partial_count=0;
     assert(!pending_fields(shorter));
+}
+
+/* 同時核對簽章分類、來源型別重讀、持有者身分及不含布林的槽位。 */
+static void check_node_header(const char *type,const char *spelling,int mask,int kind) {
+    Span node={type,strlen(type)};
+    Span names[]={{"ok",2},{"x",1},{"n",1}};
+    Span types[]={{"bool",4},node,{"int",3}};
+    SeedSignature sig={.function={"f",1},.scalar=1,.result=node,
+        .names={.items=names,.count=3,.capacity=3},.types={.items=types,.count=3,.capacity=3}};
+    char input[256];
+    int length=snprintf(input,sizeof input,"(ok:bool,x:%s,n:int,)->\r\n%s",spelling,spelling);
+    assert(length>0 && (size_t)length<sizeof input);
+    assert(node_signature_type(node)==1 && !locals.count && !bool_consts.count);
+    out=tmpfile();
+    assert(out);
+    uses_nodes=uses_text=0;
+    source=cursor=input;
+    scalar_declaration(&sig,0,input);
+    assert(!*cursor && optional_result==mask && collection_result==kind);
+    assert(bool_consts.count==1 && is(bool_consts.items[0],"ok"));
+    assert(locals.count==2 && is(locals.items[0],"x") && is(locals.items[1],"n"));
+    assert(optional_mask(locals.items[0])==mask && declared_collection(locals.items[0])==kind);
+    assert(uses_nodes && uses_text);
+    const char expected[]="static Node *v_f(SeedMachine *s, unsigned depth, int64_t b_ok, "
+        "Node *argument_0, int64_t local_1) {\nseed_enter(s, depth);\nAUTO_NODE local_0=argument_0;\n";
+    rewind(out);
+    char code[sizeof expected];
+    assert(fread(code,1,sizeof code,out)==sizeof expected-1 && !memcmp(code,expected,sizeof expected-1));
+    assert(!ferror(out) && !fclose(out));
+    locals.count=bool_consts.count=collection_bindings.count=0;
+    optional_ints.count=optional_integer_values.count=optional_boolean_values.count=0;
+    optional_strings.count=optional_decimals.count=0;
+    optional_result=collection_result=uses_nodes=uses_text=0;
+    source=cursor="";
+}
+
+static void check_node_headers(void) {
+    const char *saved_source=source,*saved_cursor=cursor;
+    int saved_nodes=uses_nodes,saved_text=uses_text;
+    FILE *saved_out=out;
+    assert(!records && !record_count && !optional_result && !collection_result);
+    assert(!node_signature_type((Span){"int",3}) && !node_signature_type((Span){"str",3}));
+    for(int mask=1;mask<=8;mask++) {
+        if(optional_types[mask]) check_node_header(optional_types[mask],
+            mask==3 ? "Optional[bool, int]" : optional_types[mask],mask,0);
+    }
+    for(int k=1;k<RECORD_LIST_BASE;k++) check_node_header(collection_types[k],collection_types[k],0,k);
+    SeedRecord types[]={{.name={"Point",5}},{.name={"Color",5}}};
+    records=types; record_count=2;
+    check_node_header("Point","list[Point]",0,RECORD_LIST_BASE);
+    check_node_header("Color","list[Color]",0,RECORD_LIST_BASE+1);
+    records=NULL; record_count=0;
+    release_names(&locals); release_names(&bool_consts); release_names(&collection_bindings);
+    free(collection_kinds); collection_kinds=NULL;
+    release_names(&optional_ints); release_names(&optional_integer_values);
+    release_names(&optional_boolean_values); release_names(&optional_strings); release_names(&optional_decimals);
+    out=saved_out; source=saved_source; cursor=saved_cursor;
+    uses_nodes=saved_nodes; uses_text=saved_text;
+    puts("33 種資源形參與返回簽章重讀、槽位及初始化產碼通過");
+}
+
+static void unchanged_header(void) {
+    assert(!optional_ints.count && !collection_bindings.count && !locals.count);
+    assert(!uses_nodes && !uses_text && !ftell(out));
+#ifdef VOILES_FUNCTION_HEADERS
+    assert(!optional_result && !collection_result);
+#endif
+}
+
+/* 刻意讓預掃描簽章與來源相異，驗證同類異型也不得登錄或輸出。 */
+static int reject_header(const char *kind) {
+    Span x={"x",1}, opt={"Optional[int]",13}, list={"list[int]",9};
+    SeedSignature sig={.function={"f",1},.scalar=1,.result={"int",3}};
+    if(!strcmp(kind,"header-opt")) source="(x:\r\nOptional[bool])->int";
+    else if(!strcmp(kind,"header-prefix")) source="(x:\r\nlist[int])->int";
+    else if(!strcmp(kind,"header-list")) source="(x:\r\nlist[bool])->int";
+    else if(!strcmp(kind,"header-ret-opt")) source="()->\r\nOptional[int,bool]";
+    else if(!strcmp(kind,"header-ret-list")) source="()->\r\ndict{str,int}";
+    else if(!strcmp(kind,"header-incomplete")) source="()->\r\nlist[int";
+    else return 2;
+    if(source[1]=='x') {
+        append(&sig.names,x);
+        append(&sig.types,!strcmp(kind,"header-list") ? list : opt);
+    } else sig.result=!strcmp(kind,"header-ret-opt") ? opt : list;
+    cursor=source;
+    out=tmpfile();
+    assert(out && !atexit(unchanged_header));
+    scalar_declaration(&sig,0,source);
+    return 99;
 }
 
 /* 使用真實初代解析及後代產碼，對照跨 2048 形參邊界的完整 C 文字。 */
@@ -874,6 +1016,29 @@ static int reject_call_argument(const char *kind) {
     out=tmpfile();
     assert(out);
     multi_call(&sig);
+    return 99;
+}
+
+static void unpublished_header(void) {
+    assert(!ftell(out));
+#ifdef VOILES_FUNCTION_HEADERS
+    assert(!signature_count && !signatures);
+#endif
+}
+
+static int reject_mixed_header(const char *kind) {
+    Span first={0};
+    if(!strcmp(kind,"mixed-record")) {
+        first=(Span){"Point",5};
+        source=",n:int)->int";
+    } else if(!strcmp(kind,"mixed-repeat")) source=",n:int,\r\nx:str)->int";
+    else if(!strcmp(kind,"mixed-type")) source=",n:int,\r\ny:bool)->int";
+    else if(!strcmp(kind,"mixed-result")) source=",n:str)->\r\nfloat";
+    else return 2;
+    cursor=source;
+    out=tmpfile();
+    assert(out && !atexit(unpublished_header));
+    multi_signature((Span){"f",1},(Span){"x",1},first);
     return 99;
 }
 
@@ -1837,6 +2002,8 @@ int main(int argc,char **argv) {
         benchmark_membership();
         return 0;
     }
+    if(argc==2 && !strncmp(argv[1],"mixed-",6)) return reject_mixed_header(argv[1]);
+    if(argc==2 && !strncmp(argv[1],"header-",7)) return reject_header(argv[1]);
     if(argc==2 && !strncmp(argv[1],"arg-",4)) return reject_call_argument(argv[1]);
     if(argc==2 && !strncmp(argv[1],"move-",5)) return move_rejection(argv[1]);
     if(argc==2 && !strncmp(argv[1],"type-",5)) return collection_rejection(argv[1]);
@@ -1865,8 +2032,11 @@ int main(int argc,char **argv) {
     check_graph_passes();
     check_signature_passes();
     check_signature_order();
+    check_argument_labels();
+    check_argument_orders();
     check_argument_mapping();
     check_membership_and_partials();
+    check_node_headers();
     check_argument_output();
     check_text_arguments(0);
     check_mixed_header(2049);
