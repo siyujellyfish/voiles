@@ -11,7 +11,8 @@ fn declare_method()->int{
     status = status + host.expect("->")
     if(host.dispatch_take("bool") != 0){status = status + host.dispatch_step("boolean_result")}
     else{status = status + host.expect("int")}
-    status = status + host.expect("{") + host.dispatch_step("header")
+    status = status + host.expect("{") + host.dispatch_write("static int64_t method_") + host.dispatch_step("method_id")
+    status = status + host.dispatch_write("(SeedRecord") + host.dispatch_step("record_id") + host.dispatch_write(" *self")
     if(host.dispatch_fact("argument") != 0){status = status + host.dispatch_write(",int64_t arg")}
     status = status + host.dispatch_write("){ (void)self;\n") + host.dispatch_step("body")
     return status + host.dispatch_write("return value; } }\n") + host.expect("}") + host.dispatch_step("register")
@@ -33,7 +34,8 @@ fn resolve()->int{
 fn invoke()->int{
     var status:int = resolve()
     if(status != 0){return status}
-    status = status + host.dispatch_step("validate") + host.dispatch_step("call")
+    status = status + host.dispatch_step("validate") + host.dispatch_write("SEED_CHECK(method_")
+    status = status + host.dispatch_step("method_id") + host.dispatch_write("(&local_") + host.dispatch_step("local_id")
     if(host.dispatch_fact("argument") != 0){
         status = status + host.dispatch_write(",")
         if(host.dispatch_fact("bool") != 0){
@@ -60,6 +62,11 @@ fn probe()->int{
     return status + host.dispatch_step("slot") + host.dispatch_fact("matches")
 }
 
+fn field_access()->int{
+    var status:int = host.dispatch_write("local_") + host.dispatch_step("local_id")
+    return status + host.dispatch_write(".f") + host.dispatch_step("field_id")
+}
+
 fn main()->int{
     if(host.dispatch_fact("declare") != 0){return declare_method()}
     if(host.dispatch_fact("probe") != 0){return probe()}
@@ -72,12 +79,12 @@ fn main()->int{
     if(host.at("(") != 0){return status + invoke()}
     status = status + host.dispatch_step("slot")
     if(integer != 0 and host.dispatch_fact("string") != 0){
-        status = status + host.dispatch_step("byte") + host.dispatch_step("index")
+        status = status + host.dispatch_write("byte_at(") + field_access() + host.dispatch_write(",") + host.dispatch_step("index")
         return status + host.dispatch_write(",") + host.dispatch_step("index") + host.dispatch_write(",SEED_SITE)")
     }
     if(host.dispatch_fact("matches") == 0){
         if(integer != 0){return -5}
         return -6
     }
-    return status + host.dispatch_step("read")
+    return status + field_access()
 }

@@ -54,6 +54,74 @@ typedef struct {
     int boolean;
 } MethodBody;
 
+#ifdef VOILES_METHOD_BODY
+#include "seed_runtime.h"
+extern int64_t voiles_method_body_entry(SeedMachine *);
+typedef struct {
+    MethodBody *body;
+    size_t slot;
+    int resume;
+} BodyFrame;
+
+static int64_t body_host(void *context,const char *op,const char *key) {
+    BodyFrame *f=context;
+    MethodBody *b=f->body;
+    Method *m=b->method;
+    SeedRecord *r=b->record;
+    if(!strcmp(op,"at")) return at(key);
+    if(!strcmp(op,"expect")) { expect(key); return 0; }
+    if(!strcmp(op,"c_part")) { fputs(key,out); return 0; }
+    if(strcmp(op,"body_action")) abort();
+    if(!strcmp(key,"resume")) return f->resume;
+    if(!strcmp(key,"site")) statement_site();
+    else if(!strcmp(key,"space")) space();
+    else if(!strcmp(key,"lookup")) f->slot=field_index(r,name());
+    else if(!strcmp(key,"constant")) return contains(&r->constants,r->fields.items[f->slot]);
+    else if(!strcmp(key,"bool") || !strcmp(key,"int")) return is(r->types.items[f->slot],key);
+    else if(!strcmp(key,"target")) b->target=f->slot;
+    else if(!strcmp(key,"slot")) fprintf(out,"%zu",f->slot);
+    else if(!strcmp(key,"write_slot")) {
+        m->writes=1;
+        fprintf(out,"%zu",b->target);
+    } else if(!strcmp(key,"result_bool")) return m->boolean;
+    else if(!strcmp(key,"digit")) return digit(*cursor);
+    else if(!strcmp(key,"literal_bool")) emit_bool_value();
+    else if(!strcmp(key,"literal_int")) integer_literal();
+    else if(!strcmp(key,"parameter")) return m->parameter.n!=0;
+    else if(!strcmp(key,"matches")) return same(name(),m->parameter);
+    else if(!strcmp(key,"arg_bool")) return is(m->type,"bool");
+    else if(!strcmp(key,"arg_int")) return is(m->type,"int");
+    else abort();
+    return 0;
+}
+
+static void parse_method_body(MethodBody *b) {
+    BodyFrame frame={.body=b};
+    for(;;) {
+        const char *start=cursor;
+        SeedMachine machine={.context=&frame,.host=body_host};
+        int64_t result=voiles_method_body_entry(&machine);
+        switch(result) {
+            case 0: return;
+            case 1: case 2: case 3:
+                if(cursor<=start) abort();
+                frame.resume=(int)result-1;
+                break;
+            case -1: error("不可修改常數欄位"); break;
+            case -2: error("方法欄位型別不支援"); break;
+            case -3: error("方法欄位型別不符"); break;
+            case -4:
+                if(program_diagnostics && !single_source_io) {
+                    cursor=method_site;
+                    error("靜態錯誤: 方法簽章重複，或方法本體的型別與簽章不符");
+                }
+                error("方法引數型別不符");
+                break;
+            default: abort();
+        }
+    }
+}
+#else
 static int body_action(MethodBody *b,const char *key) {
     SeedRecord *r=b->record;
     Method *m=b->method;
@@ -104,19 +172,6 @@ static int body_action(MethodBody *b,const char *key) {
     return 0;
 }
 
-#ifdef VOILES_METHOD_BODY
-#include "seed_runtime.h"
-extern int64_t voiles_method_body_entry(SeedMachine *);
-static int64_t body_host(void *context,const char *op,const char *key) {
-    if(!strcmp(op,"at")) return at(key);
-    if(!strcmp(op,"body_action")) return body_action(context,key);
-    abort();
-}
-static void parse_method_body(MethodBody *b) {
-    SeedMachine machine={.context=b,.host=body_host};
-    if(voiles_method_body_entry(&machine)) abort();
-}
-#else
 static void method_operand(MethodBody *b) {
     if(at("self")) body_action(b,"field");
     else if(b->boolean && (at("true") || at("false"))) body_action(b,"literal_bool");

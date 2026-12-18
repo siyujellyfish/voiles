@@ -47,35 +47,28 @@ static int64_t instance_host(void *context,const char *op,const char *key) {
     } else if(!strcmp(key,"rewind")) {
         cursor=f->after_init;
         f->constructor=NULL;
-    } else if(!strcmp(key,"cleanup"))
-        fprintf(out,"__attribute__((cleanup(drop_%zu))) ",(size_t)(f->type-records));
-    else if(!strcmp(key,"declare"))
-        fprintf(out,"SeedRecord%zu local_%zu={0};\n",(size_t)(f->type-records),f->id);
+    } else if(!strcmp(key,"record_id")) fprintf(out,"%zu",(size_t)(f->type-records));
+    else if(!strcmp(key,"local_id")) fprintf(out,"%zu",f->id);
+    else if(!strcmp(key,"list_id")) fprintf(out,"%zu",f->list_id);
+    else if(!strcmp(key,"field_id")) fprintf(out,"%zu",f->field++);
     else if(!strcmp(key,"arguments")) member_arguments(f->type,f->id,&f->supplied,f->list);
     else if(!strcmp(key,"mutable_constructor") || !strcmp(key,"constant_constructor") || !strcmp(key,"validate_item")) {
         check_record((RecordQuery){.op=CONSTRUCT_RECORD,.type=f->type,.id=f->id,
             .mutable=!strcmp(key,"mutable_constructor"),.element=f->list,
             .supplied=&f->supplied,.pending=f->list?NULL:&f->pending});
     } else if(!strcmp(key,"track")) track_partial(f->name,f->pending);
-    else if(!strcmp(key,"factory")) {
-        fprintf(out,"local_%zu=SEED_CHECK(v_",f->id);
-        write_span(f->init);
-        fputs("(s,depth+1));\n",out);
-    } else if(!strcmp(key,"lookup")) f->from=local_index(f->init);
+    else if(!strcmp(key,"factory")) write_span(f->init);
+    else if(!strcmp(key,"lookup")) f->from=local_index(f->init);
     else if(!strcmp(key,"live")) require_live_record(locals.items[f->from]);
     else if(!strcmp(key,"complete")) require_complete(locals.items[f->from]);
-    else if(!strcmp(key,"assign")) fprintf(out,"local_%zu=",f->id);
     else if(!strcmp(key,"move")) emit_record_move(f->from,f->type);
-    else if(!strcmp(key,"copy")) fprintf(out,"local_%zu",f->from);
+    else if(!strcmp(key,"copy")) fprintf(out,"%zu",f->from);
     else if(!strcmp(key,"mutable")) append(&mutable_slots,f->name);
     else if(!strcmp(key,"local")) append(&locals,f->name);
     else if(!strcmp(key,"bind")) {
         append(&record_bindings,f->name);
         append(&binding_types,f->type->name);
-    } else if(!strcmp(key,"BOOLEAN") || !strcmp(key,"DECIMAL") || !strcmp(key,"INTEGER")) {
-        fprintf(out,"add_item(item,NULL,node(%s,local_%zu.f%zu,SEED_SITE),SEED_SITE);\n",key,f->id,f->field++);
-    } else if(!strcmp(key,"append"))
-        fprintf(out,"add_item(local_%zu,NULL,move_node(&item),SEED_SITE); }\n",f->list_id);
+    }
     else abort();
     return 0;
 }

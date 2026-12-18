@@ -197,7 +197,7 @@ fn ready()->bool{return self.ok}
         code, out, err = actual
         if (actual != reference or code != int(not valid) or bool(out) != valid
                 or bool(err) == valid or reason not in err):
-            raise AssertionError((source, reference[0], reference[2], code, err))
+            raise AssertionError((source[:500], len(source), reference[0], reference[2], code, err))
         if compact and lexer:
             rows = path.with_suffix('.tokens')
             with rows.open('w', encoding='utf-8') as stream:
@@ -205,7 +205,7 @@ fn ready()->bool{return self.ok}
             for binary in (seed, rebuilt):
                 packed = result(binary, 'emit-c', '--tokens', rows)
                 if packed != actual:
-                    raise AssertionError((source, binary, '精簡記號', packed[0], packed[2], code, err))
+                    raise AssertionError((source[:500], len(source), binary, '精簡記號', packed[0], packed[2], code, err))
         if valid and execute:
             executed = result(rebuilt, 'run')
             if executed != (0, '42\n', ''):
@@ -234,6 +234,67 @@ fn ready()->bool{return self.ok}
         'var n:int=0\nfor i in 0..2{n=n+21}\nreturn n',
     ]:
         probe(body, public=True)
+    # 寫入位置和右側最後讀到的欄位可以不同，換段也要保留兩者。
+    def method_source(body, header='fn step(k:int)->int'):
+        return ('struct Meter{\r\nvar n:int=0\r\nvar base:int=40\r\nvar ok:bool=false\r\n'
+                'const lock:int=1\r\nvar label:str="x"\r\nvar rate:float=1.0\r\n'
+                + header + '{' + body + '}\r\n}')
+
+    meter = 'var m:Meter=Meter()\n'
+    step = meter + 'return m.step(2)'
+    for public in (False, True):
+        probe(step, prefix=method_source('self.n=self.base + k\r\nself.ok=true\r\nreturn self.n'), public=public)
+        probe(meter + 'if(m.step(true)){return 42}else{return 0}',
+              prefix=method_source('self.ok=k\r\nreturn self.ok', 'fn step(k:bool)->bool'), public=public)
+        probe(step, prefix=method_source('return 50 - 10 + # 註解\r\n k'), public=public)
+        for body, message in [
+            ('self.lock=1\nreturn k', '不可修改常數欄位'),
+            ('self.label=k\nreturn k', '方法欄位型別不支援'),
+            ('self.rate=k\nreturn k', '方法欄位型別不支援'),
+            ('self.ok=self.base\nreturn k', '方法欄位型別不符'),
+            ('return self.ok', '方法欄位型別不符'),
+            ('return self.base + other', '方法引數型別不符'),
+            ('self.ok=k\nreturn k', '方法引數型別不符'),
+        ]:
+            probe(step, False, prefix=method_source(body), public=public,
+                  reason='' if public else message)
+        probe(meter + 'return m.step()', False, prefix=method_source('return missing', 'fn step()->int'),
+              public=public, reason='' if public else '方法引數型別不符')
+        probe(step.replace('var m', 'const m'), False, public=public,
+              prefix=method_source('self.n=k\nreturn self.n'))
+    for count in (2047, 2048, 2049):
+        terms = 'self.base' + '+0' * (count - 1)
+        probe(step, prefix=method_source('self.n=' + terms + '+k\nreturn self.n'), execute=False)
+        probe(step, prefix=method_source('return ' + terms + '+k'), execute=False)
+        probe(step, prefix=method_source('self.ok=false\n' * count + 'return self.base+k'), execute=False)
+    probe(step, False, prefix=method_source('return self.base' + '+0' * 2047 + '+self.ok'),
+          reason='方法欄位型別不符')
+    # 舊版後代在單一方法中耗盡步數。只比較產碼，避免讓系統 cc 編譯巨型 C 檔。
+    probe(step, prefix=method_source('return self.base' + '+0' * 250001 + '+k'), execute=False)
+
+    # 具名建構與稍後寫入使用各自的公開診斷，錯誤位置要回到語句開頭。
+    for kind, good, bad, construction, assignment in [
+        ('int', '1', 'true', '整數', ' int '),
+        ('bool', 'true', '42', '布林', ' bool '),
+        ('str', '"x"', '42', '獨立字串', '獨立字串'),
+        ('float', '1.5', 'true', ' decimal64 ', ' decimal64 '),
+    ]:
+        prefix = f'struct Cell{{var x:{kind}={good}}}'
+        probe(f'var c:Cell=Cell(x={bad})\nreturn 42', False, prefix=prefix, public=True,
+              reason=f':3:1: 靜態錯誤: 需要{construction}建構值')
+        probe(f'var c:Cell=Cell()\r\nc.x={bad}\nreturn 42', False, prefix=prefix, public=True,
+              reason=f':4:1: 靜態錯誤: 需要{assignment}欄位值')
+    row = 'struct Row{var n:int\nvar b:bool=true\nvar d:float=4.2}'
+    for public in (False, True):
+        probe('var a:Row=Row(n=1)\nvar b:Row=a\nb.n=42\nb.d=1.5\nb.b=true\n'
+              'if(b.b){return b.n}else{return 0}', prefix=row, public=public)
+        probe('var a:Row=make()\nreturn a.n', public=public,
+              prefix=row + '\nfn make()->Row{var r:Row=Row(n=42)\nreturn r.move()}')
+        probe('var rows:list[Row]=[]\nrows.append(Row(d=1.5,n=42,b=true))\n'
+              'with rows[0] as r{if(r.b){return r.n}else{return 0}}', prefix=row, public=public)
+        probe('var a:Text=Text()\na.s="*"\nvar b:Text=a.move()\nreturn b.s[0][0]',
+              prefix='struct Text{var s:str="x"}', public=public)
+
     # 字串欄位先保存整段預設值，建構時才重讀。精簡記號不能拆開兩端引號。
     note = 'struct Note{const text:str = # 預設\r\n"*" \nvar n:int=42\nvar b:bool=true\nvar d:float=4.2}'
     make = 'var a:Note=Note()\n'

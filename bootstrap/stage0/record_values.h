@@ -45,6 +45,9 @@ static void complete_field(Names *pending,Span field) {
 static void field_value(SeedRecord *r,size_t id,size_t slot) {
     Span type=r->types.items[slot];
     const char *previous=diagnostic.field_error;
+#ifdef VOILES_RECORD_FIELDS
+    run_member((MemberFrame){.mode=MEMBER_EMIT,.type=type,.id=id,.slot=slot});
+#else
     if(diagnostic.role==VALUE_MEMBER)
         diagnostic.field_error=is(type,"str") ? "靜態錯誤: 需要獨立字串欄位值" :
             is(type,"float") ? "靜態錯誤: 需要 decimal64 欄位值" :
@@ -53,9 +56,6 @@ static void field_value(SeedRecord *r,size_t id,size_t slot) {
         diagnostic.field_error=is(type,"str") ? "靜態錯誤: 需要獨立字串建構值" :
             is(type,"float") ? "靜態錯誤: 需要 decimal64 建構值" :
             is(type,"bool") ? "靜態錯誤: 需要布林建構值" : "靜態錯誤: 需要整數建構值";
-#ifdef VOILES_RECORD_FIELDS
-    run_member((MemberFrame){.mode=MEMBER_EMIT,.type=type,.id=id,.slot=slot});
-#else
     if(is(type,"str")) {
         fprintf(out,"store(&local_%zu.f%zu,",id,slot);
         text_expression(); fputs(");\n",out);

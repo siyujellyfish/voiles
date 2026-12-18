@@ -1986,6 +1986,50 @@ static void benchmark_membership(void) {
         }
     }
 }
+/* 以恰好跨段的符號排列區分區塊深度、最末 except 及預讀游標。 */
+static void check_flow_scans(void) {
+    const char *saved_source=source,*saved_cursor=cursor;
+    DiagnosticSite saved=diagnostic;
+    char input[9000];
+    assert(!tokens && !rust);
+    for(int count=2045;count<=2051;count++) {
+        memset(input,'+',sizeof input);
+        strcpy(input+count,"{{\"}\" # }\r\n} }tail");
+        source=cursor=input;
+        skip_block();
+        assert(!strcmp(cursor,"tail"));
+        const char *tails[]={"if(true){}","var x:bool","const x:Optional[int]","return 42}"};
+        for(size_t i=0;i<sizeof tails/sizeof *tails;i++) {
+            memset(input,'+',sizeof input);
+            input[0]='{';
+            snprintf(input+count,sizeof input-count,"if(true){} var x:bool} %s",tails[i]);
+            cursor=input;
+            diagnostic=(DiagnosticSite){0};
+            inspect_flow_body();
+            assert(cursor==input && diagnostic.control_flow==(i==0));
+            assert(diagnostic.typed_local==(i==1 || i==2));
+        }
+        const char *heads[]={"if {","if {} else {","try {} except E {"};
+        const char *ends[]={"}","return 42}","else {}}","except E {}}"};
+        for(size_t i=0;i<3;i++) for(size_t j=0;j<4;j++) {
+            size_t n=strlen(heads[i]);
+            memcpy(input,heads[i],n);
+            memset(input+n,'+',count);
+            snprintf(input+n+count,sizeof input-n-count,"} %s",ends[j]);
+            cursor=input;
+            int expected=j==1 || (i==2 && j>=2);
+            assert(at_native_statement()==expected && cursor==input);
+        }
+        /* 在 else 之前恰好換段時，不能再從一般語句分派開始。 */
+        memcpy(input,"if {",4);
+        memset(input+4,'+',count);
+        strcpy(input+4+count,"} else {return 42}}");
+        cursor=input;
+        assert(!at_native_statement() && cursor==input);
+    }
+    source=saved_source; cursor=saved_cursor; diagnostic=saved;
+}
+
 int main(int argc,char **argv) {
     file="pending-boundary";
     source=cursor="";
@@ -2029,6 +2073,7 @@ int main(int argc,char **argv) {
     check_call_edges();
     check_alias_prefix();
     check_method_boundaries();
+    check_flow_scans();
     check_graph_passes();
     check_signature_passes();
     check_signature_order();
