@@ -84,7 +84,15 @@ fn scan(data:list[int],lines:bool,stream:bool)->list[Token]{
                 next = -1
                 if(i < size){ with data[i] as look{ next = look } }
             }
-        } else if(letter(b)){
+        } else if(b >= 48 and b <= 57){
+            # 數字及標點密集的輸入不必為每個位元組呼叫分類函式。
+            kind = 3
+            while(next >= 48 and next <= 57){
+                i = i + 1
+                next = -1
+                if(i < size){ with data[i] as look{ next = look } }
+            }
+        } else if(b >= 65 and b <= 122 and letter(b)){
             var key:int = b - 96
             while(letter(next) or digit(next)){
                 if(key > 0 and i - start < 8 and next >= 97 and next <= 122){
@@ -95,13 +103,6 @@ fn scan(data:list[int],lines:bool,stream:bool)->list[Token]{
                 if(i < size){ with data[i] as look{ next = look } }
             }
             if(key > 0 and keyword(key)){ kind = 1 } else { kind = 2 }
-        } else if(digit(b)){
-            kind = 3
-            while(digit(next)){
-                i = i + 1
-                next = -1
-                if(i < size){ with data[i] as look{ next = look } }
-            }
         } else if(b == 34){
             var multiline:bool = false
             if(next == 34 and i + 1 < size){

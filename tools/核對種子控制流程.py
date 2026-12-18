@@ -205,7 +205,7 @@ fn ready()->bool{return self.ok}
             for binary in (seed, rebuilt):
                 packed = result(binary, 'emit-c', '--tokens', rows)
                 if packed != actual:
-                    raise AssertionError((source, binary, '精簡記號', packed[0], packed[2], code, err))
+                    raise AssertionError((source[:500], len(source), binary, '精簡記號', packed[0], packed[2], code, err))
         if valid and execute:
             executed = result(rebuilt, 'run')
             if executed != (0, '42\n', ''):
@@ -270,7 +270,7 @@ fn ready()->bool{return self.ok}
     probe(step, False, prefix=method_source('return self.base' + '+0' * 2047 + '+self.ok'),
           reason='方法欄位型別不符')
     # 舊版後代在單一方法中耗盡步數。只比較產碼，避免讓系統 cc 編譯巨型 C 檔。
-    probe(step, prefix=method_source('return self.base' + '+0' * 250001 + '+k'), compact=False, execute=False)
+    probe(step, prefix=method_source('return self.base' + '+0' * 250001 + '+k'), execute=False)
 
     # 具名建構與稍後寫入使用各自的公開診斷，錯誤位置要回到語句開頭。
     for kind, good, bad, construction, assignment in [
