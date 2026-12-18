@@ -357,6 +357,126 @@ static void check_optional_masks(void) {
     puts("Optional 讀取與回傳遮罩、匯入限制及移交狀態通過");
 }
 
+/* 比對讀取、寫入、一般移交及多參數實參的優先序。拒絕時不得提前消耗後綴。 */
+static void check_collection_moves(void) {
+    const char *saved_source=source,*saved_cursor=cursor;
+    int saved_nodes=uses_nodes,saved_text=uses_text;
+    assert(!locals.count && !collection_bindings.count && !node_changes.count);
+    assert(!mutable_slots.count && !selections.count && !borrowed_nodes.count && !collection_move_floor);
+    Span n=entries[0];
+    append(&locals,n);
+    register_collection(n,1);
+    const int modes[]={READ_COLLECTION,WRITE_COLLECTION,MOVE_COLLECTION,COLLECTION_ARGUMENT};
+    for(size_t i=0;i<sizeof modes/sizeof *modes;i++) {
+        int mode=modes[i];
+        for(unsigned flags=0;flags<128;flags++) {
+            int present=!!(flags&1), moved=!!(flags&2), writable=!!(flags&16);
+            collection_bindings.count=present;
+            node_changes.count=selections.count=borrowed_nodes.count=mutable_slots.count=0;
+            if(moved) record_node_state(n,1);
+            if(flags&4) append(&selections,n);
+            if(flags&8) append(&borrowed_nodes,n);
+            if(writable) append(&mutable_slots,n);
+            collection_move_floor=!!(flags&32);
+            int target=flags&64 ? BOOL_LIST : 1;
+            int expected=0;
+            if(!present || moved) expected=1;
+            else if(mode!=READ_COLLECTION && (flags&12)) expected=2;
+            else if(mode==WRITE_COLLECTION && !writable) expected=3;
+            else if(mode==MOVE_COLLECTION || mode==COLLECTION_ARGUMENT) {
+                if(collection_move_floor) expected=4;
+                else if(target!=1) expected=5;
+            }
+            source=cursor=" # 註解\r\n .move ( )!";
+            assert(collection_access_result(0,mode,target)==expected);
+            int changed=!expected && (mode==MOVE_COLLECTION || mode==COLLECTION_ARGUMENT);
+            assert(node_changes.count==(size_t)(moved+changed));
+            assert(node_moved(n)==(moved || changed));
+            assert(changed ? !strcmp(cursor,"!") : cursor==source);
+            if(changed) {
+                assert(collection_access_result(0,mode,target)==1);
+                assert(node_changes.count==1 && !strcmp(cursor,"!"));
+            }
+        }
+    }
+    collection_move_floor=node_changes.count=0;
+    release_names(&locals); release_names(&collection_bindings);
+    release_names(&mutable_slots); release_names(&selections); release_names(&borrowed_nodes);
+    free(collection_kinds); collection_kinds=NULL;
+    free(node_changes.items); node_changes.items=NULL; node_changes.capacity=0;
+    uses_nodes=saved_nodes; uses_text=saved_text;
+    source=saved_source; cursor=saved_cursor;
+    puts("容器存取、移交順序及失敗狀態 512 組通過");
+}
+
+static void check_collection_sites(void) {
+    const int uses[]={READ_COLLECTION,WRITE_COLLECTION,MOVE_COLLECTION,COLLECTION_ARGUMENT,OPTIONAL_DIAGNOSTIC};
+    int saved_program=program_diagnostics,saved_single=single_source_io;
+    const char *saved_return=return_site,*saved_last=last_emitted_site;
+    const char *input="return x";
+    for(size_t i=0;i<sizeof uses/sizeof *uses;i++) {
+        int use=uses[i];
+        for(int result=1;result<=5;result++) {
+            for(unsigned flags=0;flags<32;flags++) {
+                program_diagnostics=!!(flags&1); single_source_io=!!(flags&2);
+                return_site=flags&4 ? input : NULL;
+                last_emitted_site=flags&8 ? return_site : input+7;
+                int declaration=!!(flags&16), expected=0;
+                if((flags&3)==1) {
+                    if(use==OPTIONAL_DIAGNOSTIC) expected=declaration ? 3 : 0;
+                    else if(result==1 || (use==COLLECTION_ARGUMENT && result==5))
+                        expected=(flags&12)==12;
+                    else if(use==WRITE_COLLECTION && (result==2 || result==3)) expected=2;
+                    else if(declaration && (result==2 || result==4)) expected=3;
+                }
+                assert(collection_error_site((CollectionError){result,use,declaration})==expected);
+            }
+        }
+    }
+    program_diagnostics=saved_program; single_source_io=saved_single;
+    return_site=saved_return; last_emitted_site=saved_last;
+    /* 未登錄、全部內建型別與兩個不同的結構清單編號。 */
+    for(int result=0;result<=RECORD_LIST_BASE+1;result++)
+        for(int kind=1;kind<=RECORD_LIST_BASE+1;kind++)
+            for(int flags=0;flags<4;flags++)
+                assert(collection_call_allowed(result,kind,flags&1,!!(flags&2))==
+                       (result==kind && flags!=1));
+    puts("容器診斷位置 800 組與函式回傳型別 3248 組通過");
+}
+
+static void unchanged_move(void) {
+    assert(!node_changes.count);
+}
+
+static int move_rejection(const char *kind) {
+    source="return\r\n  x.move()";
+    int mode=MOVE_COLLECTION,target=1;
+    const char *declaration=NULL;
+    program_diagnostics=1;
+    if(!strcmp(kind,"move-end")) source="return\r\n  x.move(";
+    else if(!strcmp(kind,"move-name")) source="return\r\n  x.copy()";
+    else if(!strcmp(kind,"move-open")) source="return\r\n  x.move!";
+    else if(!strcmp(kind,"move-dot")) source="return\r\n  x!";
+    else if(!strcmp(kind,"move-arg")) { mode=COLLECTION_ARGUMENT; source="return\r\n  x)"; }
+    else if(!strcmp(kind,"move-kind")) target=BOOL_LIST;
+    else if(!strcmp(kind,"move-return")) {
+        mode=COLLECTION_ARGUMENT; target=BOOL_LIST;
+        last_emitted_site=return_site=source;
+    } else if(!strcmp(kind,"move-floor")) {
+        declaration=source; collection_move_floor=1; target=BOOL_LIST;
+    } else if(!strcmp(kind,"move-write")) mode=WRITE_COLLECTION;
+    else if(!strcmp(kind,"move-borrow")) { declaration=source; collection_move_floor=1; }
+    else if(strcmp(kind,"move-optional")) return 2;
+    cursor=source+10;
+    Span n=name();
+    append(&locals,n); register_collection(n,1);
+    if(!strcmp(kind,"move-borrow")) append(&borrowed_nodes,n);
+    assert(!atexit(unchanged_move));
+    if(!strcmp(kind,"move-optional")) candidate_diagnostic(5,source);
+    (void)checked_collection_slot(n,mode,target,declaration);
+    return 99;
+}
+
 static int collection_rejection(const char *kind) {
     SeedRecord types[]={{.name={"Point",5}},{.name={"Text",4},.owns_text=1}};
     records=types; record_count=2;
@@ -1657,6 +1777,7 @@ int main(int argc,char **argv) {
         benchmark_membership();
         return 0;
     }
+    if(argc==2 && !strncmp(argv[1],"move-",5)) return move_rejection(argv[1]);
     if(argc==2 && !strncmp(argv[1],"type-",5)) return collection_rejection(argv[1]);
     if(argc==2 && !strncmp(argv[1],"site-",5)) return diagnostic_rejection(argv[1]);
     if(argc==2 && !strncmp(argv[1],"quote-",6)) return quote_rejection(argv[1]);
@@ -1675,6 +1796,8 @@ int main(int argc,char **argv) {
     check_collection_probes();
     check_signature_probes();
     check_optional_masks();
+    check_collection_moves();
+    check_collection_sites();
     check_call_edges();
     check_alias_prefix();
     check_method_boundaries();

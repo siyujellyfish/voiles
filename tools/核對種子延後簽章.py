@@ -109,6 +109,19 @@ with tempfile.TemporaryDirectory() as directory:
         for lines in ((fn, main), (main, fn)):
             verify_signature(lines, valid)
 
+    # 具名呼叫按來源順序讀取，後續實參不可再讀取或移交同一個容器。
+    fn = 'fn f(a:list[int],b:list[int],n:int)->int{return len(a)+len(b)+n}'
+    for args, valid in [
+        ('n=len(xs)+38,b=ys.move(),a=xs.move()', True),
+        ('xs.move(),ys.move(),len(xs)+38', False),
+        ('b=xs.move(),n=39,a=xs.move()', False),
+        ('xs.move(),ys.move(,39', False),
+        ('xs.move(),ys.copy(),39', False),
+    ]:
+        main = 'fn main()->int{\nvar xs:list[int]=[1]\nvar ys:list[int]=[2,3]\nreturn f(' + args + ')\n}'
+        for lines in ((fn, main), (main, fn)):
+            verify_signature(lines, valid)
+
     # 字串與整數混合的多參數函式沿用獨立路徑，必須先宣告。
     for params, expr, args, valid in [
         ('a:str,b:int', 'b', '"a",42', True),

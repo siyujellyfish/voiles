@@ -638,15 +638,7 @@ static int call_step(CallArguments *f,const char *key) {
     } else if(!strcmp(key,"collection")) {
         int kind=collection_type_kind(sig->types.items[slot]);
         Span n=name();
-        size_t id=collection_slot(n,2);
-        if(collection_kind(n)!=kind || !at(".")) {
-            reject_collection_return();
-            error("容器實參型別不符");
-        }
-        expect("."); expect("move"); expect("("); expect(")");
-#ifndef VOILES_BORROWS
-        record_node_state(locals.items[id],1);
-#endif
+        size_t id=checked_collection_slot(n,COLLECTION_ARGUMENT,kind,NULL);
         /* 先核對並求完全部引數，再真正移交所有權。 */
         fprintf(out,"Node **arg_%zu=&local_%zu;\n",slot,id);
     } else if(!strcmp(key,"float")) {
@@ -761,6 +753,38 @@ static int at_collection_call(void) {
     cursor=saved;
     return found;
 }
+#ifdef VOILES_BORROWS
+/* 呼叫結果尚無區域槽位，只提供簽章與模組事實。 */
+typedef struct { int mode,result,target,imported,qualified; } NodeCall;
+static int64_t node_call_fact(void *context,const char *op,const char *fact) {
+    const NodeCall *q=context;
+    if(strcmp(op,"collection_fact")) abort();
+    if(!strcmp(fact,"access")) return q->mode;
+    if(!strcmp(fact,"actual")) return q->result;
+    if(!strcmp(fact,"target")) return q->target;
+    if(!strcmp(fact,"imported")) return q->imported;
+    if(!strcmp(fact,"qualified")) return q->qualified;
+    abort();
+}
+static int node_call_allowed(NodeCall q) {
+    SeedMachine machine={.context=&q,.host=node_call_fact};
+    return voiles_collection_entry(&machine)==0;
+}
+#endif
+static int collection_call_allowed(int result,int kind,int imported,int qualified) {
+#ifdef VOILES_BORROWS
+    return node_call_allowed((NodeCall){CALL_COLLECTION,result,kind,imported,qualified});
+#else
+    return result && result==kind && (!imported || qualified);
+#endif
+}
+static int optional_call_allowed(int result,int mask,int imported) {
+#ifdef VOILES_BORROWS
+    return node_call_allowed((NodeCall){CALL_OPTIONAL,result,mask,imported,0});
+#else
+    return result && !(result&~mask) && !imported;
+#endif
+}
 static void collection_call(int kind) {
     Span target=name();
     int qualified=qualified_module.n && same(target,qualified_module) && take(".");
@@ -770,7 +794,8 @@ static void collection_call(int kind) {
         if(target.p[0]=='_' || i==SIZE_MAX) error("未知或私有清單函式");
     }
     SeedSignature *sig=signature_of(target);
-    if(!sig || collection_type_kind(sig->result)!=kind || (imported_count && !qualified))
+    int result=sig?collection_type_kind(sig->result):0;
+    if(!collection_call_allowed(result,kind,imported_count!=0,qualified))
         error("需要同型容器結果函式");
     expect("(");
     fputs("SEED_CHECK(",out);
@@ -783,28 +808,6 @@ static int at_optional_call(void) {
     Span n=peek_word();
     SeedSignature *sig=signature_of(n);
     return sig && optional_signature_mask(sig->result) && at_collection_call();
-}
-#ifdef VOILES_BORROWS
-/* 呼叫結果尚無區域槽位，只提供簽章與模組事實。 */
-typedef struct { int result,target,imported; } OptionalCall;
-static int64_t optional_call_fact(void *context,const char *op,const char *fact) {
-    OptionalCall *q=context;
-    if(strcmp(op,"collection_fact")) abort();
-    if(!strcmp(fact,"access")) return CALL_OPTIONAL;
-    if(!strcmp(fact,"actual")) return q->result;
-    if(!strcmp(fact,"target")) return q->target;
-    if(!strcmp(fact,"imported")) return q->imported;
-    abort();
-}
-#endif
-static int optional_call_allowed(int result,int mask,int imported) {
-#ifdef VOILES_BORROWS
-    OptionalCall q={result,mask,imported};
-    SeedMachine machine={.context=&q,.host=optional_call_fact};
-    return voiles_collection_entry(&machine)==0;
-#else
-    return result && !(result&~mask) && !imported;
-#endif
 }
 static void optional_call(int mask) {
     Span target=name();
