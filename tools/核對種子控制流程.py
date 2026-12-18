@@ -211,6 +211,36 @@ fn ready()->bool{return self.ok}
             if executed != (0, '42\n', ''):
                 raise AssertionError((source, executed))
 
+    # 移交後重綁、借用者的索引替換及參數消耗須在兩代保留相同順序。
+    owner = 'var s:str="甲"\n'
+    shared = owner + 'const a:str=s.borrow()\n'
+    identity = 'fn identity(value:str)->str{return value.move()}'
+    pair = 'fn pick(first:str,last:str)->str{return last.move()}'
+    job = 'async fn job()->int{return 42}'
+    for public in (False, True):
+        for body, prefix in [
+            (owner + 'var old:str=s.move()\ns="*"\nreturn s[0][0]', ''),
+            (owner + 'var edit:str=s.borrow()\nvar rhs:str="*"\nedit[0]=rhs\nreturn s[0][0]', ''),
+            (owner + 'var rhs:str="*"\nconst a:str=rhs.borrow()\ns[0]=a\nreturn s[0][0]', ''),
+            (shared + 'var other:str="*"\nconst b:str=other.borrow()\ns="!"\nreturn b[0][0]', ''),
+            (shared + 'const n:int=a[0][0]\nreturn await job()', job),
+            ('var s:str="*"\ns=identity(value=s.move())\nreturn s[0][0]', identity),
+            (owner + 'var t:str="*"\ns=pick(s.move(),t.move())\nreturn s[0][0]', pair),
+        ]:
+            probe(body, public=public, prefix=prefix)
+        for body, prefix in [
+            (shared + 's[0]="*"\nreturn a[0][0]', ''),
+            (shared + 'var t:str=s.move()\ns="*"\nreturn a[0][0]', ''),
+            (shared + 'var t:str=a.move()\nreturn 42', ''),
+            (shared + 'const n:int=await job()\nreturn a[0][0]', job),
+            (shared + 'const b:str=a.borrow()\nreturn 42', ''),
+            (owner + 'var t:str=s.move()\nt[0]=s\nreturn 42', ''),
+            (owner + 'var n:int=42\ns[0]=n\nreturn 42', ''),
+            (owner + 'var t:str=identity(s)\nreturn 42', identity),
+            (owner + 'var t:str=pick(s,s)\nreturn 42', pair),
+        ]:
+            probe(body, False, public=public, prefix=prefix)
+
     for body in [
         'if(false){return 1}\nreturn 42',
         'var n:int=0\nif(false){n=1}else if(true){n=42}else{n=3}\nreturn n',

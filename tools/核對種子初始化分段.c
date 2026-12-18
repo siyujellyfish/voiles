@@ -529,6 +529,82 @@ static void check_call_edges(void) {
     memset(&call_checks,0,sizeof call_checks);
     release_names(&functions);
 }
+/* 跨三段保留宣告身分及最後讀取位置。移交只淘汰同一持有者仍在作用域內的借用。 */
+static void check_text_ownership(void) {
+    assert(!locals.count && !aliases.count && !owners.count && !invalid_aliases.count);
+    assert(!parameters.count && !consuming.count && !functions.count && !node_changes.count);
+    FILE *saved=out;
+    size_t moves=restricted_moves, calls_before=parsed_calls;
+    out=tmpfile();
+    assert(out);
+    Span owner={"owner",5}, other={"other",5};
+    char shadow[]="owner";
+    Span hidden={shadow,5};
+    append(&locals,owner);
+    append(&locals,hidden);
+    append(&locals,other);
+    append(&text_locals,owner);
+    append(&text_locals,hidden);
+    append(&text_locals,other);
+    append(&mutable_slots,owner);
+    append(&parameters,owner);
+    append(&functions,entries[1]);
+    fill(&aliases,LARGE);
+    for(size_t i=0;i<LARGE;i++) append(&owners,other);
+    owners.items[0]=owner; /* 此別名已離開作用域。 */
+    owners.items[BOUNDARY-1]=owner;
+    owners.items[BOUNDARY]=hidden;
+    owners.items[LARGE-1]=owner;
+    last_alias_read=calloc(LARGE,sizeof *last_alias_read);
+    assert(last_alias_read);
+    const size_t positions[]={BOUNDARY-1,BOUNDARY,LARGE-1};
+    for(size_t i=0;i<3;i++) {
+        Span alias=entries[positions[i]];
+        append(&locals,alias);
+        append(&text_locals,alias);
+        parsed_calls=11+i;
+        assert(text_id(alias)==(i==1 ? 1 : 0));
+        assert(last_alias_read[positions[i]]==parsed_calls);
+        assert(borrow_source(3+i,0)<0);
+    }
+    assert(text_id(owner)==1 && borrow_source(0,1)==0 && borrow_source(1,1)<0);
+    assert(!visit_borrows(0,SHARED_BORROW) && visit_borrows(0,MUTABLE_BORROW));
+    append(&mutable_slots,entries[LARGE-1]);
+    assert(visit_borrows(0,SHARED_BORROW));
+    transfer_text(0);
+    expect_order(consuming,functions.items,1);
+    assert(restricted_moves==moves+1 && node_moved(owner) && !node_moved(hidden));
+    assert(ftell(out)==(long)strlen("take(&local_0)"));
+    rewind(out);
+    char result[32];
+    assert(fgets(result,sizeof result,out) && !strcmp(result,"take(&local_0)"));
+    Span expired[]={entries[BOUNDARY-1],entries[LARGE-1],entries[BOUNDARY]};
+    expect_order(invalid_aliases,expired,2);
+    assert(!visit_borrows(0,MUTABLE_BORROW) && visit_borrows(1,MUTABLE_BORROW));
+    restore_text(0);
+    restore_text(0);
+    assert(!node_moved(owner) && node_changes.count==2 && restricted_moves==moves+1);
+    invalidate_borrows(0);
+    expect_order(invalid_aliases,expired,2);
+    assert(text_id(entries[BOUNDARY])==1);
+    assert(!visit_borrows(SIZE_MAX,AWAIT_BORROW));
+    expect_order(invalid_aliases,expired,3);
+    assert(invalidations[0].reason==OWNER_EDIT && invalidations[1].reason==OWNER_EDIT);
+    assert(invalidations[2].reason==DIRECT_AWAIT);
+    assert(last_alias_read[BOUNDARY-1]==11 && last_alias_read[BOUNDARY]==13 && last_alias_read[LARGE-1]==13);
+    fclose(out);
+    out=saved;
+    parsed_calls=calls_before;
+    restricted_moves=moves;
+    release_names(&aliases); release_names(&owners); release_names(&invalid_aliases);
+    release_names(&locals); release_names(&text_locals); release_names(&mutable_slots);
+    release_names(&parameters); release_names(&consuming); release_names(&functions);
+    free(node_changes.items); node_changes.items=NULL; node_changes.capacity=node_changes.count=0;
+    free(last_alias_read); last_alias_read=NULL;
+    free(invalidations); invalidations=NULL;
+    puts("跨段字串讀取、同名遮蔽、別名失效、參數移交及重綁通過");
+}
+
 static void check_alias_prefix(void) {
     last_alias_read=calloc(LARGE,sizeof *last_alias_read);
     assert(last_alias_read);
@@ -2072,6 +2148,7 @@ int main(int argc,char **argv) {
     check_collection_sites();
     check_call_edges();
     check_alias_prefix();
+    check_text_ownership();
     check_method_boundaries();
     check_flow_scans();
     check_graph_passes();

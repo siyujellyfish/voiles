@@ -39,7 +39,7 @@ static int string_fact(StringFrame *f,const char *key) {
     if(!strcmp(key,"public")) return public_cli;
     if(!strcmp(key,"mutable")) return f->mutable;
     if(!strcmp(key,"fresh")) return local_allowed(DECLARE_UNIQUE,f->n);
-    if(!strcmp(key,"source")) return text_source(local_index(f->origin),BORROW_SOURCE,f->mutable);
+    if(!strcmp(key,"source")) return borrow_source(local_index(f->origin),f->mutable);
     if(!strcmp(key,"conflict")) return visit_borrows(f->id,f->mutable ? MUTABLE_BORROW : SHARED_BORROW);
     abort();
 }

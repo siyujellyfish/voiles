@@ -1,23 +1,39 @@
 import host
 
+fn transfer()->int{
+    if(host.borrow_fact("alias") != 0 or host.borrow_fact("shared") != 0){return -1}
+    var status:int = 0
+    if(host.borrow_fact("parameter") != 0){status = host.borrow_step("consume")}
+    status = status + host.borrow_step("invalidate") + host.borrow_step("move")
+    return status + host.borrow_write("take(&local_") + host.borrow_step("slot") + host.borrow_write(")")
+}
+
+fn read()->int{
+    if(host.borrow_fact("imported") != 0){return 0}
+    var status:int = host.borrow_step("local")
+    if(host.borrow_fact("text") == 0){
+        if(host.borrow_fact("replace") != 0){return -3}
+        return -4
+    }
+    if(host.borrow_fact("moved") != 0){return -1}
+    if(host.borrow_fact("expired") != 0){return -2}
+    if(host.borrow_fact("alias") != 0){status = status + host.borrow_step("last_read")}
+    return status
+}
+
 fn main()->int{
     const mode:int = host.borrow_fact("mode")
-    if(mode == 4){
-        if(host.borrow_fact("alias") != 0 or host.borrow_fact("shared") != 0){return -1}
-        if(host.borrow_fact("parameter") != 0){return 1}
-        return 0
-    }
+    if(mode == 4){return transfer()}
     if(mode == 5){
         if(host.borrow_fact("alias") != 0){return -1}
         if(host.borrow_fact("exclusive") != 0 and host.borrow_fact("writable") == 0){return -1}
         return 0
     }
-    if(mode == 6){
-        if(host.borrow_fact("moved") != 0){return -1}
-        if(host.borrow_fact("expired") != 0){return -2}
+    if(mode == 6){return read()}
+    if(mode == 7){
+        if(host.borrow_fact("moved") != 0){return host.borrow_step("restore")}
         return 0
     }
-    if(mode == 7){return host.borrow_fact("moved")}
     var affected:int = 0
     while(host.next_alias() != 0){
         if((mode == 3 or host.borrow_fact("same_owner") != 0) and host.borrow_fact("in_scope") != 0 and host.borrow_fact("expired") == 0){
