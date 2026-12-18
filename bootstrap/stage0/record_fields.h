@@ -62,11 +62,11 @@ static int64_t member_host(void *context,const char *op,const char *key) {
     else if(!strcmp(key,"text")) uses_text=m->r->owns_text=1;
     else if(!strcmp(key,"bind_type")) append(&m->r->types,m->type);
     else if(!strcmp(key,"constant")) append(&m->r->constants,m->n);
-    else if(!strcmp(key,"default")) {
-        space();
-        m->value.p=cursor;
-        default_value(m->type);
-    } else if(!strcmp(key,"save")) {
+    else if(!strcmp(key,"default")) { space(); m->value.p=cursor; }
+    else if(!strcmp(key,"default_int")) (void)unsigned_literal();
+    else if(!strcmp(key,"default_float")) (void)decimal_literal_value();
+    else if(!strcmp(key,"default_str")) default_string();
+    else if(!strcmp(key,"save")) {
         m->value.n=(size_t)(cursor-m->value.p);
         append(&m->r->defaults,m->value);
     }

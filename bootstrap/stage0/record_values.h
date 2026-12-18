@@ -3,6 +3,17 @@ static SeedRecord *factory(Span n) {
     return i==SIZE_MAX ? NULL : record_type(factory_types.items[i]);
 }
 
+/* 預讀時共用字串記號邊界，避免將引號拆成獨立記號。
+   內容與跳脫仍在建構時由字串運算式檢查。 */
+static void default_string(void) {
+    StringToken frame=begin_string_token();
+    expect("\"");
+    (void)scan_quoted_body(0);
+    expect("\"");
+    end_string_token(frame);
+}
+
+#ifndef VOILES_RECORD_FIELDS
 static void default_value(Span type) {
     if(is(type,"int")) { (void)unsigned_literal(); return; }
     if(is(type,"bool")) { if(!take("true")) expect("false"); return; }
@@ -10,10 +21,9 @@ static void default_value(Span type) {
         (void)decimal_literal_value();
         return;
     }
-    expect("\"");
-    (void)scan_quoted_body(0);
-    expect("\"");
+    default_string();
 }
+#endif
 
 #include "record_rules.h"
 

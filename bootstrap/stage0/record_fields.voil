@@ -1,5 +1,20 @@
 import host
 
+fn field_default()->int{
+    var status:int = host.member_step("default")
+    if(host.member_type("int") != 0){
+        status = status + host.member_step("default_int")
+        if(host.member_fact("public") != 0 and host.at(".") != 0){return -5}
+    }else if(host.member_type("bool") != 0){
+        if(host.member_take("true") == 0){status = status + host.expect("false")}
+    }else if(host.member_type("float") != 0){
+        status = status + host.member_step("default_float")
+    }else{
+        status = status + host.member_step("default_str")
+    }
+    return status + host.member_step("save")
+}
+
 fn declaration()->int{
     if(host.member_fact("rust") != 0){return -1}
     var status:int = host.expect("struct") + host.member_step("name")
@@ -23,9 +38,8 @@ fn declaration()->int{
             status = status + host.member_step("bind_type")
             if(immutable != 0){status = status + host.member_step("constant")}
             if(host.member_take("=") != 0){
-                status = status + host.member_step("default")
-                if(host.member_fact("public") != 0 and host.member_type("int") != 0 and host.at(".") != 0){return -5}
-                status = status + host.member_step("save")
+                const checked:int = field_default()
+                if(checked != 0){return checked}
             }else{
                 if(immutable != 0){return -6}
                 status = status + host.member_step("empty")
