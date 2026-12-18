@@ -9,32 +9,76 @@ fn index()->int{
         status = status + host.string_step("origin") + host.string_step("initialized")
         if(host.string_fact("text") != 0 or host.string_fact("decimal") != 0 or host.string_fact("optional") != 0){return -1}
         if(host.string_fact("collection") != 0 or host.string_fact("record") != 0){return -1}
-        status = status + host.string_step("local")
+        status = status + host.string_write("local_") + host.string_step("local")
     }
     return status + host.expect("]")
 }
 
+fn escape()->int{
+    const c:int = host.string_fact("peek")
+    var status:int = 0
+    if(c == 110){status = host.string_write("\\012")}
+    else if(c == 114){status = host.string_write("\\015")}
+    else if(c == 116){status = host.string_write("\\011")}
+    else if(c == 48){status = host.string_write("\\000")}
+    else if(c == 92){status = host.string_write("\\134")}
+    else if(c == 34){status = host.string_write("\\042")}
+    else{return -11}
+    return status + host.string_step("skip")
+}
+
+fn flush()->int{
+    if(host.string_fact("count") == 0){return 0}
+    return host.string_write("\",") + host.string_step("length") + host.string_write(",SEED_SITE);\n")
+}
+
+fn emit_byte(c:int)->int{
+    var status:int = 0
+    if(host.string_fact("count") == 0){status = host.string_write("append(&buf,\"")}
+    if(c == 92){
+        status = status + escape()
+        if(status != 0){return status}
+    }else{status = status + host.string_step("byte")}
+    status = status + host.string_step("count")
+    if(host.string_fact("count") == 512){return status + flush()}
+    return status
+}
+
+# 分段只在完整跳脫、配對括號或插值之間。文字批次跨段時保留原有長度。
 fn literal()->int{
-    var status:int = host.expect("\"") + host.string_write("({ Builder buf __attribute__((cleanup(drop_builder)))={0};\n")
+    var status:int = 0
+    if(host.string_fact("resume") == 0){
+        status = host.expect("\"") + host.string_write("({ Builder buf __attribute__((cleanup(drop_builder)))={0};\n")
+    }
     const formatted:int = host.string_fact("formatted")
+    var left:int = 2048
     while(host.string_fact("more") != 0){
+        if(left == 0){return 1}
         const c:int = host.string_step("next")
         if(c == 10 or c == 13){return -2}
         if(formatted != 0 and (c == 123 or c == 125)){
             if(host.string_fact("paired") != 0){
-                status = status + host.string_step("skip") + host.string_step("byte")
+                status = status + host.string_step("skip") + emit_byte(c)
             }else{
                 if(c == 125){return -3}
-                status = status + host.string_step("interpolate")
+                status = status + flush() + host.string_step("interpolate")
             }
-        }else if(c == 92){
-            status = status + host.string_step("escape")
-            status = status + host.string_step("byte")
         }else{
-            status = status + host.string_step("byte")
+            status = status + emit_byte(c)
         }
+        if(status != 0){return status}
+        left = left - 1
     }
-    return status + host.expect("\"") + host.string_write("finish(&buf,SEED_SITE); })")
+    return status + flush() + host.expect("\"") + host.string_write("finish(&buf,SEED_SITE); })")
+}
+
+fn byte_at()->int{
+    var status:int = host.string_write("byte_at(local_") + host.string_step("id") + host.string_write(",")
+    status = status + index()
+    if(status != 0){return status}
+    status = status + host.string_write(",") + index()
+    if(status != 0){return status}
+    return status + host.string_write(",SEED_SITE)")
 }
 
 fn expression()->int{
@@ -54,11 +98,14 @@ fn expression()->int{
         return status + host.expect("move") + host.expect("(") + host.expect(")") + host.string_step("move")
     }
     status = status + host.string_write("({ int64_t pos=") + host.string_step("index")
-    if(host.string_take("=") == 0){return status + host.string_step("grapheme")}
+    if(host.string_take("=") == 0){
+        return status + host.string_write("; grapheme(local_") + host.string_step("id") + host.string_write(",pos,SEED_SITE); })")
+    }
     if(host.string_fact("writable") == 0){return -6}
     if(host.string_fact("owner") != 0){status = status + host.string_step("invalidate")}
     status = status + host.string_write("; AUTO_TEXT replacement=") + host.string_step("expression")
-    return status + host.string_step("replace")
+    status = status + host.string_write("; replace_text(&local_") + host.string_step("id")
+    return status + host.string_write(",pos,replacement,SEED_SITE); })")
 }
 
 fn alias()->int{
@@ -67,6 +114,15 @@ fn alias()->int{
     if(host.string_fact("source") < 0){return -7}
     if(host.string_fact("conflict") != 0){return -8}
     return status + host.string_step("alias") + host.string_write("NULL")
+}
+
+# 只做語法試讀。移交、索引及一般函式都要從原來的名稱起點讀取。
+fn borrowing()->int{
+    var found:int = 0
+    if(host.string_step("probe") != 0){
+        if(host.string_take(".") != 0 and host.at("borrow") != 0){found = 1}
+    }
+    return found + host.string_step("rewind")
 }
 
 fn initializer()->int{
@@ -78,7 +134,8 @@ fn initializer()->int{
         }
         if(host.string_take("read_utf8") != 0){
             var read_status:int = host.expect("(") + host.string_step("origin") + host.string_step("resolve")
-            return read_status + host.expect(")") + host.string_step("read")
+            read_status = read_status + host.expect(")") + host.string_write("read_text(local_")
+            return read_status + host.string_step("id") + host.string_write(",SEED_SITE)")
         }
     }
     if(host.at("\"") != 0){return host.string_step("literal")}
@@ -89,7 +146,7 @@ fn initializer()->int{
         if(host.string_fact("mutable") != 0){return -9}
         return host.expect("t") + host.string_step("formatted")
     }
-    if(host.string_fact("borrow") != 0){return alias()}
+    if(borrowing() != 0){return alias()}
     return host.string_step("expression")
 }
 
@@ -101,13 +158,15 @@ fn binding()->int{
     if(host.string_fact("fresh") == 0){return -10}
     status = status + host.expect(":") + host.expect("str") + host.expect("=")
     if(host.string_fact("mutable") != 0){status = status + host.string_step("writable")}
-    status = status + host.string_step("declare") + initializer()
+    status = status + host.string_write("AUTO_TEXT local_") + host.string_step("declare")
+    status = status + host.string_write("=") + initializer()
     if(status != 0){return status}
     return host.string_write(";\n") + host.string_step("bind")
 }
 
 fn main()->int{
     if(host.string_fact("index") != 0){return index()}
+    if(host.string_fact("byte_slot") != 0){return byte_at()}
     if(host.string_fact("literal") != 0){return literal()}
     if(host.string_fact("binding") != 0){return binding()}
     return expression()

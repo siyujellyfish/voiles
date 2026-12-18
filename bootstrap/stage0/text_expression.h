@@ -1,11 +1,13 @@
 #include "seed_runtime.h"
 extern int64_t voiles_text_expression_entry(SeedMachine *);
-typedef enum { STRING_INDEX, STRING_LITERAL, STRING_EXPRESSION, STRING_BINDING } StringMode;
+typedef enum { STRING_INDEX, STRING_BYTE, STRING_LITERAL, STRING_EXPRESSION, STRING_BINDING } StringMode;
 typedef struct {
     StringMode mode;
     Span n, origin;
+    const char *saved;
     size_t id;
-    int mutable, formatted;
+    int mutable, formatted, resume;
+    unsigned count;
     unsigned char byte;
 } StringFrame;
 static void text_expression(void);
@@ -13,9 +15,13 @@ static void text_literal(int formatted);
 
 static int string_fact(StringFrame *f,const char *key) {
     if(!strcmp(key,"index")) return f->mode==STRING_INDEX;
+    if(!strcmp(key,"byte_slot")) return f->mode==STRING_BYTE;
     if(!strcmp(key,"literal")) return f->mode==STRING_LITERAL;
     if(!strcmp(key,"binding")) return f->mode==STRING_BINDING;
     if(!strcmp(key,"formatted")) return f->formatted;
+    if(!strcmp(key,"peek")) return (unsigned char)*cursor;
+    if(!strcmp(key,"resume")) return f->resume;
+    if(!strcmp(key,"count")) return (int)f->count;
     if(!strcmp(key,"more")) return *cursor && *cursor!='"';
     if(!strcmp(key,"paired")) return (unsigned char)*cursor==f->byte;
     if(!strcmp(key,"digit")) { space(); return digit(*cursor); }
@@ -33,7 +39,6 @@ static int string_fact(StringFrame *f,const char *key) {
     if(!strcmp(key,"public")) return public_cli;
     if(!strcmp(key,"mutable")) return f->mutable;
     if(!strcmp(key,"fresh")) return local_allowed(DECLARE_UNIQUE,f->n);
-    if(!strcmp(key,"borrow")) return at_borrow();
     if(!strcmp(key,"source")) return text_source(local_index(f->origin),BORROW_SOURCE,f->mutable);
     if(!strcmp(key,"conflict")) return visit_borrows(f->id,f->mutable ? MUTABLE_BORROW : SHARED_BORROW);
     abort();
@@ -48,14 +53,26 @@ static int64_t string_host(void *context,const char *op,const char *key) {
     if(!strcmp(op,"string_write")) { fputs(key,out); return 0; }
     if(strcmp(op,"string_step")) abort();
     if(!strcmp(key,"next")) return f->byte=(unsigned char)*cursor++;
-    if(!strcmp(key,"escape")) f->byte=read_escape();
+    if(!strcmp(key,"probe")) {
+        f->saved=cursor;
+        Span word=peek_word();
+        if(!word.n) return 0;
+        cursor=word.p+word.n;
+        return 1;
+    }
+    if(!strcmp(key,"rewind")) cursor=f->saved;
     else if(!strcmp(key,"skip")) ++cursor;
-    else if(!strcmp(key,"byte")) fprintf(out,"append(&buf,\"\\%03o\",1,SEED_SITE);\n",f->byte);
+    else if(!strcmp(key,"byte")) fprintf(out,"\\%03o",(unsigned)f->byte);
+    else if(!strcmp(key,"count")) ++f->count;
+    else if(!strcmp(key,"length")) {
+        fprintf(out,"%u",f->count);
+        f->count=0;
+    }
     else if(!strcmp(key,"interpolate")) interpolation();
     else if(!strcmp(key,"origin")) f->origin=name();
     else if(!strcmp(key,"initialized")) require_initialized(f->origin);
     else if(!strcmp(key,"integer")) integer_literal();
-    else if(!strcmp(key,"local")) fprintf(out,"local_%zu",local_index(f->origin));
+    else if(!strcmp(key,"local")) fprintf(out,"%zu",local_index(f->origin));
     else if(!strcmp(key,"standard")) emit_standard(name());
     else if(!strcmp(key,"literal")) text_literal(0);
     else if(!strcmp(key,"formatted")) text_literal(1);
@@ -63,25 +80,31 @@ static int64_t string_host(void *context,const char *op,const char *key) {
     else if(!strcmp(key,"resolve")) f->id=text_id(f->origin);
     else if(!strcmp(key,"move")) transfer_text(local_index(f->origin));
     else if(!strcmp(key,"index")) text_index();
-    else if(!strcmp(key,"grapheme")) fprintf(out,"; grapheme(local_%zu,pos,SEED_SITE); })",f->id);
+    else if(!strcmp(key,"id")) fprintf(out,"%zu",f->id);
     else if(!strcmp(key,"invalidate")) invalidate_borrows(f->id);
     else if(!strcmp(key,"expression")) text_expression();
-    else if(!strcmp(key,"replace")) fprintf(out,"; replace_text(&local_%zu,pos,replacement,SEED_SITE); })",f->id);
-    else if(!strcmp(key,"read")) fprintf(out,"read_text(local_%zu,SEED_SITE)",f->id);
     else if(!strcmp(key,"alias")) register_text_alias(f->n,f->id);
     else if(!strcmp(key,"mutable")) f->mutable=1;
     else if(!strcmp(key,"name")) f->n=name();
     else if(!strcmp(key,"writable")) append(&mutable_slots,f->n);
-    else if(!strcmp(key,"declare")) { uses_text=1; fprintf(out,"AUTO_TEXT local_%zu=",locals.count); }
+    else if(!strcmp(key,"declare")) { uses_text=1; fprintf(out,"%zu",locals.count); }
     else if(!strcmp(key,"bind")) { append(&locals,f->n); append(&text_locals,f->n); }
     else abort();
     return 0;
 }
 
 static void run_string(StringFrame frame) {
-    SeedMachine machine={.context=&frame,.host=string_host};
-    switch(voiles_text_expression_entry(&machine)) {
-        case 0: return;
+    int64_t result;
+    for(;;) {
+        const char *start=cursor;
+        SeedMachine machine={.context=&frame,.host=string_host};
+        result=voiles_text_expression_entry(&machine);
+        if(result!=1) break;
+        if(frame.mode!=STRING_LITERAL || cursor<=start) abort();
+        frame.resume=1;
+    }
+    switch(result) {
+        case 0: if(frame.count) abort(); return;
         case -1: error("索引需要 int"); break;
         case -2: error("字串不可跨行"); break;
         case -3: value_failure("未配對的右大括號"); break;
@@ -92,10 +115,14 @@ static void run_string(StringFrame frame) {
         case -8: text_conflict(); break;
         case -9: value_failure("模板結果需要 const"); break;
         case -10: error("重複區域名稱"); break;
+        case -11: error("不支援的字串跳脫"); break;
         default: abort();
     }
 }
 static void text_index(void) { run_string((StringFrame){.mode=STRING_INDEX}); }
+static void text_byte_slot(size_t id) {
+    run_string((StringFrame){.mode=STRING_BYTE,.id=id});
+}
 static void text_expression(void) {
     ++result_depth;
     run_string((StringFrame){.mode=STRING_EXPRESSION});

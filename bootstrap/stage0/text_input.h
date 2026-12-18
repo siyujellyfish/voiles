@@ -179,6 +179,7 @@ static size_t text_id(Span n) {
 
 #ifdef VOILES_TEXT_EXPRESSION
 static void text_index(void);
+static void text_byte_slot(size_t id);
 #else
 static void text_index(void) {
     expect("[");
@@ -195,7 +196,6 @@ static void text_index(void) {
     expect("]");
 }
 
-#endif
 static void text_byte_slot(size_t id) {
     fprintf(out,"byte_at(local_%zu,",id);
     text_index();
@@ -204,6 +204,7 @@ static void text_byte_slot(size_t id) {
     fputs(",SEED_SITE)",out);
 }
 
+#endif
 static void text_byte(Span n) { text_byte_slot(text_id(n)); }
 
 static int at_text_binding(void) {
@@ -212,6 +213,48 @@ static int at_text_binding(void) {
 
 static void native_sum(unsigned depth);
 
+#ifdef VOILES_INTERPOLATION
+#include "seed_runtime.h"
+extern int64_t voiles_interpolation_entry(SeedMachine *);
+typedef struct { size_t slot; const char *digits; } FormatFrame;
+static int64_t format_host(void *context,const char *op,const char *arg) {
+    FormatFrame *f=context;
+    if(!strcmp(op,"format_kind")) {
+        if(!strcmp(arg,"text")) return text_name(peek_word());
+        if(!strcmp(arg,"boolean")) return bool_name(peek_word());
+        if(!strcmp(arg,"decimal")) return decimal_operand();
+        abort();
+    }
+    if(!strcmp(op,"format_take")) return take(arg);
+    if(!strcmp(op,"format_digit")) return digit(*cursor) ? *cursor++-'0' : -1;
+    if(!strcmp(op,"expect")) { expect(arg); return 0; }
+    if(!strcmp(op,"c_part")) { fputs(arg,out); return 0; }
+    if(strcmp(op,"format_value")) abort();
+    if(!strcmp(arg,"text")) f->slot=text_id(name());
+    else if(!strcmp(arg,"slot")) fprintf(out,"%zu",f->slot);
+    else if(!strcmp(arg,"boolean")) emit_bool_value();
+    else if(!strcmp(arg,"decimal")) decimal_expression();
+    else if(!strcmp(arg,"integer")) native_sum(0);
+    else if(!strcmp(arg,"zeros")) skip_precision_zeros();
+    else if(!strcmp(arg,"mark")) f->digits=cursor-1;
+    else if(!strcmp(arg,"digits")) {
+        if(!f->digits || cursor<=f->digits || cursor-f->digits>2) abort();
+        write_span((Span){f->digits,(size_t)(cursor-f->digits)});
+    } else abort();
+    return 0;
+}
+
+static void interpolation(void) {
+    FormatFrame frame={0};
+    SeedMachine machine={.context=&frame,.host=format_host};
+    switch(voiles_interpolation_entry(&machine)) {
+        case 0: expect("}"); return;
+        case -2: error("缺少小數位數"); break;
+        case -3: error("小數位數超出範圍"); break;
+        default: abort();
+    }
+}
+#else
 enum FormatKind { FORMAT_TEXT, FORMAT_BOOLEAN, FORMAT_DECIMAL, FORMAT_INTEGER };
 
 static void format_value(enum FormatKind kind) {
@@ -230,48 +273,8 @@ static void format_value(enum FormatKind kind) {
     }
 }
 
-#ifdef VOILES_INTERPOLATION
-#include "seed_runtime.h"
-extern int64_t voiles_interpolation_entry(SeedMachine *);
-static int64_t format_host(void *context,const char *op,const char *arg) {
-    enum FormatKind *kind=context;
-    if(!strcmp(op,"format_kind")) {
-        if(!strcmp(arg,"text")) return text_name(peek_word());
-        if(!strcmp(arg,"boolean")) return bool_name(peek_word());
-        if(!strcmp(arg,"decimal")) return decimal_operand();
-        abort();
-    }
-    if(!strcmp(op,"format_value")) {
-        if(!strcmp(arg,"text")) *kind=FORMAT_TEXT;
-        else if(!strcmp(arg,"boolean")) *kind=FORMAT_BOOLEAN;
-        else if(!strcmp(arg,"decimal")) *kind=FORMAT_DECIMAL;
-        else if(!strcmp(arg,"integer")) *kind=FORMAT_INTEGER;
-        else abort();
-        format_value(*kind);
-        return 0;
-    }
-    if(!strcmp(op,"format_take")) return take(arg);
-    if(!strcmp(op,"expect")) {
-        expect(arg);
-        /* 精度的前導零保留最後一位，避免長串零耗盡迴圈預算。 */
-        if(!strcmp(arg,".")) skip_precision_zeros();
-        return 0;
-    }
-    if(!strcmp(op,"format_digit")) {
-        return digit(*cursor) ? *cursor++-'0' : -1;
-    }
-    abort();
-}
-#endif
-
 static void interpolation(void) {
     enum FormatKind kind=FORMAT_INTEGER;
-#ifdef VOILES_INTERPOLATION
-    SeedMachine machine={.context=&kind,.host=format_host};
-    int spec=(int)voiles_interpolation_entry(&machine);
-    if(spec==-2) error("缺少小數位數");
-    if(spec==-3) error("小數位數超出範圍");
-#else
     Span n=peek_word();
     if(text_name(n)) kind=FORMAT_TEXT;
     else if(bool_name(n)) kind=FORMAT_BOOLEAN;
@@ -296,12 +299,14 @@ static void interpolation(void) {
         spec=take("x");
         if(!spec) expect("d");
     }
-#endif
     if(kind==FORMAT_DECIMAL) fprintf(out,",%d,SEED_SITE);\n",spec);
     if(kind==FORMAT_INTEGER) fprintf(out,"format_int(&buf,operand_0,%d,SEED_SITE); }\n",spec);
     expect("}");
 }
 
+#endif
+
+#ifndef VOILES_TEXT_EXPRESSION
 static int at_borrow(void) {
     const char *saved=cursor;
     Span n=peek_word();
@@ -320,6 +325,8 @@ static unsigned char read_escape(void) {
     ++cursor;
     return c;
 }
+
+#endif
 
 static void text_conflict(void) {
     if(program_diagnostics && !single_source_io && last_emitted_site) {
@@ -367,18 +374,30 @@ static void text_literal(int formatted) {
 #else
     expect("\"");
     fputs("({ Builder buf __attribute__((cleanup(drop_builder)))={0};\n",out);
+    unsigned count=0;
     while(*cursor && *cursor!='"') {
         unsigned char c=(unsigned char)*cursor++;
         if(c=='\n' || c=='\r') error("字串不可跨行");
         if(formatted && (c=='{' || c=='}')) {
             if(*cursor==c) ++cursor;
-            else if(c=='{') { interpolation(); continue; }
+            else if(c=='{') {
+                if(count) fprintf(out,"\",%u,SEED_SITE);\n",count);
+                count=0;
+                interpolation();
+                continue;
+            }
             else value_failure("未配對的右大括號");
         } else if(c=='\\') {
             c=read_escape();
         }
-        fprintf(out,"append(&buf,\"\\%03o\",1,SEED_SITE);\n",c);
+        if(!count) fputs("append(&buf,\"",out);
+        fprintf(out,"\\%03o",(unsigned)c);
+        if(++count==512) {
+            fprintf(out,"\",%u,SEED_SITE);\n",count);
+            count=0;
+        }
     }
+    if(count) fprintf(out,"\",%u,SEED_SITE);\n",count);
     expect("\"");
 #endif
     end_string_token(frame);
