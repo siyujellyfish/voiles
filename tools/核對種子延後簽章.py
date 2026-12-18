@@ -136,6 +136,29 @@ with tempfile.TemporaryDirectory() as directory:
         for lines, accepted in [((fn, main), valid), ((main, fn), False)]:
             verify_signature(lines, accepted)
 
+    # 借用以持有者為準，獨立呼叫之間不得共用暫存。比較實際 C 或完整診斷。
+    pair = 'fn f(a:str,b:str)->int{return 42}'
+    prefix = 'fn main()->int{\nvar x:str="*"\nvar y:str="*"\n'
+    for args, valid in [
+        ('x,x', True), ('b=y,a=x.move()', True), ('b=y.move(),a=x', True),
+        ('b=x,a=x.move()', False), ('a=x.move(),b=x', False),
+        ('x,x[0]', False), ('x,y[0]', True), ('x,x[0]="*"', False),
+        ('b=x,a=alias.move()', False), ('alias,x.move()', False),
+        ('x.move(),alias', False), ('x,alias', True), ('x # 註解\r\n, y', True),
+    ]:
+        alias = 'const alias:str=x.borrow()\n' if 'alias' in args else ''
+        verify_signature((pair, prefix + alias + 'return f(' + args + ')\n}'), valid)
+    verify_signature((pair, prefix + 'var n:int=f(x,y)\nreturn f(x.move(),y.move())\n}'), True)
+    consumer = 'fn f(a:str,b:int)->int{var z:str=a.move()\nreturn b}'
+    for arg, valid in [('x', False), ('x.move()', True), ('"*"', True)]:
+        verify_signature((consumer, prefix + 'return f(' + arg + ',42)\n}'), valid)
+
+    for mask in ('int', 'bool', 'int,bool', 'str', 'float'):
+        fn = 'fn f(a:Optional[' + mask + '],b:int)->int{return b}'
+        for arg in ('true', 'false'):
+            main = 'fn main()->int{\nreturn f(b=42,a=' + arg + ')\n}'
+            verify_signature((fn, main), mask in ('bool', 'int,bool'))
+
     # 先掃描所有簽章再解析函式體。略過完整註解、字串、巢狀區塊及非函式宣告。
     for function in [
         'fn f(n:int)->int{if(true){return n}else{return 0}}',

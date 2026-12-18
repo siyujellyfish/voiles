@@ -604,6 +604,10 @@ typedef struct {
     Names borrowed;
     size_t index, slot, limit;
     int phase;
+#ifdef VOILES_CALL_ARGUMENTS
+    const char *text_start;
+    size_t text_owner;
+#endif
 } CallArguments;
 
 /* 先按來源位置取得引數，再依形參位置傳給被呼叫端。 */
@@ -625,13 +629,21 @@ static int call_step(CallArguments *f,const char *key) {
     else if(!strcmp(key,"move_collection")) fprintf(out,",move_node(arg_%zu)",slot);
     else if(!strcmp(key,"move_text")) fprintf(out,",take(&arg_%zu)",slot);
     else if(!strcmp(key,"copy")) fprintf(out,",arg_%zu",slot);
+#ifdef VOILES_CALL_ARGUMENTS
+    else if(!strcmp(key,"reject_optional")) {
+        cursor=return_site;
+        error("靜態錯誤: 需要已驗證的 int 返回值");
+    }
+#endif
     else if(!strcmp(key,"optional")) {
         int mask=optional_signature_mask(sig->types.items[slot]);
+#ifndef VOILES_CALL_ARGUMENTS
         if(program_diagnostics && !single_source_io && !(mask&2) && (at("true") || at("false")) &&
            return_site && return_site==last_emitted_site) {
             cursor=return_site;
             error("靜態錯誤: 需要已驗證的 int 返回值");
         }
+#endif
         fprintf(out,"AUTO_NODE arg_%zu=NULL; {\n",slot);
         optional_value(mask,OPTIONAL_ARGUMENT);
         fprintf(out,"arg_%zu=move_node(&candidate); }\n",slot);
@@ -644,6 +656,26 @@ static int call_step(CallArguments *f,const char *key) {
     } else if(!strcmp(key,"float")) {
         fprintf(out,"int64_t arg_%zu=",slot);
         decimal_expression(); fputs(";\n",out);
+#ifdef VOILES_CALL_ARGUMENTS
+    } else if(!strcmp(key,"text_begin")) {
+        fprintf(out,"AUTO_TEXT arg_%zu=",slot);
+    } else if(!strcmp(key,"text_source")) {
+        f->text_start=cursor;
+        f->text_owner=text_id(name());
+    } else if(!strcmp(key,"require_move")) {
+        error("字串需要移交");
+    } else if(!strcmp(key,"conflict")) {
+        value_failure("引數借用衝突");
+    } else if(!strcmp(key,"retain")) {
+        append(&f->borrowed,locals.items[f->text_owner]);
+        fprintf(out,"retain(local_%zu)",f->text_owner);
+    } else if(!strcmp(key,"rewind")) {
+        cursor=f->text_start;
+    } else if(!strcmp(key,"expression")) {
+        text_expression();
+    } else if(!strcmp(key,"text_end")) {
+        fputs(";\n",out);
+#else
     } else if(!strcmp(key,"text")) {
         fprintf(out,"AUTO_TEXT arg_%zu=",slot);
         Span n=peek_word();
@@ -662,6 +694,7 @@ static int call_step(CallArguments *f,const char *key) {
             }
         } else text_expression();
         fputs(";\n",out);
+#endif
     } else {
         fprintf(out,"int64_t arg_%zu; {\n",slot);
         if(!strcmp(key,"bool")) {
@@ -687,8 +720,15 @@ static int64_t call_arguments_host(void *context,const char *op,const char *key)
     if(!strcmp(key,"phase")) return f->phase;
     if(!strcmp(key,"first")) return f->index==1;
     if(!strcmp(key,"scalar")) return f->order.signature->scalar;
+    if(!strcmp(key,"program")) return program_diagnostics;
+    if(!strcmp(key,"single")) return single_source_io;
+    if(!strcmp(key,"return")) return return_site!=NULL;
+    if(!strcmp(key,"same")) return return_site==last_emitted_site;
+    if(!strcmp(key,"text_local")) { Span n=peek_word(); return n.n && text_name(n); }
+    if(!strcmp(key,"consuming")) return contains(&consuming,f->order.signature->function);
+    if(!strcmp(key,"borrowed")) return contains(&f->borrowed,locals.items[f->text_owner]);
     Span type=f->order.signature->types.items[f->slot];
-    if(!strcmp(key,"optional")) return optional_signature_mask(type)!=0;
+    if(!strcmp(key,"optional")) return optional_signature_mask(type);
     if(!strcmp(key,"collection")) return collection_type_kind(type)!=0;
     return is(type,key);
 }

@@ -817,6 +817,66 @@ static void check_argument_output(void) {
     release_names(&sig.types);
 }
 
+/* 前 2047 個實參只借用 y，段末才第一次借用 x。下一段可再讀 x，不可移交。 */
+static void check_text_arguments(int conflict) {
+    const size_t count=2049;
+    SeedSignature sig={.function={"wide",4},.result={"int",3},
+                       .names={.items=entries,.count=count,.capacity=count}};
+    const char *saved_source=source,*saved_cursor=cursor;
+    FILE *saved_out=out;
+    assert(!locals.count && !text_locals.count && !call_depth);
+    Span x={"x",1}, y={"y",1};
+    append(&locals,x); append(&locals,y);
+    append(&text_locals,x); append(&text_locals,y);
+    char input[2048*2+16];
+    for(size_t i=0;i<count;i++) {
+        append(&sig.types,(Span){"str",3});
+        if(i==count-1) break;
+        input[2*i]=i==2047 ? 'x' : 'y';
+        input[2*i+1]=',';
+    }
+    strcpy(input+4096,conflict ? "\r\nx.move())" : "\r\nx)");
+    source=cursor=input;
+    out=tmpfile();
+    assert(out);
+    multi_call(&sig);
+    assert(!conflict && !*cursor && !call_depth && !node_changes.count);
+    rewind(out);
+    char line[100];
+    assert(fgets(line,sizeof line,out) && !strcmp(line,"({\n"));
+    for(size_t i=0;i<count;i++) {
+        char expected[100];
+        snprintf(expected,sizeof expected,"AUTO_TEXT arg_%zu=retain(local_%d);\n",i,i<2047);
+        assert(fgets(line,sizeof line,out) && !strcmp(line,expected));
+    }
+    int ch;
+    while((ch=fgetc(out))!=EOF) assert(putchar(ch)!=EOF);
+    assert(!ferror(out) && !fclose(out));
+    release_names(&sig.types); release_names(&locals); release_names(&text_locals);
+    out=saved_out; source=saved_source; cursor=saved_cursor;
+    puts("跨段字串實參借用與形參順序通過");
+}
+
+static int reject_call_argument(const char *kind) {
+    if(!strcmp(kind,"arg-borrow")) {
+        check_text_arguments(1);
+        return 99;
+    }
+    if(!strcmp(kind,"arg-true")) source="return\r\ntrue)";
+    else if(!strcmp(kind,"arg-false")) source="return\r\nfalse)";
+    else return 2;
+    SeedSignature sig={.function={"f",1},.scalar=1,.result={"int",3}};
+    append(&sig.names,entries[0]);
+    append(&sig.types,(Span){"Optional[int]",13});
+    program_diagnostics=1;
+    return_site=last_emitted_site=source;
+    cursor=source+8;
+    out=tmpfile();
+    assert(out);
+    multi_call(&sig);
+    return 99;
+}
+
 /* 混合形參第一項已由普通函式頭解析，後續 2048／2049 項
    分別命中段末及跨段；比較完整簽章與字串資源初始化產碼。 */
 static void check_mixed_header(size_t count) {
@@ -1777,6 +1837,7 @@ int main(int argc,char **argv) {
         benchmark_membership();
         return 0;
     }
+    if(argc==2 && !strncmp(argv[1],"arg-",4)) return reject_call_argument(argv[1]);
     if(argc==2 && !strncmp(argv[1],"move-",5)) return move_rejection(argv[1]);
     if(argc==2 && !strncmp(argv[1],"type-",5)) return collection_rejection(argv[1]);
     if(argc==2 && !strncmp(argv[1],"site-",5)) return diagnostic_rejection(argv[1]);
@@ -1807,6 +1868,7 @@ int main(int argc,char **argv) {
     check_argument_mapping();
     check_membership_and_partials();
     check_argument_output();
+    check_text_arguments(0);
     check_mixed_header(2049);
     check_mixed_header(2050);
     check_record_construction();
