@@ -593,7 +593,7 @@ Ok(0i64)
 fn v_boolean_operand(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
 if s.at("not")? != 0i64 {
-Ok(s.expect("not")?.checked_add(s.emit("!(")?).ok_or(Fault::Overflow)?.checked_add(v_boolean_operand(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.emit(")")?).ok_or(Fault::Overflow)?)
+Ok(s.open_negations()?.checked_add(v_boolean_operand(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.close_negations()?).ok_or(Fault::Overflow)?)
 } else {
 if s.at_bool_value()? != 0i64 {
 Ok(s.bool_value()?)

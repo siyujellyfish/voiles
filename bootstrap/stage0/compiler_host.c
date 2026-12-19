@@ -9,6 +9,12 @@ extern int64_t voiles_seed_entry(SeedMachine *);
 
 static int returns_bool;
 
+/* 每個仍在解析的運算元只記一筆括號數。相鄰 not 由布林單元一次讀完。 */
+typedef struct {
+    size_t counts[192];
+    unsigned depth;
+} Negations;
+
 static int64_t dispatch(void *context,const char *op,const char *arg) {
     if(!strcmp(op,"native_target")) return !rust;
     if(!rust) {
@@ -21,6 +27,17 @@ static int64_t dispatch(void *context,const char *op,const char *arg) {
         if(!strcmp(op,"native_term")) { term_chain(arg); return 0; }
         if(!strcmp(op,"native_add")) { additive_term(arg); return 0; }
         return parser_dispatch(context,op,arg);
+    }
+    Negations *pending=context;
+    if(!strcmp(op,"open_negations")) {
+        if(pending->depth>=192 || !at("not")) error("否定前綴邊界無效");
+        pending->counts[pending->depth++]=open_negations();
+        return 0;
+    }
+    if(!strcmp(op,"close_negations")) {
+        if(!pending->depth) error("否定前綴邊界無效");
+        close_negations(pending->counts[--pending->depth]);
+        return 0;
     }
     if(!strcmp(op,"at")) return at(arg);
     if(!strcmp(op,"at_end")) return at_end();
@@ -122,8 +139,9 @@ static int64_t dispatch(void *context,const char *op,const char *arg) {
 }
 
 static void parse_program(void) {
-    SeedMachine s={.host=dispatch};
+    Negations pending={0};
+    SeedMachine s={.host=dispatch,.context=&pending};
     int64_t status=voiles_seed_entry(&s);
-    if(status!=0 || !at_end()) error("編譯器來源未完成解析");
+    if(status!=0 || pending.depth || !at_end()) error("編譯器來源未完成解析");
 }
 #include "seed_driver.h"
