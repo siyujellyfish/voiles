@@ -9,11 +9,16 @@ typedef enum {
 } LogicMode;
 typedef struct {
     LogicMode mode;
+    int resume;
+    size_t group_depth, negations;
     const char *op;
 } LogicFrame;
 
 static int logic_fact(LogicFrame *f,const char *key) {
     if(!strcmp(key,"scan")) return f->mode==LOGIC_SCAN;
+    if(!strcmp(key,"resume")) return f->resume;
+    if(!strcmp(key,"inside")) return f->group_depth!=0;
+    if(!strcmp(key,"odd")) return f->negations%2;
     if(!strcmp(key,"standalone_end")) { space(); return !strchr("+-*/<>!=",*cursor); }
     if(!strcmp(key,"probe")) return f->mode==LOGIC_PROBE;
     if(!strcmp(key,"comparison")) return f->mode==LOGIC_COMPARISON;
@@ -57,7 +62,20 @@ static int64_t logic_host(void *context,const char *op,const char *key) {
         if(rust) fprintf(out," %s ",key);
         return 1;
     }
+    if(!strcmp(op,"logic_repeat")) {
+        if(!key[0] || key[1]) abort();
+        if(!f->negations) return 0;
+        char *suffix=malloc(f->negations);
+        if(!suffix) error("記憶體不足");
+        memset(suffix,key[0],f->negations);
+        fwrite(suffix,1,f->negations,out);
+        free(suffix);
+        return 0;
+    }
     if(strcmp(op,"logic_step")) abort();
+    if(!strcmp(key,"push")) { ++f->group_depth; return 0; }
+    if(!strcmp(key,"pop")) { if(!f->group_depth) abort(); --f->group_depth; return 0; }
+    if(!strcmp(key,"negation")) { ++f->negations; return 0; }
     if(!strcmp(key,"scan")) return scan_seed_symbol("字串尚未結束");
     if(!strcmp(key,"record")) record_scalar("bool");
     else if(!strcmp(key,"value")) emit_bool_value();
@@ -81,7 +99,8 @@ static int64_t logic_host(void *context,const char *op,const char *key) {
 
 static int run_logic(LogicFrame *frame) {
     SeedMachine machine={.context=frame,.host=logic_host};
-    switch(voiles_boolean_logic_entry(&machine)) {
+    int *resume=frame->mode==LOGIC_SCAN || frame->mode==LOGIC_CONDITION ? &frame->resume : NULL;
+    switch(run_source_unit(voiles_boolean_logic_entry,machine,resume,2)) {
         case 0: return 0;
         case 1: if(frame->mode==LOGIC_PROBE || frame->mode==LOGIC_SCAN) return 1; abort();
         case -1: value_failure("需要比較運算子"); break;

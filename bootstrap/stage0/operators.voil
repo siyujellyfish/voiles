@@ -39,32 +39,41 @@ fn factor()->int{
     return status
 }
 
+# 每段最多完成 2048 次二元運算。開頭運算元只讀一次，續讀從下一個運算子開始。
 fn main()->int{
-    if(host.operator_mode("tail") != 0){
-        var total:int = 0
-        while(host.at("+") != 0 or host.at("-") != 0){
-            total = total + host.operator_add()
-        }
-        return total
-    }
     if(host.operator_mode("factor") != 0){return factor()}
-    if(host.operator_mode("condition") != 0){
-        var status:int = 0
-        while(condition_op() != 0){
-            status = status + host.operator_operand("condition") + host.operator_close()
+    var left:int = 2048
+    var status:int = 0
+    if(host.operator_mode("tail") != 0){
+        while(host.at("+") != 0 or host.at("-") != 0){
+            if(left == 0){return 2}
+            status = status + host.operator_add()
+            left = left - 1
         }
         return status
     }
-    if(host.operator_mode("product") != 0){
-        var first:int = host.operator_operand("factor")
-        while(product_op() != 0){
-            first = first + host.operator_operand("factor") + host.operator_close()
+    if(host.operator_mode("condition") != 0){
+        while(left > 0){
+            if(condition_op() == 0){return status}
+            status = status + host.operator_operand("condition") + host.operator_close()
+            left = left - 1
         }
-        return first
+        return 2
     }
-    var start:int = host.operator_operand("product")
-    while(sum_op() != 0){
-        start = start + host.operator_operand("product") + host.operator_close()
+    if(host.operator_mode("product") != 0){
+        if(host.operator_mode("resume") == 0){status = host.operator_operand("factor")}
+        while(left > 0){
+            if(product_op() == 0){return status}
+            status = status + host.operator_operand("factor") + host.operator_close()
+            left = left - 1
+        }
+        return 2
     }
-    return start
+    if(host.operator_mode("resume") == 0){status = host.operator_operand("product")}
+    while(left > 0){
+        if(sum_op() == 0){return status}
+        status = status + host.operator_operand("product") + host.operator_close()
+        left = left - 1
+    }
+    return 2
 }

@@ -3,10 +3,18 @@
 extern int64_t voiles_single_expr_entry(SeedMachine *);
 typedef struct { int64_t value; const char *site; int known, type; } ConstantTerm;
 typedef struct { const char *mode; ConstantTerm terms[192]; size_t count; } SingleExpression;
+typedef struct { SingleExpression *expression; unsigned groups; int resume; } SingleFrame;
+static int single_chain(SingleExpression *e,unsigned groups);
 
 static int64_t single_operation(void *context,const char *op,const char *arg) {
-    SingleExpression *e=context;
-    if(!strcmp(op,"single_mode")) return !strcmp(e->mode,arg);
+    SingleFrame *frame=context;
+    SingleExpression *e=frame->expression;
+    if(!strcmp(op,"single_mode")) {
+        if(!strcmp(arg,"resume")) return frame->resume;
+        if(!strcmp(arg,"group")) return frame->groups!=0;
+        return !strcmp(e->mode,arg);
+    }
+    if(!strcmp(op,"single_group")) return single_chain(e,frame->groups+1);
     if(!strcmp(op,"single_take")) {
         const char *saved=cursor;
         if(take(arg)) return 1;
@@ -68,6 +76,16 @@ static int64_t single_operation(void *context,const char *op,const char *arg) {
     }
     abort();
 }
+
+/* 每對括號原本各進入 expression、atom 一層。獨立續讀時仍沿用原來的深度上限。 */
+static int single_chain(SingleExpression *e,unsigned groups) {
+    SingleFrame frame={.expression=e,.groups=groups};
+    SeedMachine machine={.context=&frame,.host=single_operation};
+    if(groups) seed_enter(&machine,2+2*groups);
+    int64_t result=run_source_unit(voiles_single_expr_entry,machine,&frame.resume,2);
+    if(result!=0 && result!=1) abort();
+    return (int)result;
+}
 #endif
 
 static inline void single_expression(const char *mode) {
@@ -75,8 +93,7 @@ static inline void single_expression(const char *mode) {
     if(single_source_io) {
         const char *saved=cursor;
         SingleExpression e={.mode=mode};
-        SeedMachine machine={.context=&e,.host=single_operation};
-        (void)voiles_single_expr_entry(&machine);
+        (void)single_chain(&e,0);
         cursor=saved;
     }
 #else

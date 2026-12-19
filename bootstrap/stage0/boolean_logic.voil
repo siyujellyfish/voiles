@@ -1,15 +1,22 @@
 import host
 
+# 括號預讀跨段保留配對深度，由外層恢復來源游標。
 fn scan_group()->int{
-    if(host.logic_take("(") == 0){return 0}
-    var depth:int = 1
-    while(depth > 0){
+    var status:int = 0
+    if(host.logic_fact("resume") == 0){
+        if(host.logic_take("(") == 0){return 0}
+        status = host.logic_step("push")
+    }
+    var left:int = 2048
+    while(host.logic_fact("inside") != 0){
+        if(left == 0){return 2}
         const symbol:int = host.logic_step("scan")
         if(symbol == 0){return -4}
-        if(symbol == 40){depth = depth + 1}
-        if(symbol == 41){depth = depth - 1}
+        if(symbol == 40){status = status + host.logic_step("push")}
+        if(symbol == 41){status = status + host.logic_step("pop")}
+        left = left - 1
     }
-    return host.logic_fact("standalone_end")
+    return status + host.logic_fact("standalone_end")
 }
 
 fn probe()->int{
@@ -69,22 +76,18 @@ fn operand(target:int)->int{
 }
 
 fn condition(target:int)->int{
-    var count:int = 0
+    var left:int = 2048
     var status:int = 0
     while(host.logic_take("not") != 0){
-        count = count + 1
+        status = status + host.logic_step("negation")
         if(target != 0){status = status + host.logic_write("!(")}
+        left = left - 1
+        if(left == 0){return 2}
     }
     status = status + operand(target)
     if(status != 0){return status}
-    if(target != 0){
-        while(count > 0){
-            count = count - 1
-            status = status + host.logic_write(")")
-        }
-    }else if(count % 2 != 0){
-        status = status + host.logic_write("part = !part;\n")
-    }
+    if(target != 0){return host.logic_repeat(")")}
+    if(host.logic_fact("odd") != 0){return host.logic_write("part = !part;\n")}
     return status
 }
 

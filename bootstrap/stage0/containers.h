@@ -609,7 +609,7 @@ static int64_t item_host(void *context,const char *op,const char *key) {
 }
 static void parse_item(ItemFrame *f) {
     SeedMachine machine={.context=f,.host=item_host};
-    int64_t result=run_source_unit(voiles_collection_items_entry,machine,f->lookup ? NULL : &f->resume);
+    int64_t result=run_source_unit(voiles_collection_items_entry,machine,f->lookup ? NULL : &f->resume,1);
     if(result==-1) error("靜態錯誤: 容器常值與宣告型別不符");
     if(result) abort();
 }
@@ -756,7 +756,7 @@ static int64_t collection_syntax_host(void *context,const char *op,const char *k
 static int parse_collection_syntax(CollectionSyntax *f) {
     SeedMachine machine={.context=f,.host=collection_syntax_host};
     /* 型別查詢的 1 代表字串鍵，僅初始化階段以 1 續讀。 */
-    if(f->phase==COLLECTION_INIT) return (int)run_source_unit(voiles_collection_syntax_entry,machine,&f->resume);
+    if(f->phase==COLLECTION_INIT) return (int)run_source_unit(voiles_collection_syntax_entry,machine,&f->resume,1);
     return (int)voiles_collection_syntax_entry(&machine);
 }
 #endif

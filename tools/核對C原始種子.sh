@@ -318,9 +318,18 @@ for mode in build pack; do
     test "$status" -eq 23
 done
 
-# 直接取詞法器來源裡三個純量判定函式，驗證命中與相鄰界線。
-sed -n '/^fn letter(/,/^fn scan(/{ /^fn scan(/!p; }' "$root/bootstrap/lexer/scanner.voil" > "$work/predicates.voil"
-cat >> "$work/predicates.voil" <<'SOURCE'
+# 詞法器已在掃描時直接分類。保留純量函式呼叫、短路與邊界的獨立回歸。
+cat > "$work/predicates.voil" <<'SOURCE'
+fn letter(b:int)->bool{
+    return b >= 65 and b <= 90 or b >= 97 and b <= 122 or b == 95
+}
+fn digit(b:int)->bool{
+    return b >= 48 and b <= 57
+}
+fn keyword(key:int)->bool{
+    if(key < 307){return key == 206 or key == 294}
+    else{return key == 307 or key == 498 or key == 1476}
+}
 fn main()->int{
     const b:int=57
     if(letter(65) and not letter(64) and digit(b) and not digit(58) and keyword(206) and not keyword(205)){
@@ -724,6 +733,14 @@ env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子控制�
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子字串常值.py" "$work/standalone-parser" "$work/seed/compiler" "$work/seed/lexer"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子容器常值.py" "$work/standalone-parser" "$work/seed/compiler" "$work/seed/lexer"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子運算順序.py" "$work/standalone-parser" "$work/seed/compiler" "$work/seed/lexer"
+# 單獨連結布林單元，覆蓋初代 Rust 寫入器的括號配對。後代 emit-rust 另走 compiler.voil。
+"$work/standalone-parser" emit-c "$src/parser.voil" > "$work/logic-parser.c"
+"$work/seed/compiler" emit-c "$src/boolean_logic.voil" > "$work/logic.c"
+env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror -I"$src" \
+    -Dvoiles_seed_entry=voiles_boolean_logic_entry -c "$work/logic.c" -o "$work/logic.o"
+env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror -I"$src" \
+    -DVOILES_BOOLEAN_LOGIC "$work/logic-parser.c" "$src/stage.c" "$work/logic.o" -o "$work/logic-parser"
+env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子長運算式.py" "$work/standalone-parser" "$work/seed/compiler" "$work/seed/lexer" "$work/logic-parser"
 env -i PATH="$work/bin" VOILES_PUBLIC_CLI=1 PYTHONUTF8=1 "$python" "$root/tools/核對種子呼叫圖.py" "$cli"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對M7十進位.py" "$cli"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對M7格式化.py" "$cli"
