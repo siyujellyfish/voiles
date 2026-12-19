@@ -594,7 +594,7 @@ fn more_conjunctions()->int{
 
 fn boolean_operand()->int{
     if (host.at("not") != 0) {
-        return host.expect("not") + host.emit("!(") + boolean_operand() + host.emit(")")
+        return host.open_negations() + boolean_operand() + host.close_negations()
     } else {
         if (host.at_bool_value() != 0) {
             return host.bool_value()

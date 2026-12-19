@@ -733,6 +733,17 @@ env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子控制�
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子字串常值.py" "$work/standalone-parser" "$work/seed/compiler" "$work/seed/lexer"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子容器常值.py" "$work/standalone-parser" "$work/seed/compiler" "$work/seed/lexer"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子運算順序.py" "$work/standalone-parser" "$work/seed/compiler" "$work/seed/lexer"
+# 舊版單檔單元仍可翻譯後連回原版宿主，實參個數也必須核對。
+printf 'import host\nfn main()->int{return host.single_atom()}\n' > "$work/legacy-atom.voil"
+printf 'import host\nfn main()->int{return host.single_atom("bad")}\n' > "$work/bad-atom.voil"
+for driver in "$work/standalone-parser" "$work/seed/compiler"; do
+    "$driver" emit-c "$work/legacy-atom.voil" > "$work/$(basename "$driver").atom.c"
+    if "$driver" emit-c "$work/bad-atom.voil" > "$work/bad-atom.c" 2>"$work/err"; then exit 1; fi
+    test ! -s "$work/bad-atom.c"
+    test -s "$work/err"
+done
+cmp "$work/standalone-parser.atom.c" "$work/compiler.atom.c"
+
 # 單獨連結布林單元，覆蓋初代 Rust 寫入器的括號配對。後代 emit-rust 另走 compiler.voil。
 "$work/standalone-parser" emit-c "$src/parser.voil" > "$work/logic-parser.c"
 "$work/seed/compiler" emit-c "$src/boolean_logic.voil" > "$work/logic.c"

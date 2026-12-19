@@ -5,7 +5,7 @@ static inline int at_boolean_group(void);
 
 typedef enum {
     LOGIC_SCAN, LOGIC_PROBE, LOGIC_COMPARISON, LOGIC_CONDITION, LOGIC_FINISH,
-    LOGIC_BOOL_BRANCH, LOGIC_INT_BRANCH
+    LOGIC_BOOL_BRANCH, LOGIC_INT_BRANCH, LOGIC_PREFIX, LOGIC_SUFFIX
 } LogicMode;
 typedef struct {
     LogicMode mode;
@@ -18,6 +18,8 @@ static int logic_fact(LogicFrame *f,const char *key) {
     if(!strcmp(key,"scan")) return f->mode==LOGIC_SCAN;
     if(!strcmp(key,"resume")) return f->resume;
     if(!strcmp(key,"inside")) return f->group_depth!=0;
+    if(!strcmp(key,"prefix")) return f->mode==LOGIC_PREFIX;
+    if(!strcmp(key,"suffix")) return f->mode==LOGIC_SUFFIX;
     if(!strcmp(key,"odd")) return f->negations%2;
     if(!strcmp(key,"standalone_end")) { space(); return !strchr("+-*/<>!=",*cursor); }
     if(!strcmp(key,"probe")) return f->mode==LOGIC_PROBE;
@@ -99,7 +101,7 @@ static int64_t logic_host(void *context,const char *op,const char *key) {
 
 static int run_logic(LogicFrame *frame) {
     SeedMachine machine={.context=frame,.host=logic_host};
-    int *resume=frame->mode==LOGIC_SCAN || frame->mode==LOGIC_CONDITION ? &frame->resume : NULL;
+    int *resume=frame->mode==LOGIC_SCAN || frame->mode==LOGIC_CONDITION || frame->mode==LOGIC_PREFIX ? &frame->resume : NULL;
     switch(run_source_unit(voiles_boolean_logic_entry,machine,resume,2)) {
         case 0: return 0;
         case 1: if(frame->mode==LOGIC_PROBE || frame->mode==LOGIC_SCAN) return 1; abort();
@@ -125,6 +127,14 @@ static inline const char *read_comparison(void) {
     LogicFrame frame={.mode=LOGIC_COMPARISON};
     run_logic(&frame);
     return frame.op;
+}
+static inline size_t open_negations(void) {
+    LogicFrame frame={.mode=LOGIC_PREFIX};
+    run_logic(&frame);
+    return frame.negations;
+}
+static inline void close_negations(size_t count) {
+    run_logic(&(LogicFrame){.mode=LOGIC_SUFFIX,.negations=count});
 }
 static inline void condition_operand(void) {
     run_logic(&(LogicFrame){.mode=LOGIC_CONDITION});

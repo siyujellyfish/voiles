@@ -73,8 +73,11 @@ with TemporaryDirectory() as directory:
             offset += len(word) + 1
         assert stream.read() == f'9 {offset - 1} {offset - 1}\n'
 
-    # 舊 Rust 產生器走 compiler.voil 遞迴子集，僅核對其既有支援範圍。
+    # 相鄰否定共用一層，括號中的否定則各自保存待輸出的右括號數。
     check('if(' + 'not ' * 128 + 'true){return 42}else{return 1}', mode='emit-rust')
+    nested = 'not ' * 2049 + '(' + 'not ' * 4097 + 'false and not false) or not true'
+    check('if(' + nested + '){return 42}else{return 1}', mode='emit-rust')
+    check('const notable:bool=true\nif(not # comment\r\n not notable){return 42}else{return 1}', mode='emit-rust')
     for n in (2047, 2048, 2049, 4097):
         run = n == 2049
         check('return 40' + '+0' * n + '+2', execute=run)
@@ -86,6 +89,7 @@ with TemporaryDirectory() as directory:
         check('if(false' + ' or false' * n + ' and 1/0==1){return 1}else{return 42}', execute=run)
         condition = 'not ' * n + ('false' if n % 2 else 'true')
         check('if(' + condition + '){return 42}else{return 1}', execute=run)
+        check('if(' + condition + '){return 42}else{return 1}', mode='emit-rust')
         check('if((true' + ' and true' * n + ')){return 42}else{return 1}')
         single('(40' + '+0' * n + '+2)')
 
@@ -94,14 +98,24 @@ with TemporaryDirectory() as directory:
     check('if((true' + ' and true' * 2048 + '){return 42}', valid=False)
     single('(42' + '+0' * 2048 + '+true)', '2:4108: 靜態錯誤: 整數加減右運算元必須為 int')
     single('(9223372036854775807' + '+0' * 2048 + '+1)', '2:9: 靜態錯誤: 已確定的整數運算超出有號 64 位元範圍')
+    single('true+1', '2:8: 靜態錯誤: 整數加減左運算元必須為 int')
+    single('1+f(  1)', '2:14: 語法錯誤: 首版零引數函式呼叫必須為空引數列表')
+    single('(0-9223372036854775807-1)-1', '2:9: 靜態錯誤: 已確定的整數運算超出有號 64 位元範圍')
     single('(' * 94 + '42' + ')' * 94)
     single('(' * 95 + '42' + ')' * 95, '自舉編譯預算耗盡')
 
     # 大型案例只核對產碼，不要求系統 C 編譯器編譯數十 MB 的單一函式。
     check('if(' + 'not ' * 500001 + 'false){return 42}else{return 0}')
-    source('if(' + 'not ' * 500001 + 'false){return 42}else{return 1}')
-    assert emit(first, expected, 'emit-rust') == (0, '')
+    check('if(' + 'not ' * 500001 + 'false){return 42}else{return 1}', mode='emit-rust')
     assert emit(logic_parser, actual, 'emit-rust') == (0, '')
     assert expected.stat().st_size > 1500000 and filecmp.cmp(actual, expected, shallow=False)
     check('return 42' + '+0' * 500001, compact=False)
     single('(42' + '+0' * 500001 + ')')
+
+    # 拒絕缺少運算元或未關閉的群組，不能輸出半份 Rust 原始碼。
+    for end in (')', '(not true)'):
+        source('if(' + 'not ' * 2049 + end + '{return 42}else{return 1}')
+        scan()
+        for args in ((), ('--tokens', rows)):
+            code, error = emit(rebuilt, actual, 'emit-rust', *args)
+            assert code == 1 and error and '預算耗盡' not in error and not actual.stat().st_size, error

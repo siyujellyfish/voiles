@@ -77,6 +77,7 @@ struct Machine {
     output: String,
     steps: usize,
     parser_depth: usize,
+    pending_negations: Vec<usize>,
     functions: BTreeMap<String, Vec<String>>,
     function_param_kinds: BTreeMap<String, Vec<String>>,
     function_param_modes: BTreeMap<String, Vec<String>>,
@@ -751,6 +752,23 @@ impl Machine {
     }
     fn is_str_return(&self) -> R { self.returns("str") }
     fn is_bool_return(&self) -> R { self.returns("bool") }
+    fn open_negations(&mut self) -> R {
+        let start = self.cursor;
+        self.expect("not")?;
+        while self.matched_width("not") != 0 {
+            self.cursor += 1;
+        }
+        let count = self.cursor - start;
+        self.pending_negations.push(count);
+        for _ in 0..count { self.output.push_str("!("); }
+        Ok(0)
+    }
+    fn close_negations(&mut self) -> R {
+        let count = self.pending_negations.pop()
+            .ok_or_else(|| Fault::Syntax("否定前綴邊界無效".into()))?;
+        for _ in 0..count { self.output.push(')'); }
+        Ok(0)
+    }
     fn at_bool_group_or_call(&self) -> R {
         let mut open = self.cursor;
         if self.matched_width("(") == 0 {
@@ -821,6 +839,7 @@ impl Machine {
         }
     }
     fn finish_function(&mut self) -> R {
+        if !self.pending_negations.is_empty() { return Err(Fault::Syntax("否定前綴邊界無效".into())); }
         if !self.while_scopes.is_empty() { return Err(Fault::Syntax("while 邊界無效".into())); }
         if self.pending_int_local.is_some() { return Err(Fault::Syntax("未完成 int 區域宣告".into())); }
         if self.pending_int_assignment.is_some() { return Err(Fault::Syntax("未完成 int 賦值".into())); }
@@ -2518,7 +2537,7 @@ impl Machine {
             return Err(Fault::Syntax("預期自舉宿主函式".into()));
         };
         if self.module.is_some() { return Err(Fault::Syntax("一般模組不能使用自舉宿主".into())); }
-        if !matches!(name.as_str(), "native_target" | "native_action" | "native_term" | "native_add" | "mark_bool_return" | "is_bool_return" | "at_bool_group_or_call" | "bool_call" | "at_simple_local" | "simple_local" | "at_bool_value" | "bool_value" | "at" | "at_end" | "at_integer" | "at_call" | "at_module_call" | "at_field" | "at_field_write" | "at_list_local" | "at_nested_list_local" | "at_nested_dict_local" | "at_dict_local" | "at_dict_borrow" | "at_len" | "at_list_append" | "at_list_pop" | "at_dict_set" | "expect" |
+        if !matches!(name.as_str(), "native_target" | "native_action" | "native_term" | "native_add" | "mark_bool_return" | "is_bool_return" | "open_negations" | "close_negations" | "at_bool_group_or_call" | "bool_call" | "at_simple_local" | "simple_local" | "at_bool_value" | "bool_value" | "at" | "at_end" | "at_integer" | "at_call" | "at_module_call" | "at_field" | "at_field_write" | "at_list_local" | "at_nested_list_local" | "at_nested_dict_local" | "at_dict_local" | "at_dict_borrow" | "at_len" | "at_list_append" | "at_list_pop" | "at_dict_set" | "expect" |
                     "emit" | "name" | "function" | "parameter" | "parameter_type" | "value" |
                     "finish_function" | "call" | "argument" | "finish_call" |
                     "at_typed_int_call" | "typed_int_call" |
@@ -2730,7 +2749,7 @@ fn compile_tokens_with_context(path: &Path, source: &Source, tokens: Vec<Token>,
     -> Result<(String, BTreeMap<String, FunctionSignature>), String> {
     let mut machine = Machine {
         tokens: tokens.into_iter().filter(|t| !matches!(t.kind, TokenKind::Newline)).collect(),
-        cursor: 0, steps: 0, parser_depth: 0, output: String::new(), functions: BTreeMap::new(),
+        cursor: 0, steps: 0, parser_depth: 0, pending_negations: Vec::new(), output: String::new(), functions: BTreeMap::new(),
         function_param_kinds: BTreeMap::new(),
         function_param_modes: BTreeMap::new(), function_return_kinds: BTreeMap::new(),
         str_factory_calls: Vec::new(), str_factory_depth: 0, current_function: None,

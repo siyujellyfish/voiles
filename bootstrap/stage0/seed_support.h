@@ -1713,9 +1713,16 @@ static inline const char *read_comparison(void) {
     value_failure("需要比較運算子");
     return NULL;
 }
+static inline size_t open_negations(void) {
+    size_t count=0;
+    while(take("not")) { ++count; if(rust) fputs("!(",out); }
+    return count;
+}
+static inline void close_negations(size_t count) {
+    while(count--) fputc(')',out);
+}
 static inline void condition_operand(void) {
-    size_t negations=0;
-    while(take("not")) { ++negations; if(rust) fputs("!(",out); }
+    size_t negations=open_negations();
     if(at_boolean_group()) {
         if(condition_depth>=128) error("種子條件巢狀過深");
         ++condition_depth;
@@ -1745,7 +1752,7 @@ static inline void condition_operand(void) {
         term_chain("right");
         if(!rust) fprintf(out,"part = left %s right;\n",op);
     }
-    if(rust) {while(negations--) fputc(')',out);}
+    if(rust) close_negations(negations);
     else if(negations%2) fputs("part = !part;\n",out);
 }
 #endif
