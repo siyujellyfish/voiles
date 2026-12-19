@@ -34,6 +34,29 @@ static void voiles_position(const char *start,const char *end,size_t *line,size_
     }
 }
 #endif
+/* 產碼時同一來源通常向前讀。後序輸出的外層運算子可能稍早，
+   留一個較早的座標供回查。來源切換或更早的位置從檔首重算。 */
+typedef struct { const char *at; size_t line, column; } SitePosition;
+static SitePosition emitted_position(const char *site) {
+    static const char *base;
+    static SitePosition latest, earlier;
+    if(base!=source) {
+        base=source;
+        earlier=latest=(SitePosition){source,1,1};
+    }
+    SitePosition from=latest;
+    if(site<latest.at) from=site>=earlier.at ? earlier : (SitePosition){source,1,1};
+    if(site==from.at) return from;
+    size_t rows,bytes;
+    voiles_position(from.at,site,&rows,&bytes);
+    SitePosition result={site,from.line+rows-1,rows==1 ? from.column+bytes-1 : bytes};
+    if(site>latest.at) {
+        if(latest.at-earlier.at>=512) earlier=latest;
+        latest=result;
+    }
+    return result;
+}
+
 static inline void report_at(const char *path,const char *input,const char *site,const char *reason) {
     size_t line,column;
     voiles_position(input,site,&line,&column);
@@ -325,11 +348,10 @@ static inline void statement_site(void) {
         diagnostic.control_flow=1;
 #endif
     if(!public_cli) return;
-    size_t line,column;
-    voiles_position(source,cursor,&line,&column);
+    SitePosition position=emitted_position(cursor);
     fputs("\n#undef SEED_SITE\n#define SEED_SITE \"",out);
     emit_site_path(out,file);
-    fprintf(out,":%zu:%zu\"\n",line,column);
+    fprintf(out,":%zu:%zu\"\n",position.line,position.column);
 }
 #ifdef VOILES_DIAGNOSTIC
 typedef struct { const char *end; size_t budget; int separated; } DeclarationScan;
@@ -868,7 +890,8 @@ static inline uint64_t unsigned_literal(void) {
 #endif
 }
 #if defined(VOILES_TEXT_EXPRESSION) || defined(VOILES_COLLECTION_ITEMS) || defined(VOILES_COLLECTION_SYNTAX) || \
-    defined(VOILES_OPERATORS) || defined(VOILES_DECIMAL_EXPRESSION) || defined(VOILES_BOOLEAN_LOGIC) || defined(VOILES_SINGLE_EXPR)
+    defined(VOILES_OPERATORS) || defined(VOILES_DECIMAL_EXPRESSION) || defined(VOILES_BOOLEAN_LOGIC) || defined(VOILES_SINGLE_EXPR) || \
+    defined(VOILES_BINDINGS) || defined(VOILES_FLOW)
 #include "seed_runtime.h"
 typedef int64_t (*SourceUnit)(SeedMachine *);
 /* 各單元使用獨立於正常結果的續讀碼。每段使用新機器，保留呼叫端的狀態和游標。 */

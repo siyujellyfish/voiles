@@ -350,10 +350,13 @@ static int flag_present;
 #ifdef VOILES_FLAG_BINDING
 #include "seed_runtime.h"
 extern int64_t voiles_flag_binding_entry(SeedMachine *);
-typedef struct { Span flag, value; } FlagBinding;
+typedef struct { Span flag, value; size_t slot; const char *end; } FlagBinding;
 static int64_t flag_host(void *context,const char *op,const char *key) {
     FlagBinding *b=context;
     if(!strcmp(op,"decl_take")) return take(key);
+    if(!strcmp(op,"at")) return at(key);
+    if(!strcmp(op,"expect")) { expect(key); return 0; }
+    if(!strcmp(op,"flag_write")) { fputs(key,out); return 0; }
     if(strcmp(op,"flag_step")) abort();
     if(!strcmp(key,"name")) { b->flag=name(); return 1; }
     if(!strcmp(key,"source")) {
@@ -361,9 +364,23 @@ static int64_t flag_host(void *context,const char *op,const char *key) {
         b->value=name();
         return 1;
     }
-    if(!strcmp(key,"readable")) return readable_optional(b->value,0);
+    if(!strcmp(key,"readable")) {
+        b->slot=local_index(b->value);
+        return readable_optional(b->value,0);
+    }
     if(!strcmp(key,"unique")) return local_allowed(DECLARE_UNIQUE,b->flag);
-    abort();
+    if(!strcmp(key,"variable")) append(&bool_vars,b->flag);
+    else if(!strcmp(key,"constant")) append(&bool_consts,b->flag);
+    else if(!strcmp(key,"symbol")) write_span(b->flag);
+    else if(!strcmp(key,"slot")) fprintf(out,"%zu",b->slot);
+    else if(!strcmp(key,"end")) { b->end=cursor; flag_consumer=NULL; }
+    else if(!strcmp(key,"present") || !strcmp(key,"missing")) {
+        flag_consumer=cursor;
+        flag_name=b->flag;
+        flag_value=locals.items[b->slot];
+        flag_present=!strcmp(key,"present");
+    } else abort();
+    return 0;
 }
 #endif
 static int optional_flag_binding(void) {
@@ -374,10 +391,13 @@ static int optional_flag_binding(void) {
     int mode=(int)voiles_flag_binding_entry(&machine);
     if(!mode) goto skip;
     if(mode==-2) error("重複名稱");
-    Span flag=b.flag;
-    int mutable=mode==2 || mode==4, unequal=mode>=3;
-    size_t slot=local_index(b.value);
-    if(mode==-1) {
+    if(mode==1) {
+        if(!b.end) abort();
+        cursor=b.end;
+        return 1;
+    }
+    if(mode==-1) goto moved;
+    abort();
 #else
     int mutable=take("var");
     if(!mutable && !take("const")) return 0;
@@ -390,14 +410,8 @@ static int optional_flag_binding(void) {
     if(!unequal && !take("==")) goto skip;
     if(!take("none")) goto skip;
     size_t slot=local_index(value);
-    if(!readable_optional(value,0)) {
-#endif
-        if(program_diagnostics && !single_source_io) { cursor=saved; error("靜態錯誤: 區域純量初值型別不符"); }
-        error("Optional 已移交");
-    }
-#ifndef VOILES_FLAG_BINDING
+    if(!readable_optional(value,0)) goto moved;
     if(!local_allowed(DECLARE_UNIQUE,flag)) error("重複名稱");
-#endif
     append(mutable ? &bool_vars : &bool_consts,flag);
     fputs("_Bool b_",out); write_span(flag);
     fprintf(out,"=local_%zu->tag%sMISSING;\n",slot,unequal?"!=":"==");
@@ -408,18 +422,33 @@ static int optional_flag_binding(void) {
         flag_name=flag; flag_value=locals.items[slot]; flag_present=unequal;
     }
     return 1;
+#endif
+moved:
+    if(program_diagnostics && !single_source_io) { cursor=saved; error("靜態錯誤: 區域純量初值型別不符"); }
+    error("Optional 已移交");
 skip:
     cursor=saved; return 0;
 }
 #ifdef VOILES_CONDITIONS
 #include "seed_runtime.h"
-typedef struct { const char *saved; Span value; } ConditionFrame;
+typedef struct { const char *saved; Span value; int decimal; } ConditionFrame;
 extern int64_t voiles_conditions_entry(SeedMachine *);
 static int64_t condition_host(void *context,const char *op,const char *key) {
     ConditionFrame *frame=context;
     if(!strcmp(op,"optional_take")) return take(key);
     if(!strcmp(op,"at")) return at(key);
+    if(!strcmp(op,"condition_write")) { fputs(key,out); return 0; }
     if(strcmp(op,"condition_fact")) abort();
+    if(!strcmp(key,"decimal")) return frame->decimal;
+    if(!strcmp(key,"mask")) return optional_mask(frame->value);
+    if(!strcmp(key,"matches")) {
+        if(!same(peek_word(),frame->value)) return 0;
+        (void)name();
+        return 1;
+    }
+    if(!strcmp(key,"digit")) { space(); return digit(*cursor); }
+    if(!strcmp(key,"slot")) { fprintf(out,"%zu",local_index(frame->value)); return 0; }
+    if(!strcmp(key,"literal")) { uses_decimal=1; decimal_literal(); return 0; }
     if(!strcmp(key,"flag")) {
         if(cursor!=flag_consumer) return 0;
         flag_consumer=NULL;
@@ -454,10 +483,11 @@ static Span optional_condition(int *present) {
     int tag=(int)voiles_conditions_entry(&machine);
     if(tag==-2) { reject_condition_type(); error("Optional 已移交"); }
     if(tag==-3) { reject_condition_type(); error("is 需要直接非缺失證明"); }
-    if(tag==-4 || (tag>=2 && !readable_optional(frame.value,1<<(tag-2)))) {
+    if(tag==-4) {
         reject_condition_type(); error("不在 Optional 候選集合");
     }
-    if(tag<0 || !at(")")) { cursor=frame.saved; return (Span){0}; }
+    if(tag==-1) { cursor=frame.saved; return (Span){0}; }
+    if(tag<0 || tag>5) abort();
     *present=tag;
     return frame.value;
 }
@@ -506,6 +536,15 @@ no_match:
 
 /* A direct decimal comparison consumes the non-missing proof before entering either arm. */
 static int decimal_optional_comparison(Span proof) {
+#ifdef VOILES_CONDITIONS
+    if(!proof.n) return 0;
+    ConditionFrame frame={.saved=cursor,.value=proof,.decimal=1};
+    SeedMachine machine={.context=&frame,.host=condition_host};
+    int64_t result=voiles_conditions_entry(&machine);
+    if(result==0) cursor=frame.saved;
+    else if(result!=1) abort();
+    return (int)result;
+#else
     if(!proof.n || optional_mask(proof)!=8 || !same(peek_word(),proof)) return 0;
     const char *saved=cursor;
     (void)name();
@@ -517,6 +556,7 @@ static int decimal_optional_comparison(Span proof) {
     decimal_literal();
     fputs(");\n",out);
     return 1;
+#endif
 }
 
 static int flow_branch(Names *changes);
@@ -614,14 +654,12 @@ static int branch_action(BranchFrame *b,const char *key) {
     if(!strcmp(key,"else")) {
         if(!take("else")) return 0;
         fputs("} else {\n",out);
-        if(b->optional.n && !b->present) {
-            optional_present_proof=b->optional;
-            prove_optional_return(b->optional,b->present,1);
-        }
         return 1;
     }
+    if(!strcmp(key,"tag")) return b->optional.n ? b->present : -1;
+    if(!strcmp(key,"present")) { optional_present_proof=b->optional; return 0; }
+    if(!strcmp(key,"prove")) { prove_optional_return(b->optional,b->present,1); return 0; }
     if(!strcmp(key,"chain")) {
-        if(b->present>=2) optional_present_proof=b->optional;
         size_t entry_moves=node_changes.count;
         b->else_exits=flow_if();
         size_t end_moves=node_changes.count;
@@ -711,7 +749,13 @@ static int parse_branches(BranchFrame *b) {
     if(!b->then_exits || loop_depth) collect_aliases(b);
     invalid_aliases.count=b->start;
     if(branch_action(b,"else")) {
-        branch_action(b,at("if")?"chain":"block");
+        if(b->optional.n && !b->present) {
+            optional_present_proof=b->optional;
+            prove_optional_return(b->optional,b->present,1);
+        }
+        int chain=at("if");
+        if(chain && b->present>=2) optional_present_proof=b->optional;
+        branch_action(b,chain?"chain":"block");
         if(!b->else_exits || loop_depth) collect_aliases(b);
         invalid_aliases.count=b->start;
     }

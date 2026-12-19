@@ -11,5 +11,20 @@ fn main()->int{
     if(host.decl_take("none") == 0){return 0}
     if(host.flag_step("readable") == 0){return -1}
     if(host.flag_step("unique") == 0){return -2}
-    return 1 + mutable + 2 * unequal
+    var status:int = 0
+    if(mutable != 0){status = host.flag_step("variable")}
+    else{status = host.flag_step("constant")}
+    status = status + host.flag_write("_Bool b_") + host.flag_step("symbol")
+    status = status + host.flag_write("=local_") + host.flag_step("slot")
+    if(unequal != 0){status = status + host.flag_write("->tag!=MISSING;\n")}
+    else{status = status + host.flag_write("->tag==MISSING;\n")}
+
+    # 只授權下一個 if 的條件入口。預讀完成後回到宣告末端。
+    status = status + host.flag_step("end")
+    if(host.at("if") != 0){
+        status = status + host.expect("if") + host.expect("(")
+        if(unequal != 0){status = status + host.flag_step("present")}
+        else{status = status + host.flag_step("missing")}
+    }
+    return status + 1
 }

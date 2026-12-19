@@ -28,7 +28,9 @@ static int64_t parser_dispatch(void *context,const char *op,const char *arg) {
     if(!strcmp(op,"simple_local")) {
 #ifdef VOILES_BINDINGS
         SeedMachine machine={.host=binding_action};
-        return voiles_bindings_entry(&machine);
+        int resume=0;
+        if(run_source_unit(voiles_bindings_entry,machine,&resume,2)!=0) abort();
+        return 0;
 #else
         do { native_simple(); } while(!rust && simple_local_ahead());
 #endif
