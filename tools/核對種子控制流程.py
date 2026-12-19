@@ -141,6 +141,21 @@ fn ready()->bool{return self.ok}
     ]:
         verify(main(moved + branch + read), expected)
 
+    # 三條續行路徑同時檢查延後初始化及重新取得持有權。退出路徑可略過兩項。
+    def joined(parts):
+        left, middle, right = parts
+        branch = f'if(false){{{left}}}else if(true){{{middle}}}else{{{right}}}'
+        return main(moved + 'var n:int\n' + branch + '\nif(x!=none){return x}\nreturn n')
+
+    ready = 'n=2\nx=42'
+    for mask in range(7):
+        arms = ['return 7' if mask & (1 << i) else ready for i in range(3)]
+        verify(joined(arms), 7 if mask & 2 else 42)
+        for index, arm in enumerate(arms):
+            if arm == ready:
+                for incomplete in ('n=2', 'x=42', 'n=2\nx=42\nvar lost:Optional[int]=x.move()'):
+                    verify(joined(arms[:index] + [incomplete] + arms[index+1:]), None)
+
     for body, expected, reason in [
         ('match(42){case 0{return 0} case 0x2a{return 42} case _{return 1}}',42,''),
         ('match(true){case false{return 0} case true{return 42}}',42,''),

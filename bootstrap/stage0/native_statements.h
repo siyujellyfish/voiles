@@ -602,11 +602,11 @@ typedef struct { Span alias; Invalidation cause; } AliasChange;
 typedef struct {
     AliasChange *changes;
     size_t count, capacity, start;
-    Span optional, binding;
+    Span optional;
     int present, then_exits, else_exits;
-    Names yes, no, then_pending;
-    size_t next_yes, next_no, next_alias, alias_limit;
-    int alias_mode;
+    Names yes, no, entry_pending, then_pending;
+    size_t entry_moves, next, limit;
+    int pass;
 } BranchFrame;
 
 /* 兩臂從同一組借用出發。保留來源順序，合流時只取每個外層別名的第一個失效點。 */
@@ -639,17 +639,23 @@ static void merge_aliases(BranchFrame *b) {
 
 static int flow_if(void);
 #ifdef VOILES_BRANCHES
-static void alias_pass(BranchFrame *b,int mode);
+enum { SAVE_ALIASES=1, APPLY_ALIASES, JOIN_LEFT, JOIN_RIGHT };
+static void branch_pass(BranchFrame *b,int mode,size_t start,size_t end);
 #endif
 
 static int branch_action(BranchFrame *b,const char *key) {
-    if(!strcmp(key,"then")) {
-        Names entry=copy_pending();
+    if(!strcmp(key,"snapshot")) {
+        b->entry_pending=copy_pending();
         b->start=invalid_aliases.count;
-        b->then_exits=flow_branch(&b->yes);
-        b->then_pending=copy_pending();
-        restore_pending(entry);
-        return b->then_exits;
+        return 0;
+    }
+    if(!strcmp(key,"then")) return b->then_exits=flow_branch(&b->yes);
+    if(!strcmp(key,"switch_arm")) {
+        /* 直接移交左臂的待初始化表；右臂從入口快照開始。 */
+        b->then_pending=uninitialized;
+        uninitialized=b->entry_pending;
+        b->entry_pending=(Names){0};
+        return 0;
     }
     if(!strcmp(key,"else")) {
         if(!take("else")) return 0;
@@ -659,13 +665,13 @@ static int branch_action(BranchFrame *b,const char *key) {
     if(!strcmp(key,"tag")) return b->optional.n ? b->present : -1;
     if(!strcmp(key,"present")) { optional_present_proof=b->optional; return 0; }
     if(!strcmp(key,"prove")) { prove_optional_return(b->optional,b->present,1); return 0; }
-    if(!strcmp(key,"chain")) {
-        size_t entry_moves=node_changes.count;
-        b->else_exits=flow_if();
-        size_t end_moves=node_changes.count;
-        node_changes.count=entry_moves;
-        branch_changes(&b->no,end_moves,b->else_exits);
-        return b->else_exits;
+    if(!strcmp(key,"mark_moves")) { b->entry_moves=node_changes.count; return 0; }
+    if(!strcmp(key,"chain")) return b->else_exits=flow_if();
+    if(!strcmp(key,"collect_moves")) {
+        size_t end=node_changes.count;
+        node_changes.count=b->entry_moves;
+        branch_changes(&b->no,end,b->else_exits);
+        return 0;
     }
     if(!strcmp(key,"block")) {
         b->else_exits=flow_branch(&b->no);
@@ -673,49 +679,43 @@ static int branch_action(BranchFrame *b,const char *key) {
     }
     if(!strcmp(key,"loop")) return loop_depth!=0;
 #ifdef VOILES_BRANCHES
-    if(!strcmp(key,"alias_mode")) return b->alias_mode;
-    if(!strcmp(key,"keep_aliases")) { alias_pass(b,1); return 0; }
-    if(!strcmp(key,"next_alias")) {
-        if(b->next_alias==b->alias_limit) return 0;
-        ++b->next_alias;
+    if(!strcmp(key,"pass")) return b->pass;
+    if(!strcmp(key,"keep_aliases")) { branch_pass(b,SAVE_ALIASES,b->start,invalid_aliases.count); return 0; }
+    if(!strcmp(key,"merge_aliases")) {
+        branch_pass(b,APPLY_ALIASES,0,b->count);
+        free(b->changes); b->changes=NULL;
+        return 0;
+    }
+    if(!strcmp(key,"join_left")) { branch_pass(b,JOIN_LEFT,0,b->yes.count); return 0; }
+    if(!strcmp(key,"join_right")) { branch_pass(b,JOIN_RIGHT,0,b->no.count); return 0; }
+    if(!strcmp(key,"left_exits")) return b->then_exits;
+    if(!strcmp(key,"right_exits")) return b->else_exits;
+    if(!strcmp(key,"next")) {
+        if(b->next==b->limit) return 0;
+        ++b->next;
         return 1;
     }
-    if(!strcmp(key,"outer_alias")) return declaration_in(&locals,invalid_aliases.items[b->next_alias-1]);
-    if(!strcmp(key,"save_alias")) { save_alias(b,b->next_alias-1); return 0; }
-    if(!strcmp(key,"next_saved")) {
-        if(b->next_alias==b->alias_limit) return 0;
-        ++b->next_alias;
-        return 1;
+    if(!strcmp(key,"outer_alias")) return declaration_in(&locals,invalid_aliases.items[b->next-1]);
+    if(!strcmp(key,"save_alias")) { save_alias(b,b->next-1); return 0; }
+    if(!strcmp(key,"expired_alias")) return declaration_in(&invalid_aliases,b->changes[b->next-1].alias);
+    if(!strcmp(key,"apply_alias")) { apply_alias(b,b->next-1); return 0; }
+    if(b->pass==JOIN_LEFT || b->pass==JOIN_RIGHT) {
+        int left=b->pass==JOIN_LEFT;
+        Span binding=(left ? b->yes : b->no).items[b->next-1];
+        if(!strcmp(key,"in_other")) return declaration_in(left ? &b->no : &b->yes,binding);
+        if(!strcmp(key,"all")) join_collection(binding,1);
+        else if(!strcmp(key,"some")) join_collection(binding,0);
+        else abort();
+        return 0;
     }
-    if(!strcmp(key,"expired_alias")) return declaration_in(&invalid_aliases,b->changes[b->next_alias-1].alias);
-    if(!strcmp(key,"apply_alias")) { apply_alias(b,b->next_alias-1); return 0; }
 #endif
     if(!strcmp(key,"reset_aliases")) { invalid_aliases.count=b->start; return 0; }
-    if(!strcmp(key,"merge")) {
-#ifdef VOILES_BRANCHES
-        alias_pass(b,2);
-        free(b->changes); b->changes=NULL;
-#endif
+    if(!strcmp(key,"merge_pending")) {
         fputs("} }\n",out);
         merge_pending(b->then_pending,b->then_exits,b->else_exits);
         return 0;
     }
-    if(!strcmp(key,"next_yes")) {
-        if(b->next_yes==b->yes.count) return 0;
-        b->binding=b->yes.items[b->next_yes++];
-        return 1;
-    }
-    if(!strcmp(key,"next_no")) {
-        if(b->next_no==b->no.count) return 0;
-        b->binding=b->no.items[b->next_no++];
-        return 1;
-    }
-    if(!strcmp(key,"in_yes")) return declaration_in(&b->yes,b->binding);
-    if(!strcmp(key,"in_no")) return declaration_in(&b->no,b->binding);
-    if(!strcmp(key,"all")) join_collection(b->binding,1);
-    else if(!strcmp(key,"some")) join_collection(b->binding,0);
-    else abort();
-    return 0;
+    abort();
 }
 
 #ifdef VOILES_BRANCHES
@@ -726,18 +726,17 @@ static int64_t branch_host(void *context,const char *op,const char *key) {
     if(!strcmp(op,"branch_action")) return branch_action(context,key);
     abort();
 }
-/* 每個分段獨立計算自舉步數，與一般字串借用巡覽相同。 */
-static void alias_pass(BranchFrame *b,int mode) {
-    size_t end=mode==1 ? invalid_aliases.count : b->count;
-    b->next_alias=mode==1 ? b->start : 0;
-    b->alias_mode=mode;
-    while(b->next_alias<end) {
-        size_t remaining=end-b->next_alias;
-        b->alias_limit=b->next_alias+(remaining>8192 ? 8192 : remaining);
+/* 分段只限制巡覽游標，保留完整的兩臂與各自的退出狀態。 */
+static void branch_pass(BranchFrame *b,int mode,size_t start,size_t end) {
+    b->next=start;
+    b->pass=mode;
+    while(b->next<end) {
+        size_t remaining=end-b->next;
+        b->limit=b->next+(remaining>8192 ? 8192 : remaining);
         SeedMachine machine={.context=b,.host=branch_host};
-        if(voiles_branches_entry(&machine)!=0 || b->next_alias!=b->alias_limit) abort();
+        if(voiles_branches_entry(&machine)!=0 || b->next!=b->limit) abort();
     }
-    b->alias_mode=0;
+    b->pass=0;
 }
 static int parse_branches(BranchFrame *b) {
     SeedMachine machine={.context=b,.host=branch_host};
@@ -745,7 +744,9 @@ static int parse_branches(BranchFrame *b) {
 }
 #else
 static int parse_branches(BranchFrame *b) {
+    branch_action(b,"snapshot");
     branch_action(b,"then");
+    branch_action(b,"switch_arm");
     if(!b->then_exits || loop_depth) collect_aliases(b);
     invalid_aliases.count=b->start;
     if(branch_action(b,"else")) {
@@ -755,12 +756,16 @@ static int parse_branches(BranchFrame *b) {
         }
         int chain=at("if");
         if(chain && b->present>=2) optional_present_proof=b->optional;
-        branch_action(b,chain?"chain":"block");
+        if(chain) {
+            branch_action(b,"mark_moves");
+            branch_action(b,"chain");
+            branch_action(b,"collect_moves");
+        } else branch_action(b,"block");
         if(!b->else_exits || loop_depth) collect_aliases(b);
         invalid_aliases.count=b->start;
     }
     merge_aliases(b);
-    branch_action(b,"merge");
+    branch_action(b,"merge_pending");
     for(size_t i=0;i<b->yes.count;i++)
         join_collection(b->yes.items[i],b->else_exits || declaration_in(&b->no,b->yes.items[i]));
     for(size_t i=0;i<b->no.count;i++)

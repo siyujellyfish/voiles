@@ -41,12 +41,10 @@ fn lookup(kind:int)->int{
         }
         return 0
     }
-    while(host.local_fact("previous") != 0){
-        if(kind == 1){
-            if(host.local_fact("spelling") != 0){return 1}
-        }else if(kind == 2){
-            if(host.local_fact("declaration") != 0){return 1}
-        }else if(host.local_fact("change") != 0){return 1}
+    var previous:int = host.local_fact("previous_match")
+    while(previous != 0){
+        if(previous == 2){return 1}
+        previous = host.local_fact("previous_match")
     }
     return 0
 }

@@ -108,6 +108,58 @@ static void check_name_search(void) {
     assert(first_name_index(&empty,target)==SIZE_MAX);
 }
 
+/* 反向搜尋以快照上限為準。相同拼字但不同宣告不可遮住目標事件。 */
+static void check_move_search(void) {
+    assert(!node_changes.count);
+    char copy[24];
+    memcpy(copy,entries[0].p,entries[0].n+1);
+    Span other={copy,entries[0].n};
+    record_node_state(entries[0],1);
+    for(size_t i=1;i<LARGE;i++) record_node_state(other,0);
+    assert(node_moved(entries[0]) && !node_moved(other));
+    assert(!node_moved_at(entries[0],0));
+    assert(!node_moved(entries[1]));
+    record_node_state(entries[0],0);
+    assert(!node_moved(entries[0]) && node_moved_at(entries[0],LARGE));
+    free(node_changes.items);
+    node_changes.items=NULL;
+    node_changes.count=node_changes.capacity=0;
+}
+
+#ifdef VOILES_BRANCHES
+/* 直接測試合流階段。重複的單側事件只為施加步數壓力，避免產生
+   五十萬個區域宣告；跨臂命中及各段邊界使用獨立的宣告。 */
+static void check_branch_pass(int right) {
+    assert(!locals.count && !node_changes.count);
+    fill(&locals,6);
+    BranchFrame b={0};
+    Names *large=right ? &b.no : &b.yes;
+    Names *small=right ? &b.yes : &b.no;
+    for(size_t i=0;i<500001;i++) append(large,entries[0]);
+    large->items[BOUNDARY-1]=entries[1];
+    large->items[BOUNDARY]=entries[2];
+    large->items[2*BOUNDARY]=entries[3];
+    large->items[large->count-1]=entries[4];
+    append(small,entries[4]);
+    append(small,entries[5]);
+    record_node_state(entries[4],1);
+    record_node_state(entries[5],1);
+    branch_action(&b,"join_left");
+    assert(!b.pass && b.next==b.yes.count);
+    branch_action(&b,"join_right");
+    assert(!b.pass && b.next==b.no.count);
+    for(size_t i=0;i<4;i++) assert(node_moved(entries[i]));
+    assert(!node_moved(entries[4]) && node_moved(entries[5]));
+    assert(node_changes.count==7);
+    release_names(large);
+    release_names(small);
+    release_names(&locals);
+    free(node_changes.items);
+    node_changes.items=NULL;
+    node_changes.count=node_changes.capacity=0;
+}
+#endif
+
 /* 異質資料表只提供名稱讀取，首個命中位置仍由共用 voil 單元決定。 */
 static void check_structured_names(void) {
     assert(!signature_count && !record_count);
@@ -2241,6 +2293,11 @@ int main(int argc,char **argv) {
     check_commit(BOUNDARY+1);
     check_field_commit();
     check_name_search();
+    check_move_search();
+#ifdef VOILES_BRANCHES
+    check_branch_pass(0);
+    check_branch_pass(1);
+#endif
     check_structured_names();
     check_fixed_names();
     check_collection_probes();
