@@ -893,6 +893,21 @@ static enum StandardResult standard_result(Span);
 static enum StandardResult standard_call_ahead(void);
 static void emit_standard(Span);
 static void standard_text_argument(void);
+#if defined(VOILES_TEXT_EXPRESSION) || defined(VOILES_COLLECTION_ITEMS) || defined(VOILES_COLLECTION_SYNTAX)
+#include "seed_runtime.h"
+typedef int64_t (*SourceUnit)(SeedMachine *);
+/* 回傳 1 表示單元在完整事件後要求續讀。每段使用新機器，保留呼叫端的狀態和游標。 */
+static int64_t run_source_unit(SourceUnit unit,SeedMachine initial,int *resume) {
+    for(;;) {
+        const char *start=cursor;
+        SeedMachine machine=initial;
+        int64_t result=unit(&machine);
+        if(result!=1) return result;
+        if(!resume || cursor<=start) abort();
+        *resume=1;
+    }
+}
+#endif
 #include "text_input.h"
 #include "containers.h"
 #ifdef VOILES_METHOD_DISPATCH

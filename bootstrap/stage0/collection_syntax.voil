@@ -39,28 +39,42 @@ fn declaration()->int{
     return key + status
 }
 
+# 只有讀完元素和逗號才可續讀。重入時必須讀元素，不能接受尾隨逗號。
 fn elements()->int{
-    var status:int = host.collection_step("open")
     const dictionary:int = host.collection_step("dictionary")
-    if(dictionary != 0){
-        if(host.collection_take("}") != 0){return status}
-    }else if(host.collection_take("]") != 0){return status}
-    var more:int = 1
-    while(more != 0){
-        status = status + host.collection_step("item")
-        more = host.collection_take(",")
+    var status:int = 0
+    if(host.collection_step("resume") == 0){
+        if(dictionary != 0){
+            status = host.collection_write("node(DICT,0,SEED_SITE);\n")
+            if(host.collection_take("}") != 0){return status}
+        }else{
+            if(host.collection_step("public") != 0 and host.collection_step("integer_list") != 0){
+                if(host.at("true") != 0 or host.at("false") != 0){return -5}
+            }
+            status = host.collection_write("node(LIST,0,SEED_SITE);\n")
+            if(host.collection_take("]") != 0){return status}
+        }
     }
-    if(dictionary != 0){return status + host.expect("}")}
-    return status + host.expect("]")
+    var left:int = 2048
+    while(left != 0){
+        status = status + host.collection_step("item")
+        if(host.collection_take(",") == 0){
+            if(dictionary != 0){return status + host.expect("}")}
+            return status + host.expect("]")
+        }
+        left = left - 1
+    }
+    return 1
 }
 
 fn initialize()->int{
+    if(host.collection_step("resume") != 0){return elements()}
     if(host.collection_step("dictionary") != 0){
         if(host.collection_take("{") != 0){return elements()}
     }else if(host.collection_take("[") != 0){
         if(host.collection_step("record") != 0){
             const end:int = host.expect("]")
-            return end + host.collection_step("open")
+            return end + host.collection_write("node(LIST,0,SEED_SITE);\n")
         }
         return elements()
     }
@@ -82,14 +96,18 @@ fn method()->int{
     if(host.collection_step("public") != 0 and (host.at("true") != 0 or host.at("false") != 0)){
         if(dictionary != 0){
             if(host.collection_step("bool_key") == 0){return -4}
-        }else if(host.collection_step("bool_value") == 0){return -4}
+        }else if(host.collection_step("bool_value") == 0 and host.collection_step("mask") // 2 % 2 == 0){return -4}
     }
     if(host.collection_step("record") != 0){
         status = status + host.collection_step("append_record")
     }else{
         status = status + host.collection_step("insert")
     }
-    return status + host.expect(")")
+    status = status + host.expect(")")
+    if(host.collection_step("public") != 0 and (host.collection_take("+") != 0 or host.collection_take("-") != 0)){
+        return -6
+    }
+    return status
 }
 
 fn main()->int{

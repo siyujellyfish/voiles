@@ -571,8 +571,49 @@ static void optional_binding(void) {
 #endif
 }
 
-typedef struct { size_t id; int kind, literal, lookup; } ItemFrame;
+typedef struct { size_t id; int kind, literal, lookup, resume; } ItemFrame;
 
+#ifdef VOILES_COLLECTION_ITEMS
+#include "seed_runtime.h"
+extern int64_t voiles_collection_items_entry(SeedMachine *);
+static int64_t item_host(void *context,const char *op,const char *key) {
+    ItemFrame *f=context;
+    if(!strcmp(op,"expect")) { expect(key); return 0; }
+    if(!strcmp(op,"collection_take")) return take(key);
+    if(!strcmp(op,"at")) return at(key);
+    if(!strcmp(op,"item_write")) { fputs(key,out); return 0; }
+    if(strcmp(op,"item_step")) abort();
+    if(!strcmp(key,"resume")) return f->resume;
+    if(!strcmp(key,"public")) return program_diagnostics && !single_source_io;
+    if(!strcmp(key,"digit")) return digit(*cursor);
+    if(!strcmp(key,"decimal")) return decimal_operand();
+    if(!strcmp(key,"lookup")) return f->lookup;
+    if(!strcmp(key,"dict")) return dict_kind(f->kind);
+    if(!strcmp(key,"literal")) return f->literal;
+    if(!strcmp(key,"nested")) return nested_kind(f->kind);
+    if(!strcmp(key,"optional")) return element_mask(f->kind);
+    if(!strcmp(key,"bool_value")) return bool_value_kind(f->kind);
+    if(!strcmp(key,"text_key")) return text_key_kind(f->kind);
+    if(!strcmp(key,"bool_key")) return bool_key_kind(f->kind);
+    if(!strcmp(key,"quoted")) return at("\"");
+    if(!strcmp(key,"space")) space();
+    else if(!strcmp(key,"slot")) fprintf(out,"%zu",f->id);
+    else if(!strcmp(key,"literal_key")) text_literal(0);
+    else if(!strcmp(key,"local_key")) fprintf(out,"%zu",text_id(name()));
+    else if(!strcmp(key,"boolean")) boolean_expression();
+    else if(!strcmp(key,"integer")) native_sum(0);
+    else if(!strcmp(key,"candidate"))
+        optional_value_at(element_mask(f->kind),OPTIONAL_ITEM,f->literal ? last_emitted_site : NULL);
+    else abort();
+    return 0;
+}
+static void parse_item(ItemFrame *f) {
+    SeedMachine machine={.context=f,.host=item_host};
+    int64_t result=run_source_unit(voiles_collection_items_entry,machine,f->lookup ? NULL : &f->resume);
+    if(result==-1) error("靜態錯誤: 容器常值與宣告型別不符");
+    if(result) abort();
+}
+#else
 static int item_step(ItemFrame *f,const char *key) {
     int kind=f->kind;
     size_t id=f->id;
@@ -623,30 +664,6 @@ static int item_step(ItemFrame *f,const char *key) {
     return 0;
 }
 
-#ifdef VOILES_COLLECTION_ITEMS
-#include "seed_runtime.h"
-extern int64_t voiles_collection_items_entry(SeedMachine *);
-static int64_t item_host(void *context,const char *op,const char *key) {
-    ItemFrame *f=context;
-    if(!strcmp(op,"expect")) { expect(key); return 0; }
-    if(!strcmp(op,"collection_take")) return take(key);
-    if(strcmp(op,"item_step")) abort();
-    if(!strcmp(key,"lookup")) return f->lookup;
-    if(!strcmp(key,"dict")) return dict_kind(f->kind);
-    if(!strcmp(key,"literal")) return f->literal;
-    if(!strcmp(key,"nested")) return nested_kind(f->kind);
-    if(!strcmp(key,"optional")) return element_mask(f->kind);
-    if(!strcmp(key,"bool_value")) return bool_value_kind(f->kind);
-    if(!strcmp(key,"text_key")) return text_key_kind(f->kind);
-    if(!strcmp(key,"bool_key")) return bool_key_kind(f->kind);
-    if(!strcmp(key,"quoted")) return at("\"");
-    return item_step(f,key);
-}
-static void parse_item(ItemFrame *f) {
-    SeedMachine machine={.context=f,.host=item_host};
-    voiles_collection_items_entry(&machine);
-}
-#else
 static void parse_item(ItemFrame *f) {
     int k=f->kind;
     if(dict_kind(k)) {
@@ -690,7 +707,7 @@ extern int64_t voiles_collection_syntax_entry(SeedMachine *);
 enum CollectionPhase { COLLECTION_TYPE, COLLECTION_INIT, COLLECTION_METHOD };
 typedef struct {
     enum CollectionPhase phase;
-    int kind, nested, optional, boolean;
+    int kind, nested, optional, boolean, resume;
     size_t id;
     const char *declaration;
 } CollectionSyntax;
@@ -701,7 +718,10 @@ static int64_t collection_syntax_host(void *context,const char *op,const char *k
     if(!strcmp(op,"collection_take")) return take(key);
     if(!strcmp(op,"at")) return at(key);
     if(!strcmp(op,"expect")) { expect(key); return 0; }
+    if(!strcmp(op,"collection_write")) { fputs(key,out); return 0; }
     if(strcmp(op,"collection_step")) abort();
+    if(!strcmp(key,"resume")) return f->resume;
+    if(!strcmp(key,"integer_list")) return k==1;
     if(!strcmp(key,"type")) return f->phase==COLLECTION_TYPE;
     if(!strcmp(key,"method")) return f->phase==COLLECTION_METHOD;
     if(!strcmp(key,"candidates")) {
@@ -717,15 +737,8 @@ static int64_t collection_syntax_host(void *context,const char *op,const char *k
     if(!strcmp(key,"call")) return at_collection_call();
     if(!strcmp(key,"public")) return program_diagnostics && !single_source_io;
     if(!strcmp(key,"bool_key")) return bool_key_kind(k);
-    if(!strcmp(key,"bool_value")) return bool_value_kind(k) || (element_mask(k)&2);
-    if(!strcmp(key,"open")) {
-        if(program_diagnostics && !single_source_io && k==1 && (at("true") || at("false"))) {
-            space();
-            error("靜態錯誤: 容器常值與宣告型別不符");
-        }
-        fprintf(out,"node(%s,0,SEED_SITE);\n",dict_kind(k)?"DICT":"LIST");
-        return 0;
-    }
+    if(!strcmp(key,"bool_value")) return bool_value_kind(k);
+    if(!strcmp(key,"mask")) return element_mask(k);
     if(!strcmp(key,"item")) { collection_insert(f->id,k,1); return 0; }
     if(!strcmp(key,"insert")) { collection_insert(f->id,k,0); return 0; }
     if(!strcmp(key,"append_record")) {
@@ -742,6 +755,8 @@ static int64_t collection_syntax_host(void *context,const char *op,const char *k
 }
 static int parse_collection_syntax(CollectionSyntax *f) {
     SeedMachine machine={.context=f,.host=collection_syntax_host};
+    /* 型別查詢的 1 代表字串鍵，僅初始化階段以 1 續讀。 */
+    if(f->phase==COLLECTION_INIT) return (int)run_source_unit(voiles_collection_syntax_entry,machine,&f->resume);
     return (int)voiles_collection_syntax_entry(&machine);
 }
 #endif
@@ -778,7 +793,9 @@ static void collection_binding(void) {
     expect("=");
     fprintf(out,"AUTO_NODE local_%zu=",locals.count);
     CollectionSyntax init={.phase=COLLECTION_INIT,.kind=kind,.id=locals.count,.declaration=declaration};
-    parse_collection_syntax(&init);
+    int result=parse_collection_syntax(&init);
+    if(result==-5) { space(); error("靜態錯誤: 容器常值與宣告型別不符"); }
+    if(result) abort();
 #else
     if(record_kind>=RECORD_LIST_BASE) {
         expect("="); fprintf(out,"AUTO_NODE local_%zu=",locals.count);
@@ -867,8 +884,9 @@ static void collection_method(void) {
     if(kind>=RECORD_LIST_BASE) { diagnostic.role=VALUE_APPEND; append_record(id,kind); }
     else collection_insert(id,kind,0);
     expect(")");
+    int result=program_diagnostics && !single_source_io && (take("+") || take("-")) ? -6 : 0;
 #endif
-    if(program_diagnostics && !single_source_io && (take("+") || take("-"))) {
+    if(result==-6) {
         const char *rhs=cursor;
         native_sum(0);
         cursor=trim_source(cursor,rhs,1,0);

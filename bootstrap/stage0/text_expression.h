@@ -94,15 +94,9 @@ static int64_t string_host(void *context,const char *op,const char *key) {
 }
 
 static void run_string(StringFrame frame) {
-    int64_t result;
-    for(;;) {
-        const char *start=cursor;
-        SeedMachine machine={.context=&frame,.host=string_host};
-        result=voiles_text_expression_entry(&machine);
-        if(result!=1) break;
-        if(frame.mode!=STRING_LITERAL || cursor<=start) abort();
-        frame.resume=1;
-    }
+    SeedMachine machine={.context=&frame,.host=string_host};
+    int64_t result=run_source_unit(voiles_text_expression_entry,machine,
+                                   frame.mode==STRING_LITERAL ? &frame.resume : NULL);
     switch(result) {
         case 0: if(frame.count) abort(); return;
         case -1: error("索引需要 int"); break;

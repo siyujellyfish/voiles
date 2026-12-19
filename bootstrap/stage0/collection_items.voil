@@ -2,29 +2,73 @@ import host
 
 fn parse_key()->int{
     if(host.item_step("text_key") != 0){
-        if(host.item_step("quoted") != 0){return host.item_step("literal_key")}
-        return host.item_step("local_key")
+        var text:int = host.item_write("AUTO_TEXT key=")
+        if(host.item_step("quoted") != 0){
+            text = text + host.item_step("literal_key")
+        }else{
+            text = text + host.item_write("retain(local_") + host.item_step("local_key") + host.item_write(")")
+        }
+        return text + host.item_write(";\n")
     }
-    if(host.item_step("bool_key") != 0){return host.item_step("boolean_key")}
-    return host.item_step("integer_key")
+    const start:int = host.item_write("int64_t key; {\n")
+    if(host.item_step("bool_key") != 0){
+        return start + host.item_step("boolean") + host.item_write("key=done || part; }\n")
+    }
+    return start + host.item_step("integer") + host.item_write("key=operand_0; }\n")
 }
 
-fn child()->int{
-    var status:int = host.expect("[")
-    status = status + host.item_step("child")
-    if(host.collection_take("]") == 0){
-        var more:int = 1
-        while(more != 0){
-            status = status + host.item_step("number")
-            more = host.collection_take(",")
-        }
-        status = status + host.expect("]")
+fn destination()->int{
+    if(host.item_step("dict") == 0){
+        return host.item_write("add_item(local_") + host.item_step("slot") + host.item_write(",NULL,")
     }
-    return status + host.item_step("save_child")
+    const start:int = host.item_write("set_key(local_") + host.item_step("slot")
+    if(host.item_step("text_key") != 0){return start + host.item_write(",0,take(&key),")}
+    return start + host.item_write(",key,NULL,")
+}
+
+# 已在外層讀取字典鍵。續讀只處理下一個子元素，直到關閉內層清單。
+fn child()->int{
+    var status:int = 0
+    var more:int = 1
+    if(host.item_step("resume") == 0){
+        status = host.expect("[") + host.item_write("AUTO_NODE child=node(LIST,0,SEED_SITE);\n")
+        if(host.collection_take("]") != 0){more = 0}
+    }
+    var left:int = 2048
+    while(more != 0){
+        if(left == 0){return 1}
+        status = status + host.item_write("{\n") + host.item_step("integer")
+        status = status + host.item_write("add_item(child,NULL,node(INTEGER,operand_0,SEED_SITE),SEED_SITE); }\n")
+        left = left - 1
+        more = host.collection_take(",")
+        if(more == 0){status = status + host.expect("]")}
+    }
+    return status + destination() + host.item_write("move_node(&child),SEED_SITE); }\n")
+}
+
+# 只對可直接辨識的常值提早報錯。名稱及其他運算式交給候選解析器。
+fn literal_bit()->int{
+    const status:int = host.item_step("space")
+    if(host.at("true") != 0 or host.at("false") != 0){return 2}
+    if(host.item_step("quoted") != 0){return 4}
+    if(host.item_step("digit") != 0){
+        if(host.item_step("decimal") != 0){return 8}
+        return 1
+    }
+    return status
+}
+
+fn candidate(mask:int)->int{
+    if(host.item_step("literal") != 0 and host.item_step("public") != 0){
+        const bit:int = literal_bit()
+        if(bit != 0 and mask // bit % 2 == 0){return -1}
+    }
+    return host.item_step("candidate") + destination() + host.item_write("move_node(&candidate),SEED_SITE); }\n")
 }
 
 fn main()->int{
     if(host.item_step("lookup") != 0){return parse_key()}
+    if(host.item_step("resume") != 0){return child()}
     var status:int = 0
     if(host.item_step("dict") != 0){
         status = parse_key()
@@ -35,7 +79,10 @@ fn main()->int{
         }
     }
     if(host.item_step("nested") != 0){return status + child()}
-    if(host.item_step("optional") != 0){return status + host.item_step("candidate")}
-    if(host.item_step("bool_value") != 0){return status + host.item_step("boolean")}
-    return status + host.item_step("integer")
+    const mask:int = host.item_step("optional")
+    if(mask != 0){return status + candidate(mask)}
+    if(host.item_step("bool_value") != 0){
+        return status + host.item_step("boolean") + destination() + host.item_write("node(BOOLEAN,done || part,SEED_SITE),SEED_SITE); }\n")
+    }
+    return status + host.item_step("integer") + destination() + host.item_write("node(INTEGER,operand_0,SEED_SITE),SEED_SITE); }\n")
 }
