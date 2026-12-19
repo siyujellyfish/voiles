@@ -38,7 +38,7 @@ static int optional_signature_mask(Span t) {
 static Span scan_signature_type(void) {
     const char *saved=cursor;
 #ifdef VOILES_OPTIONAL_RULES
-    int mask=optional_rule((OptionalQuery){.scan=2});
+    int mask=optional_rule((OptionalQuery){.scan=OPTIONAL_SIGNATURE});
     if(mask>0) {
         if(mask>8 || !optional_types[mask]) abort();
         return (Span){optional_types[mask],strlen(optional_types[mask])};

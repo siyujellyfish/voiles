@@ -323,6 +323,29 @@ static void check_access_events(Span n,int actual,int target) {
 }
 #endif
 
+/* 同名內層可暫時遮住外層 Optional。離開後不可合併兩次宣告的候選。 */
+static void check_optional_shadow(void) {
+    char outer[]="value", inner[]="value", use[]="value";
+    Span a={outer,5},b={inner,5},read={use,5};
+    assert(!locals.count && !optional_ints.count && !optional_mask(read));
+    append(&locals,a);
+    register_optional(a,5);
+    assert(optional_mask(read)==5);
+    append(&locals,b);
+    assert(!optional_int_name(read) && !optional_mask(read));
+    register_optional(b,8);
+    assert(optional_mask(read)==8);
+    --locals.count;
+    assert(optional_mask(read)==5);
+    release_names(&locals);
+    assert(!optional_mask(read));
+    release_names(&optional_ints);
+    release_names(&optional_integer_values);
+    release_names(&optional_boolean_values);
+    release_names(&optional_strings);
+    release_names(&optional_decimals);
+}
+
 static void check_optional_masks(void) {
     assert(!locals.count && !node_changes.count && !borrowed_nodes.count);
     assert(!nesting && !collection_move_floor && !scope_base[1].ints);
@@ -331,6 +354,11 @@ static void check_optional_masks(void) {
     for(int actual=0;actual<16;actual++) {
         register_optional(n,actual);
         assert(optional_mask(n)==actual);
+        expect_order(optional_ints,&n,1);
+        expect_order(optional_integer_values,&n,!!(actual&1));
+        expect_order(optional_boolean_values,&n,!!(actual&2));
+        expect_order(optional_strings,&n,!!(actual&4));
+        expect_order(optional_decimals,&n,!!(actual&8));
         for(int target=0;target<16;target++) {
             for(int imported=0;imported<=1;imported++)
                 assert(optional_call_allowed(actual,target,imported)==
@@ -1462,6 +1490,56 @@ static void check_message_selection(void) {
     printf("診斷用途與流程選擇 %zu 組通過\n",count);
 }
 
+static void check_read_diagnostics(void) {
+    const char *saved_source=source,*saved_cursor=cursor,*saved_return=return_site,*saved_last=last_emitted_site;
+    int saved_program=program_diagnostics,saved_single=single_source_io;
+    DiagnosticSite saved=diagnostic;
+    assert(!delayed_names.count && !delayed_sites.count && !tokens && !rust && !host_imported && !public_cli);
+    Span n=entries[0];
+    const char *input="var x:int\nreturn x";
+    append(&delayed_names,n);
+    append(&delayed_sites,(Span){input,0});
+    append(&delayed_names,n);
+    append(&delayed_sites,(Span){input+4,0});
+    for(unsigned bits=0;bits<128;bits++) {
+        single_source_io=!!(bits&1);
+        program_diagnostics=!!(bits&2);
+        diagnostic=(DiagnosticSite){.control_flow=!!(bits&4),.object_result=!!(bits&8)};
+        if(bits&16) diagnostic.origin.token.p=input;
+        return_site=bits&32 ? input+10 : NULL;
+        last_emitted_site=return_site;
+        const char *delayed=NULL;
+        int expected=0;
+        if(single_source_io) expected=1;
+        else if(program_diagnostics) {
+            if((bits&16) && (!(bits&4) || (bits&8)) && (bits&64)) expected=2;
+            else if(return_site) expected=3;
+        }
+        assert(pending_diagnostic(bits&64 ? n : entries[1],&delayed)==expected);
+        assert(delayed==(expected==2 ? input+4 : NULL));
+    }
+    release_names(&delayed_names); release_names(&delayed_sites);
+    program_diagnostics=1;
+    single_source_io=0;
+    const char *words[]={"return x","if(x)","try{","while(x)","with x","for x","return0","if_","trying",
+                         "while2","within","fork","_return","match(x)","!",""};
+    for(size_t i=0;i<sizeof words/sizeof *words;i++) {
+        source=cursor=words[i];
+        last_emitted_site=NULL;
+        diagnostic=(DiagnosticSite){.field_error="old"};
+        statement_site();
+        assert(cursor==source && diagnostic.origin.token.p==source && !diagnostic.field_error);
+        assert(diagnostic.role==(i==0 ? VALUE_RETURN : VALUE_OTHER));
+        assert(diagnostic.control_flow==(i>0 && i<6));
+        diagnostic.field_error="keep";
+        statement_site();
+        assert(diagnostic.field_error && !strcmp(diagnostic.field_error,"keep"));
+    }
+    source=saved_source; cursor=saved_cursor; return_site=saved_return; last_emitted_site=saved_last;
+    program_diagnostics=saved_program; single_source_io=saved_single; diagnostic=saved;
+    puts("未初始化診斷優先序 128 組與語句首字 16 組通過");
+}
+
 static int diagnostic_rejection(const char *kind) {
     const char *input="a\r\n  original";
     DiagnosticSite site={.role=VALUE_RETURN,.control_flow=1,
@@ -1474,6 +1552,30 @@ static int diagnostic_rejection(const char *kind) {
     else if(!strcmp(kind,"site-single")) single_source_io=1;
     else if(!strcmp(kind,"site-missing")) site.origin.token.p=NULL;
     else if(!strcmp(kind,"site-statement")) statement_error(site,"語句錯誤");
+    else if(!strncmp(kind,"site-read-",10)) {
+        Span n={cursor,1};
+        append(&uninitialized,n);
+        append(&delayed_names,n);
+        append(&delayed_sites,(Span){source+1,0});
+        diagnostic=site;
+        last_emitted_site=return_site=source+2;
+        if(!strcmp(kind,"site-read-single")) single_source_io=1;
+        else if(!strcmp(kind,"site-read-declared")) diagnostic.control_flow=0;
+        else if(!strcmp(kind,"site-read-fallback")) last_emitted_site=NULL;
+        else if(strcmp(kind,"site-read-return")) return 2;
+        require_initialized(n);
+        return 99;
+    } else if(!strcmp(kind,"site-condition")) {
+        condition_site=source+1;
+        reject_condition_type();
+        return 99;
+    } else if(!strcmp(kind,"site-conflict")) {
+        last_emitted_site=source+3;
+        text_conflict();
+    } else if(!strcmp(kind,"site-edit") || !strcmp(kind,"site-await")) {
+        append_invalidation(entries[0],(Invalidation){site.origin,!strcmp(kind,"site-edit") ? OWNER_EDIT : DIRECT_AWAIT});
+        report_expired_alias(0,"借用已失效");
+    }
     else return 2;
     value_failure_at(site,"原始錯誤");
     return 99;
@@ -2143,6 +2245,7 @@ int main(int argc,char **argv) {
     check_fixed_names();
     check_collection_probes();
     check_signature_probes();
+    check_optional_shadow();
     check_optional_masks();
     check_collection_moves();
     check_collection_sites();
@@ -2172,6 +2275,7 @@ int main(int argc,char **argv) {
     check_quote_fraction();
     check_site_paths();
     check_message_selection();
+    check_read_diagnostics();
     check_source_spans();
     check_trivia_boundaries();
     check_token_lookup();

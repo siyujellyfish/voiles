@@ -87,6 +87,49 @@ static int container_type(int key,int nested,int optional,int boolean) {
 #endif
 static int uses_nodes, collection_result, optional_result;
 static Names optional_integer_values, optional_boolean_values;
+/* 候選位元依序為 int、bool、str、float。0 表示探測失敗或沒有直接回傳證明。 */
+#ifdef VOILES_OPTIONAL_RULES
+#include "seed_runtime.h"
+extern int64_t voiles_optional_rules_entry(SeedMachine *);
+enum { OPTIONAL_CANDIDATES=1, OPTIONAL_SIGNATURE, OPTIONAL_REGISTER, OPTIONAL_LOOKUP };
+typedef struct { int scan, test, alternative, mask; Span declaration; } OptionalQuery;
+static Names *optional_table(const char *key) {
+    if(!strcmp(key,"declared")) return &optional_ints;
+    if(!strcmp(key,"int")) return &optional_integer_values;
+    if(!strcmp(key,"bool")) return &optional_boolean_values;
+    if(!strcmp(key,"str")) return &optional_strings;
+    if(!strcmp(key,"float")) return &optional_decimals;
+    abort();
+}
+static int64_t optional_host(void *context,const char *op,const char *key) {
+    OptionalQuery *q=context;
+    if(!strcmp(op,"optional_take") && (q->scan==OPTIONAL_CANDIDATES || q->scan==OPTIONAL_SIGNATURE))
+        return take(key);
+    if(!strcmp(op,"optional_bind") && q->scan==OPTIONAL_REGISTER) {
+        append(optional_table(key),q->declaration);
+        return 0;
+    }
+    if(strcmp(op,"optional_fact")) abort();
+    if(!strcmp(key,"scan")) return q->scan;
+    if(!strcmp(key,"test")) return q->test;
+    if(!strcmp(key,"alternative")) return q->alternative;
+    if(!strcmp(key,"mask")) return q->mask;
+    if(q->scan==OPTIONAL_LOOKUP) return declaration_in(optional_table(key),q->declaration);
+    abort();
+}
+static int optional_rule(OptionalQuery q) {
+    SeedMachine machine={.host=optional_host,.context=&q};
+    return (int)voiles_optional_rules_entry(&machine);
+}
+static int optional_mask(Span n) {
+    size_t id=visible_slot(n);
+    if(id==SIZE_MAX) return 0;
+    return optional_rule((OptionalQuery){.scan=OPTIONAL_LOOKUP,.declaration=locals.items[id]});
+}
+static void register_optional(Span n,int mask) {
+    if(optional_rule((OptionalQuery){.scan=OPTIONAL_REGISTER,.mask=mask,.declaration=n})) abort();
+}
+#else
 static int optional_mask(Span n) {
     if(!optional_int_name(n)) return 0;
     Span d=locals.items[local_index(n)];
@@ -99,26 +142,6 @@ static void register_optional(Span n,int mask) {
     if(mask&2) append(&optional_boolean_values,n);
     if(mask&4) append(&optional_strings,n);
     if(mask&8) append(&optional_decimals,n);
-}
-
-/* 候選位元依序為 int、bool、str、float。0 表示探測失敗或沒有直接回傳證明。 */
-#ifdef VOILES_OPTIONAL_RULES
-#include "seed_runtime.h"
-extern int64_t voiles_optional_rules_entry(SeedMachine *);
-typedef struct { int scan, test, alternative, mask; } OptionalQuery;
-static int64_t optional_host(void *context,const char *op,const char *key) {
-    OptionalQuery *q=context;
-    if(!strcmp(op,"optional_take") && q->scan) return take(key);
-    if(strcmp(op,"optional_fact")) abort();
-    if(!strcmp(key,"scan")) return q->scan;
-    if(!strcmp(key,"test")) return q->test;
-    if(!strcmp(key,"alternative")) return q->alternative;
-    if(!strcmp(key,"mask")) return q->mask;
-    abort();
-}
-static int optional_rule(OptionalQuery q) {
-    SeedMachine machine={.host=optional_host,.context=&q};
-    return (int)voiles_optional_rules_entry(&machine);
 }
 #endif
 static int return_candidate(int test,int alternative,int mask) {
@@ -135,7 +158,7 @@ static int return_candidate(int test,int alternative,int mask) {
 static int scan_optional_candidates(void) {
     const char *saved=cursor;
 #ifdef VOILES_OPTIONAL_RULES
-    int mask=optional_rule((OptionalQuery){.scan=1});
+    int mask=optional_rule((OptionalQuery){.scan=OPTIONAL_CANDIDATES});
     if(mask) return mask;
 #else
     int mask=0;

@@ -615,6 +615,7 @@ for invalid in quote-invalid-escape quote-trailing-escape quote-unclosed quote-n
     span-keyword span-identifier span-name-cut span-int-cut span-name-order span-int-order \
     span-short-quote span-missing-quote span-quote-kind span-arrow-cut span-arrow-kind \
     span-symbol-wide span-hash span-high-byte span-symbol-kind \
+    site-read-single site-read-declared site-read-return site-read-fallback site-condition site-conflict site-edit site-await \
     site-field site-flow site-plain site-single site-missing site-statement \
     move-end move-name move-open move-dot move-arg move-kind move-return move-floor move-write move-borrow move-optional \
     mixed-record mixed-repeat mixed-type mixed-result \
@@ -629,6 +630,14 @@ for invalid in quote-invalid-escape quote-trailing-escape quote-unclosed quote-n
     done
     cmp "$work/quote-original.err" "$work/quote-rebuilt.err"
     case "$invalid" in
+        site-read-single) expected='current.voil:2:1: 靜態錯誤: 變數在所有可達路徑完成初始化前不可讀取' ;;
+        site-read-declared) expected='current.voil:1:2: 靜態錯誤: 此執行路徑需要初值' ;;
+        site-read-return) expected='current.voil:1:3: 靜態錯誤: 回傳型別不符' ;;
+        site-read-fallback) expected='origin.voil:2:3: 靜態錯誤: 回傳型別不符' ;;
+        site-condition) expected='current.voil:1:2: 靜態錯誤: 分支需要 bool 條件' ;;
+        site-conflict) expected='current.voil:1:4: 靜態錯誤: 區域字串仍有有效借用' ;;
+        site-edit) expected='origin.voil:2:3: 靜態錯誤: 區域字串仍有有效借用' ;;
+        site-await) expected='origin.voil:2:3: 靜態錯誤: VB15-01-A：有效借用不得跨直接 await' ;;
         site-field) expected='origin.voil:2:3: 欄位錯誤' ;;
         site-flow) expected='origin.voil:2:3: 靜態錯誤: 回傳型別不符' ;;
         site-plain) expected='origin.voil:2:3: 靜態錯誤: 需要已驗證的 int 返回值' ;;

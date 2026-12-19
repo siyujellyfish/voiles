@@ -31,8 +31,30 @@ fn signature()->int{
     return 0
 }
 
+# 此處處理已驗證的宣告。區域候選與簽章可接受的組合分開判斷。
+fn register()->int{
+    const mask:int = host.optional_fact("mask")
+    var status:int = host.optional_bind("declared")
+    if(mask % 2 != 0){status = status + host.optional_bind("int")}
+    if(mask // 2 % 2 != 0){status = status + host.optional_bind("bool")}
+    if(mask // 4 % 2 != 0){status = status + host.optional_bind("str")}
+    if(mask // 8 % 2 != 0){status = status + host.optional_bind("float")}
+    return status
+}
+
+fn local_mask()->int{
+    if(host.optional_fact("declared") == 0){return 0}
+    var mask:int = host.optional_fact("int")
+    if(host.optional_fact("bool") != 0){mask = mask + 2}
+    if(host.optional_fact("str") != 0){mask = mask + 4}
+    if(host.optional_fact("float") != 0){mask = mask + 8}
+    return mask
+}
+
 fn main()->int{
     const scan:int = host.optional_fact("scan")
+    if(scan == 3){return register()}
+    if(scan == 4){return local_mask()}
     if(scan == 2){return signature()}
     if(scan == 1){return candidates()}
     const tag:int = host.optional_fact("test")

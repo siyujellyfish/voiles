@@ -8,6 +8,25 @@ fn flow()->int{
     return host.diagnostic_fact("typed_local")
 }
 
+# 只比對已取得的完整首字，不再逐次試讀來源。
+fn statement_kind()->int{
+    if(host.diagnostic_word("return") != 0){return 1}
+    if(host.diagnostic_word("if") != 0 or host.diagnostic_word("try") != 0){return 2}
+    if(host.diagnostic_word("with") != 0 or host.diagnostic_word("while") != 0 or host.diagnostic_word("for") != 0){return 2}
+    return 0
+}
+
+# 未初始化的讀取依序使用裸檔讀取點、延遲宣告、回傳語句、一般值診斷。
+fn pending_read()->int{
+    if(host.diagnostic_fact("single_source") != 0){return 1}
+    if(host.diagnostic_fact("program") == 0){return 0}
+    if(host.diagnostic_fact("has_origin") != 0 and flow() == 0){
+        if(host.diagnostic_fact("delayed") != 0){return 2}
+    }
+    if(host.diagnostic_fact("same_return") != 0){return 3}
+    return 0
+}
+
 # 每次讀取一個來源事件，括號配對與恢復規則由語言單元決定。
 fn scan_delimiters()->int{
     var status:int = 0
@@ -265,6 +284,8 @@ fn main()->int{
     if(mode == 19){return quoted_output(1)}
     if(mode == 20){return token_shape()}
     # 純流程查詢不需要來源。診斷以原語句位置為準，無有效來源時保留原錯誤。
+    if(host.diagnostic_fact("query_kind") != 0){return statement_kind()}
+    if(host.diagnostic_fact("query_pending") != 0){return pending_read()}
     if(host.diagnostic_fact("query_flow") != 0){return flow()}
     if(host.diagnostic_fact("program") == 0){return 0}
     if(host.diagnostic_fact("single_source") != 0){return 0}
