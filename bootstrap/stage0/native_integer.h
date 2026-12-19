@@ -109,7 +109,7 @@ extern int64_t voiles_operators_entry(SeedMachine *);
 static inline void condition_operand(void);
 static inline void additive_term(const char *local);
 static void native_product(unsigned depth);
-typedef struct { const char *mode, *position, *operation, *local; unsigned depth; } OperatorFrame;
+typedef struct { const char *mode, *position, *operation, *local; unsigned depth; int resume; } OperatorFrame;
 
 static int64_t operator_host(void *context,const char *op,const char *arg) {
     OperatorFrame *frame=context;
@@ -120,7 +120,10 @@ static int64_t operator_host(void *context,const char *op,const char *arg) {
         additive_term(frame->local);
         return 0;
     }
-    if(!strcmp(op,"operator_mode")) return !strcmp(frame->mode,arg);
+    if(!strcmp(op,"operator_mode")) {
+        if(!strcmp(arg,"resume")) return frame->resume;
+        return !strcmp(frame->mode,arg);
+    }
     if(!strcmp(op,"operator_take")) {
         const char *saved=cursor;
         space();
@@ -180,7 +183,8 @@ static int64_t operator_host(void *context,const char *op,const char *arg) {
 }
 static void drive_operators(OperatorFrame frame) {
     SeedMachine machine={.host=operator_host,.context=&frame};
-    if(voiles_operators_entry(&machine)) abort();
+    int *resume=!strcmp(frame.mode,"factor") ? NULL : &frame.resume;
+    if(run_source_unit(voiles_operators_entry,machine,resume,2) || frame.operation) abort();
 }
 static void parse_operators(const char *mode,unsigned depth) {
     drive_operators((OperatorFrame){.mode=mode,.depth=depth});

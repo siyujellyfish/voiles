@@ -5,55 +5,6 @@ struct Token{
     var end:int
 }
 
-fn letter(b:int)->bool{
-    return b >= 65 and b <= 90 or b >= 97 and b <= 122 or b == 95
-}
-
-fn digit(b:int)->bool{
-    return b >= 48 and b <= 57
-}
-
-# 小寫 a..z 編為 1..26，每字母占五位；最長關鍵字八字母。
-fn keyword(key:int)->bool{
-    if(key < 674469){
-        if(key < 6642){
-            if(key < 307){
-                # fn, if
-                return key == 206 or key == 294
-            } else {
-                # is, or, and
-                return key == 307 or key == 498 or key == 1476
-            }
-        } else {
-            if(key < 22578){
-                # for, not, try
-                return key == 6642 or key == 14836 or key == 21081
-            } else {
-                # var, else, none
-                return key == 22578 or key == 176741 or key == 474565
-            }
-        }
-    } else {
-        if(key < 24388997){
-            if(key < 3652212){
-                # true, async, break
-                return key == 674469 or key == 1697219 or key == 2692139
-            } else {
-                # const, false, share
-                return key == 3652212 or key == 6337125 or key == 20186693
-            }
-        } else {
-            if(key < 609900110){
-                # while, except, import
-                return key == 24388997 or key == 193041940 or key == 316161620
-            } else {
-                # return, struct, continue
-                return key == 609900110 or key == 659117172 or key == 119676385957
-            }
-        }
-    }
-}
-
 fn scan(data:list[int],lines:bool,stream:bool)->list[Token]{
     var tokens:list[Token] = []
     const size:int = len(data)
@@ -92,9 +43,10 @@ fn scan(data:list[int],lines:bool,stream:bool)->list[Token]{
                 next = -1
                 if(i < size){ with data[i] as look{ next = look } }
             }
-        } else if(b >= 65 and b <= 122 and letter(b)){
+        } else if(b >= 65 and b <= 90 or b >= 97 and b <= 122 or b == 95){
+            # 小寫 a..z 編為 1..26，每字母占五位。逐位元組掃描不消耗函式呼叫預算。
             var key:int = b - 96
-            while(letter(next) or digit(next)){
+            while(next >= 65 and next <= 90 or next >= 97 and next <= 122 or next == 95 or next >= 48 and next <= 57){
                 if(key > 0 and i - start < 8 and next >= 97 and next <= 122){
                     key = key * 32 + next - 96
                 } else { key = 0 }
@@ -102,7 +54,44 @@ fn scan(data:list[int],lines:bool,stream:bool)->list[Token]{
                 next = -1
                 if(i < size){ with data[i] as look{ next = look } }
             }
-            if(key > 0 and keyword(key)){ kind = 1 } else { kind = 2 }
+            kind = 2
+            if(key < 674469){
+                if(key < 6642){
+                    if(key < 307){
+                        # fn, if
+                        if(key == 206 or key == 294){ kind = 1 }
+                    } else {
+                        # is, or, and
+                        if(key == 307 or key == 498 or key == 1476){ kind = 1 }
+                    }
+                } else {
+                    if(key < 22578){
+                        # for, not, try
+                        if(key == 6642 or key == 14836 or key == 21081){ kind = 1 }
+                    } else {
+                        # var, else, none
+                        if(key == 22578 or key == 176741 or key == 474565){ kind = 1 }
+                    }
+                }
+            } else {
+                if(key < 24388997){
+                    if(key < 3652212){
+                        # true, async, break
+                        if(key == 674469 or key == 1697219 or key == 2692139){ kind = 1 }
+                    } else {
+                        # const, false, share
+                        if(key == 3652212 or key == 6337125 or key == 20186693){ kind = 1 }
+                    }
+                } else {
+                    if(key < 609900110){
+                        # while, except, import
+                        if(key == 24388997 or key == 193041940 or key == 316161620){ kind = 1 }
+                    } else {
+                        # return, struct, continue
+                        if(key == 609900110 or key == 659117172 or key == 119676385957){ kind = 1 }
+                    }
+                }
+            }
         } else if(b == 34){
             var multiline:bool = false
             if(next == 34 and i + 1 < size){

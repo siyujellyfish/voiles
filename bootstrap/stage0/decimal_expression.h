@@ -4,6 +4,7 @@ extern int64_t voiles_decimal_expression_entry(SeedMachine *);
 typedef enum { REAL_PROBE, REAL_ATOM, REAL_PRODUCT, REAL_EXPRESSION, REAL_SIGNATURE } RealMode;
 typedef struct {
     RealMode mode;
+    int resume;
     Span name, function, first;
 } RealFrame;
 static int run_real(RealFrame frame);
@@ -38,6 +39,7 @@ static int probe_fraction(void) {
 
 static int real_fact(RealFrame *f,const char *key) {
     if(!strcmp(key,"fraction_probe")) return 0;
+    if(!strcmp(key,"resume")) return f->resume;
     if(!strcmp(key,"probe")) return f->mode==REAL_PROBE;
     if(!strcmp(key,"signature")) return f->mode==REAL_SIGNATURE;
     if(!strcmp(key,"atom")) return f->mode==REAL_ATOM;
@@ -92,7 +94,8 @@ static int64_t real_host(void *context,const char *op,const char *key) {
    independent of the helper's own call depth. */
 static int run_real(RealFrame frame) {
     SeedMachine machine={.context=&frame,.host=real_host};
-    switch(voiles_decimal_expression_entry(&machine)) {
+    int *resume=frame.mode==REAL_ATOM || frame.mode==REAL_SIGNATURE ? NULL : &frame.resume;
+    switch(run_source_unit(voiles_decimal_expression_entry,machine,resume,2)) {
         case 0: return 0;
         case 1: if(frame.mode==REAL_PROBE) return 1; abort();
         case -1: error("十進位運算巢狀過深"); break;

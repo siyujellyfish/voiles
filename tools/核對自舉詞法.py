@@ -33,6 +33,8 @@ with TemporaryDirectory() as directory:
     for index, data in enumerate((b'""""""fn"""( # } \r\n"" )"""name\r',
                                  '"""甲\n乙"""42""" # "" x"""'.encode("utf-8"),
                                  b'/09: @AZ[\\]^_`az{|}~ 0a 9Z _9 A0 fn0 a00 1234567890 ->',
+                                 b'fn if is or and for not try var else none true async break const false '
+                                 b'share while except import return struct continue _fn if0 AND and_ continuex',
                                  b'#fn ( }\r\n"#" # " \rname#tail', b"", b"fn abc()->int{ return 42 }",
                                  'a\r\n(\nb\r)\r甲'.encode("utf-8"),
                                  b'\xffa\xc0\xaf', b'"a\\\\" "b\\"c"')):

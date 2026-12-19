@@ -2,7 +2,7 @@ import host
 
 fn atom()->int{
     if(host.single_take("(") != 0){
-        const result:int = expression()
+        const result:int = host.single_group()
         if(host.single_take(")") == 0){return 0}
         return result
     }
@@ -27,8 +27,12 @@ fn validate()->int{
 }
 
 fn expression()->int{
-    var valid:int = atom()
+    var valid:int = 1
+    if(host.single_mode("resume") == 0){valid = atom()}
+    var left:int = 2048
     while(valid != 0){
+        if(left == 0){return 2}
+        left = left - 1
         if(host.single_take("+") != 0){
             valid = atom()
             if(valid != 0 and operands() != 0){valid = host.single_reduce("+")}
@@ -41,21 +45,25 @@ fn expression()->int{
 }
 
 fn main()->int{
+    if(host.single_mode("group") != 0){return expression()}
     if(host.single_mode("return") != 0){
         const valid:int = expression()
+        if(valid == 2){return 2}
         if(valid != 0){
             if(host.single_take("*") != 0 or host.single_take(";") != 0){return host.single_error("return")}
             return validate()
         }
         return 0
     }
-    if(host.single_atom() == 0){return 0}
+    if(host.single_mode("resume") == 0 and host.single_atom() == 0){return 0}
     if(host.single_mode("condition") != 0){
         if(host.single_take(")") == 0){return host.single_error("condition")}
         return validate()
     }
-    if(host.single_take("+") != 0 or host.single_take("-") != 0){
-        return expression() + host.single_error("initializer")
+    if(host.single_mode("resume") != 0 or host.single_take("+") != 0 or host.single_take("-") != 0){
+        const result:int = expression()
+        if(result == 2){return 2}
+        return host.single_error("initializer")
     }
     return 0
 }

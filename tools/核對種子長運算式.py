@@ -1,0 +1,107 @@
+"""核對長鏈續讀、布林短路、掃描跨度與裸檔常值檢查。"""
+import filecmp
+import os
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+first, rebuilt, lexer, logic_parser = sys.argv[1:]
+env = dict(os.environ, VOILES_PUBLIC_CLI='1')
+
+
+def source(body):
+    path.write_text('fn main()->int{\n' + body + '\n}\n', encoding='utf-8')
+
+
+def scan():
+    with rows.open('w', encoding='utf-8') as output:
+        subprocess.run([lexer, path, '--compact'], stdout=output, check=True, timeout=45)
+
+
+def emit(binary, dest, mode, *args):
+    with dest.open('w', encoding='utf-8') as output:
+        run = subprocess.run([binary, mode, path, *args], stdout=output, stderr=subprocess.PIPE,
+                             encoding='utf-8', env=env, timeout=60)
+    return run.returncode, run.stderr
+
+
+def check(body, *, valid=True, compact=True, execute=False, mode='emit-c'):
+    source(body)
+    ref = emit(first, expected, mode)
+    if ref[0] != int(not valid) or bool(expected.stat().st_size) != valid or bool(ref[1]) == valid:
+        raise AssertionError((body[-100:], ref))
+    inputs = [(rebuilt, ())]
+    if compact:
+        scan()
+        inputs.extend((binary, ('--tokens', rows)) for binary in (first, rebuilt))
+    for binary, args in inputs:
+        result = emit(binary, actual, mode, *args)
+        filecmp.clear_cache()
+        if result != ref or not filecmp.cmp(actual, expected, shallow=False):
+            raise AssertionError((binary, args, body[-100:], result, ref))
+    if execute:
+        run = subprocess.run([rebuilt, 'run', path], capture_output=True, encoding='utf-8', env=env, timeout=45)
+        if (run.returncode, run.stdout, run.stderr) != (0, '42\n', ''):
+            raise AssertionError((body[-100:], run.returncode, run.stdout, run.stderr[:200]))
+
+
+def single(expr, reason=''):
+    source('return ' + expr)
+    run = subprocess.run([rebuilt, 'check-single', path], env=env, capture_output=True,
+                         encoding='utf-8', timeout=45)
+    if run.returncode != int(bool(reason)) or run.stdout or bool(run.stderr) != bool(reason) or reason not in run.stderr:
+        raise AssertionError((expr[-100:], run.returncode, run.stdout, run.stderr[:200]))
+
+
+with TemporaryDirectory() as directory:
+    root = Path(directory)
+    path, rows = root / 'main.voil', root / 'main.tokens'
+    expected, actual = root / 'first.out', root / 'rebuilt.out'
+
+    # 檢查全部關鍵字、相似名稱及跨過舊預算的單一識別字。
+    words = 'fn if is or and for not try var else none true async break const false share while except import return struct continue'.split()
+    identifiers = [word + end for word in words for end in ('0', '_', 'A', 'a')]
+    identifiers += ['_1', 'A9', 'a' * 500001]
+    path.write_text(' '.join(words + identifiers), encoding='utf-8')
+    scan()
+    offset = 0
+    with rows.open(encoding='utf-8') as stream:
+        for i, word in enumerate(words + identifiers):
+            kind = 1 if i < len(words) else 2
+            assert stream.readline() == f'{kind} {offset} {offset + len(word)}\n'
+            offset += len(word) + 1
+        assert stream.read() == f'9 {offset - 1} {offset - 1}\n'
+
+    # 舊 Rust 產生器走 compiler.voil 遞迴子集，僅核對其既有支援範圍。
+    check('if(' + 'not ' * 128 + 'true){return 42}else{return 1}', mode='emit-rust')
+    for n in (2047, 2048, 2049, 4097):
+        run = n == 2049
+        check('return 40' + '+0' * n + '+2', execute=run)
+        check('return (44' + '-0' * n + '-2)', execute=run)
+        check('return 84' + '*1' * n + '//2', execute=run)
+        check('var x:float=1.0' + '+0.0' * n + '+1.0\nif(x!=2.0){return 1}\nreturn 42', execute=run)
+        check('var x:float=1.0' + '*1.0' * n + '/2.0\nif(x!=0.5){return 1}\nreturn 42', execute=run)
+        check('if(true' + ' and true' * n + ' or 1/0==1){return 42}else{return 1}', execute=run)
+        check('if(false' + ' or false' * n + ' and 1/0==1){return 1}else{return 42}', execute=run)
+        condition = 'not ' * n + ('false' if n % 2 else 'true')
+        check('if(' + condition + '){return 42}else{return 1}', execute=run)
+        check('if((true' + ' and true' * n + ')){return 42}else{return 1}')
+        single('(40' + '+0' * n + '+2)')
+
+    for expr in ['42' + '+0' * 2048 + '+', '42' + '*1' * 2048 + '*', '(1' + '+0' * 2048]:
+        check('return ' + expr, valid=False)
+    check('if((true' + ' and true' * 2048 + '){return 42}', valid=False)
+    single('(42' + '+0' * 2048 + '+true)', '2:4108: 靜態錯誤: 整數加減右運算元必須為 int')
+    single('(9223372036854775807' + '+0' * 2048 + '+1)', '2:9: 靜態錯誤: 已確定的整數運算超出有號 64 位元範圍')
+    single('(' * 94 + '42' + ')' * 94)
+    single('(' * 95 + '42' + ')' * 95, '自舉編譯預算耗盡')
+
+    # 大型案例只核對產碼，不要求系統 C 編譯器編譯數十 MB 的單一函式。
+    check('if(' + 'not ' * 500001 + 'false){return 42}else{return 0}')
+    source('if(' + 'not ' * 500001 + 'false){return 42}else{return 1}')
+    assert emit(first, expected, 'emit-rust') == (0, '')
+    assert emit(logic_parser, actual, 'emit-rust') == (0, '')
+    assert expected.stat().st_size > 1500000 and filecmp.cmp(actual, expected, shallow=False)
+    check('return 42' + '+0' * 500001, compact=False)
+    single('(42' + '+0' * 500001 + ')')
