@@ -2,7 +2,7 @@ import host
 
 fn collect_aliases()->int{
     var status:int = 0
-    while(host.branch_action("next_alias") != 0){
+    while(host.branch_action("next") != 0){
         if(host.branch_action("outer_alias") != 0){
             status = status + host.branch_action("save_alias")
         }
@@ -12,7 +12,7 @@ fn collect_aliases()->int{
 
 fn merge_aliases()->int{
     var status:int = 0
-    while(host.branch_action("next_saved") != 0){
+    while(host.branch_action("next") != 0){
         if(host.branch_action("expired_alias") == 0){
             status = status + host.branch_action("apply_alias")
         }
@@ -20,18 +20,26 @@ fn merge_aliases()->int{
     return status
 }
 
-fn join(left:int,right:int)->int{
-    var status:int = host.branch_action("merge")
-    while(host.branch_action("next_yes") != 0){
-        if(right != 0 or host.branch_action("in_no") != 0){
+# 先處理左臂，再處理只在右臂改變的宣告。跨段仍查詢完整的另一臂。
+fn join_left()->int{
+    const exits:int = host.branch_action("right_exits")
+    var status:int = 0
+    while(host.branch_action("next") != 0){
+        if(exits != 0 or host.branch_action("in_other") != 0){
             status = status + host.branch_action("all")
         }else{
             status = status + host.branch_action("some")
         }
     }
-    while(host.branch_action("next_no") != 0){
-        if(host.branch_action("in_yes") == 0){
-            if(left != 0){
+    return status
+}
+
+fn join_right()->int{
+    const exits:int = host.branch_action("left_exits")
+    var status:int = 0
+    while(host.branch_action("next") != 0){
+        if(host.branch_action("in_other") == 0){
+            if(exits != 0){
                 status = status + host.branch_action("all")
             }else{
                 status = status + host.branch_action("some")
@@ -50,27 +58,36 @@ fn finish_arm(exits:int)->int{
 }
 
 fn main()->int{
-    const mode:int = host.branch_action("alias_mode")
+    const mode:int = host.branch_action("pass")
     if(mode == 1){return collect_aliases()}
     if(mode == 2){return merge_aliases()}
+    if(mode == 3){return join_left()}
+    if(mode == 4){return join_right()}
+    var status:int = host.branch_action("snapshot")
     const left:int = host.branch_action("then")
-    var aliases:int = finish_arm(left)
+    status = status + host.branch_action("switch_arm")
+    status = status + finish_arm(left)
     var right:int = 0
     if(host.branch_action("else") != 0){
         # 缺失測試的反面可直接縮限。型別測試只把非缺失證明交給 else if。
         const tag:int = host.branch_action("tag")
         if(tag == 0){
-            aliases = aliases + host.branch_action("present") + host.branch_action("prove")
+            status = status + host.branch_action("present") + host.branch_action("prove")
         }
         if(host.at("if") != 0){
-            if(tag >= 2){aliases = aliases + host.branch_action("present")}
+            if(tag >= 2){status = status + host.branch_action("present")}
+            status = status + host.branch_action("mark_moves")
             right = host.branch_action("chain")
+            status = status + host.branch_action("collect_moves")
         }else{
             right = host.branch_action("block")
         }
-        aliases = aliases + finish_arm(right)
+        status = status + finish_arm(right)
     }
-    const status:int = aliases + join(left,right)
+    status = status + host.branch_action("merge_aliases")
+    status = status + host.branch_action("merge_pending")
+    status = status + host.branch_action("join_left")
+    status = status + host.branch_action("join_right")
     if(left != 0 and right != 0){return 1}
     return status
 }

@@ -34,15 +34,15 @@ static int64_t binding_fact(void *context,const char *op,const char *key) {
         return matched ? 2 : 1;
     }
     if(!strcmp(key,"lookup")) return q->kind;
-    if(!strcmp(key,"previous")) {
+    if(!strcmp(key,"previous_match")) {
+        if(q->kind==BY_FIRST_NAME) abort();
         if(q->next==q->floor) return 0;
         --q->next;
-        return 1;
+        Span candidate=q->kind==BY_CHANGE ? node_changes.items[q->next].binding : q->table->items[q->next];
+        int matched=q->kind==BY_NAME ? same(candidate,q->target) : candidate.p==q->target.p;
+        return matched ? 2 : 1;
     }
     if(!strcmp(key,"first_allowed")) return !q->filter || q->filter(q->next-1,q->filter_context);
-    if(!strcmp(key,"spelling")) return same(q->table->items[q->next],q->target);
-    if(!strcmp(key,"declaration")) return q->table->items[q->next].p==q->target.p;
-    if(!strcmp(key,"change")) return node_changes.items[q->next].binding.p==q->target.p;
     abort();
 }
 #endif
@@ -52,8 +52,9 @@ static size_t binding_index(const Names *table,Span target,size_t limit,enum Loo
     while(q.next) {
         q.floor=q.next>8192 ? q.next-8192 : 0;
         SeedMachine machine={.context=&q,.host=binding_fact};
-        if(voiles_local_rules_entry(&machine)) return q.next;
-        if(q.next!=q.floor) abort();
+        int64_t result=voiles_local_rules_entry(&machine);
+        if(result==1) return q.next;
+        if(result!=0 || q.next!=q.floor) abort();
     }
 #else
     while(limit) {
