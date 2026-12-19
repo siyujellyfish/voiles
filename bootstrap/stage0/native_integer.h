@@ -6,12 +6,11 @@ static void native_sum(unsigned depth);
    nested argument. Host bootstrapping deliberately retains its old ABI. */
 static void emit_arithmetic_site(const char *position) {
     if(host_imported || public_cli) return;
-    size_t line,column;
-    voiles_position(source,position,&line,&column);
+    SitePosition site=emitted_position(position);
     const char *base=strrchr(file,'/');
     fputs("seed_site=\"",out);
     emit_site_path(out,base ? base+1 : file);
-    fprintf(out,":%zu:%zu\";\n",line,column);
+    fprintf(out,":%zu:%zu\";\n",site.line,site.column);
 }
 
 static int emit_minimum(unsigned depth) {

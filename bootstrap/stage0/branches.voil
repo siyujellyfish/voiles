@@ -57,7 +57,13 @@ fn main()->int{
     var aliases:int = finish_arm(left)
     var right:int = 0
     if(host.branch_action("else") != 0){
+        # 缺失測試的反面可直接縮限。型別測試只把非缺失證明交給 else if。
+        const tag:int = host.branch_action("tag")
+        if(tag == 0){
+            aliases = aliases + host.branch_action("present") + host.branch_action("prove")
+        }
         if(host.at("if") != 0){
+            if(tag >= 2){aliases = aliases + host.branch_action("present")}
             right = host.branch_action("chain")
         }else{
             right = host.branch_action("block")

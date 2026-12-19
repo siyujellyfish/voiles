@@ -31,8 +31,15 @@ fn step()->int{
 }
 
 fn main()->int{
+    var left:int = 2048
     while(host.at("}") == 0){
+        if(left == 0){return 2}
+        left = left - 1
         if(host.flow_action("site") != 0){return 1}
+        # 證明只交給區塊中緊鄰的 if。分段不會重新授權。
+        if(host.flow_fact("proof") != 0 and host.at("if") == 0){
+            if(host.flow_action("clear") != 0){return 1}
+        }
         if(step() != 0){return 1}
     }
     return 0

@@ -2,7 +2,9 @@
 static int flow_action(Span *proof,const char *key) {
     if(!strcmp(key,"site")) {
         statement_site();
+#ifndef VOILES_FLOW
         if(!at("if")) *proof=(Span){0};
+#endif
         return 0;
     }
     if(!strcmp(key,"match")) return native_match();
@@ -48,8 +50,12 @@ static int flow_action(Span *proof,const char *key) {
 extern int64_t voiles_flow_entry(SeedMachine *);
 static int64_t flow_host(void *context,const char *op,const char *key) {
     if(!strcmp(op,"at")) return at(key);
-    if(!strcmp(op,"flow_action")) return flow_action(context,key);
+    if(!strcmp(op,"flow_action")) {
+        if(!strcmp(key,"clear")) { *(Span *)context=(Span){0}; return 0; }
+        return flow_action(context,key);
+    }
     if(strcmp(op,"flow_fact")) abort();
+    if(!strcmp(key,"proof")) return ((Span *)context)->n!=0;
     if(!strcmp(key,"loop")) return loop_depth!=0;
     if(!strcmp(key,"record")) return returned_record!=NULL;
     if(!strcmp(key,"none")) return none_result;
@@ -64,7 +70,10 @@ static int64_t flow_host(void *context,const char *op,const char *key) {
 }
 static int flow_sequence(Span proof) {
     SeedMachine machine={.context=&proof,.host=flow_host};
-    return voiles_flow_entry(&machine)!=0;
+    int resume=0;
+    int64_t result=run_source_unit(voiles_flow_entry,machine,&resume,2);
+    if(result!=0 && result!=1) abort();
+    return (int)result;
 }
 #else
 static int flow_sequence(Span proof) {
