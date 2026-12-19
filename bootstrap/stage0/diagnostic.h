@@ -35,13 +35,27 @@ static const struct { const char *plain,*flow; } value_messages[]={
 #ifdef VOILES_DIAGNOSTIC
 #include "seed_runtime.h"
 extern int64_t voiles_diagnostic_entry(SeedMachine *);
-enum DiagnosticMode { QUERY_VALUE, QUERY_FLOW, QUERY_STATEMENT };
-typedef struct { DiagnosticSite site; enum DiagnosticMode mode; } DiagnosticQuery;
+enum DiagnosticMode { QUERY_VALUE, QUERY_FLOW, QUERY_STATEMENT, QUERY_KIND, QUERY_PENDING };
+typedef struct {
+    DiagnosticSite site;
+    enum DiagnosticMode mode;
+    Span name;
+    const char *delayed;
+} DiagnosticQuery;
+static const char *delayed_origin(Span n);
 static int64_t diagnostic_fact(void *context,const char *op,const char *fact) {
-    const DiagnosticQuery *query=context;
+    DiagnosticQuery *query=context;
     const DiagnosticSite *d=&query->site;
+    if(!strcmp(op,"diagnostic_word") && query->mode==QUERY_KIND) return is(d->origin.token,fact);
     if(strcmp(op,"diagnostic_fact")) abort();
     if(!strcmp(fact,"delimiter_mode")) return 0;
+    if(!strcmp(fact,"query_kind")) return query->mode==QUERY_KIND;
+    if(!strcmp(fact,"query_pending")) return query->mode==QUERY_PENDING;
+    if(!strcmp(fact,"delayed") && query->mode==QUERY_PENDING) {
+        query->delayed=delayed_origin(query->name);
+        return query->delayed!=NULL;
+    }
+    if(!strcmp(fact,"same_return")) return return_site && return_site==last_emitted_site;
     if(!strcmp(fact,"query_flow")) return query->mode==QUERY_FLOW;
     if(!strcmp(fact,"query_statement")) return query->mode==QUERY_STATEMENT;
     if(!strcmp(fact,"program")) return program_diagnostics;
@@ -57,10 +71,12 @@ static int64_t diagnostic_fact(void *context,const char *op,const char *fact) {
     if(!strcmp(fact,"typed_local")) return d->typed_local;
     abort();
 }
-static int diagnostic_choice(DiagnosticSite d,enum DiagnosticMode mode) {
-    DiagnosticQuery query={d,mode};
-    SeedMachine machine={.context=&query,.host=diagnostic_fact};
+static int query_diagnostic(DiagnosticQuery *query) {
+    SeedMachine machine={.context=query,.host=diagnostic_fact};
     return (int)voiles_diagnostic_entry(&machine);
+}
+static int diagnostic_choice(DiagnosticSite d,enum DiagnosticMode mode) {
+    return query_diagnostic(&(DiagnosticQuery){.site=d,.mode=mode});
 }
 static int flow_diagnostic(DiagnosticSite d) { return diagnostic_choice(d,QUERY_FLOW); }
 static int statement_ready(DiagnosticSite d) { return diagnostic_choice(d,QUERY_STATEMENT); }

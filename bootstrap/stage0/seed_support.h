@@ -43,12 +43,13 @@ static inline void error(const char *reason) {
     report_at(file,source,cursor,reason);
     exit(1);
 }
-#include "diagnostic.h"
 static inline int first(char c) { return (c>='a'&&c<='z') || (c>='A'&&c<='Z') || c=='_'; }
 static inline int digit(char c) { return c>='0' && c<='9'; }
 static inline int word(char c) { return first(c) || digit(c); }
 static inline int same(Span a,Span b) { return a.n==b.n && !memcmp(a.p,b.p,a.n); }
 static inline int is(Span a,const char *s) { return same(a,(Span){s,strlen(s)}); }
+static const char *last_emitted_site, *condition_site;
+#include "diagnostic.h"
 #ifdef VOILES_LOCAL_RULES
 static size_t fixed_name_id(Span,const char *const *,size_t);
 #endif
@@ -296,9 +297,8 @@ static inline int take(const char *token) {
     cursor+=size;
     return 1;
 }
-static const char *last_emitted_site, *condition_site;
 static inline void reject_condition_type(void) {
-    if(program_diagnostics && !single_source_io && condition_site) {
+    if(statement_ready((DiagnosticSite){.origin.token.p=condition_site})) {
         cursor=condition_site;
         error("靜態錯誤: 分支需要 bool 條件");
     }
@@ -315,9 +315,15 @@ static inline void statement_site(void) {
     if(first(*end)) end=scan_source_span(end,0);
     else if(*end) ++end;
     diagnostic.origin=(SourceSpan){file,source,{cursor,(size_t)(end-cursor)}};
+#ifdef VOILES_DIAGNOSTIC
+    int kind=diagnostic_choice(diagnostic,QUERY_KIND);
+    diagnostic.role=kind==1 ? VALUE_RETURN : VALUE_OTHER;
+    if(kind==2) diagnostic.control_flow=1;
+#else
     diagnostic.role=starts("return") ? VALUE_RETURN : VALUE_OTHER;
     if(starts("if") || starts("try") || starts("with") || starts("while") || starts("for"))
         diagnostic.control_flow=1;
+#endif
     if(!public_cli) return;
     size_t line,column;
     voiles_position(source,cursor,&line,&column);
@@ -539,21 +545,33 @@ static int local_allowed(LocalRule kind,Span n) {
 static int pending_name(Span n) {
     return uninitialized.count && local_allowed(PENDING_READ,n);
 }
+static const char *delayed_origin(Span n) {
+    size_t i=binding_index(&delayed_names,n,delayed_names.count,BY_NAME);
+    return i==SIZE_MAX ? NULL : delayed_sites.items[i].p;
+}
+static int pending_diagnostic(Span n,const char **delayed) {
+#ifdef VOILES_DIAGNOSTIC
+    DiagnosticQuery query={.site=diagnostic,.mode=QUERY_PENDING,.name=n};
+    int result=query_diagnostic(&query);
+    *delayed=query.delayed;
+    return result;
+#else
+    if(single_source_io) return 1;
+    if(!program_diagnostics) return 0;
+    if(diagnostic.origin.token.p && !flow_diagnostic(diagnostic) && (*delayed=delayed_origin(n))) return 2;
+    if(return_site && return_site==last_emitted_site) return 3;
+    return 0;
+#endif
+}
 static void require_initialized(Span n) {
-    if(pending_name(n)) {
-        if(single_source_io) { cursor=n.p; error("靜態錯誤: 變數在所有可達路徑完成初始化前不可讀取"); }
-        if(program_diagnostics && diagnostic.origin.token.p && !flow_diagnostic(diagnostic)) {
-            size_t i=binding_index(&delayed_names,n,delayed_names.count,BY_NAME);
-            if(i!=SIZE_MAX) {
-                cursor=delayed_sites.items[i].p;
-                error("靜態錯誤: 此執行路徑需要初值");
-            }
-        }
-        if(program_diagnostics && return_site && return_site==last_emitted_site) {
-            cursor=return_site;
-            error("靜態錯誤: 回傳型別不符");
-        }
-        value_failure("讀取前必須初始化");
+    if(!pending_name(n)) return;
+    const char *delayed=NULL;
+    switch(pending_diagnostic(n,&delayed)) {
+        case 0: value_failure("讀取前必須初始化"); break;
+        case 1: cursor=n.p; error("靜態錯誤: 變數在所有可達路徑完成初始化前不可讀取"); break;
+        case 2: cursor=delayed; error("靜態錯誤: 此執行路徑需要初值"); break;
+        case 3: cursor=return_site; error("靜態錯誤: 回傳型別不符"); break;
+        default: abort();
     }
 }
 /* 區域宣告及結構欄位共用首次提交；讀寫權限仍由各自的語意規則檢查。 */

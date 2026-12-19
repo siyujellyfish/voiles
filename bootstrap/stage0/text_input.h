@@ -22,12 +22,9 @@ static void expire_text_alias(Span alias,InvalidationReason reason) {
 
 static void report_expired_alias(size_t index,const char *reason) {
     Invalidation invalid=invalidations[index];
-    if(program_diagnostics && !single_source_io && invalid.origin.token.p) {
-        report_at(invalid.origin.path,invalid.origin.input,invalid.origin.token.p,
-                  invalid.reason==DIRECT_AWAIT ? "靜態錯誤: VB15-01-A：有效借用不得跨直接 await" :
-                  "靜態錯誤: 區域字串仍有有效借用");
-        exit(1);
-    }
+    statement_error((DiagnosticSite){.origin=invalid.origin},
+                    invalid.reason==DIRECT_AWAIT ? "靜態錯誤: VB15-01-A：有效借用不得跨直接 await" :
+                    "靜態錯誤: 區域字串仍有有效借用");
     error(reason);
 }
 static int writable_slot(size_t index);
@@ -378,7 +375,7 @@ static unsigned char read_escape(void) {
 #endif
 
 static void text_conflict(void) {
-    if(program_diagnostics && !single_source_io && last_emitted_site) {
+    if(statement_ready((DiagnosticSite){.origin.token.p=last_emitted_site})) {
         cursor=last_emitted_site;
         error("靜態錯誤: 區域字串仍有有效借用");
     }
