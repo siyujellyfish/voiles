@@ -196,20 +196,19 @@ static void validate_span(SeedToken t) {
 
 /* 註解內部的換行不分隔語句。 */
 #ifdef VOILES_DIAGNOSTIC
+#include "scan_unit.h"
 typedef struct { size_t budget; int newline; } TriviaScan;
 static int64_t trivia_host(void *context,const char *op,const char *key) {
     TriviaScan *q=context;
     if(strcmp(op,"diagnostic_fact")) abort();
     if(!strcmp(key,"delimiter_mode")) return 6;
     if(!strcmp(key,"trivia_next")) {
-        if(!q->budget) return 4;
+        if(!q->budget) return -1;
         --q->budget;
         cursor+=strspn(cursor," \t");
-        if(*cursor=='\r' || *cursor=='\n') return 1;
-        if(*cursor=='#') return 2;
-        if(!strncmp(cursor,"\"\"\"",3)) return 3;
-        return 0;
+        return (unsigned char)*cursor;
     }
+    if(!strcmp(key,"trivia_triple")) return !strncmp(cursor,"\"\"\"",3);
     if(!strcmp(key,"trivia_newline")) { q->newline=1; ++cursor; return 0; }
     if(!strcmp(key,"trivia_line")) { cursor+=strcspn(cursor,"\r\n"); return 0; }
     if(!strcmp(key,"trivia_block")) {
@@ -226,14 +225,10 @@ static int scan_source_trivia(void) {
     cursor+=strspn(cursor," \t");
     if(*cursor!='\r' && *cursor!='\n' && *cursor!='#' && strncmp(cursor,"\"\"\"",3)) return 0;
     TriviaScan q={0};
-    for(;;) {
-        const char *before=cursor;
-        q.budget=2048;
-        SeedMachine machine={.context=&q,.host=trivia_host};
-        int64_t result=voiles_diagnostic_entry(&machine);
-        if(result>=-1 && result<=1) return (int)result;
-        if(result!=2 || q.budget || cursor<=before) abort();
-    }
+    SeedMachine machine={.context=&q,.host=trivia_host};
+    int64_t result=run_scan_unit(voiles_diagnostic_entry,machine,&q.budget,&cursor,2,0);
+    if(result < -1 || result>1) abort();
+    return (int)result;
 }
 #else
 static int scan_source_trivia(void) {

@@ -1,4 +1,4 @@
-#include "seed_runtime.h"
+#include "scan_unit.h"
 extern int64_t voiles_decimal_expression_entry(SeedMachine *);
 
 typedef enum { REAL_PROBE, REAL_ATOM, REAL_PRODUCT, REAL_EXPRESSION, REAL_SIGNATURE } RealMode;
@@ -27,14 +27,10 @@ static int64_t fraction_host(void *context,const char *op,const char *key) {
 }
 static int probe_fraction(void) {
     FractionProbe q={.next=cursor};
-    for(;;) {
-        const char *before=q.next;
-        q.budget=2048;
-        SeedMachine machine={.context=&q,.host=fraction_host};
-        int64_t result=voiles_decimal_expression_entry(&machine);
-        if(result==0 || result==1) return (int)result;
-        if(result!=2 || q.budget || q.next<=before) abort();
-    }
+    SeedMachine machine={.context=&q,.host=fraction_host};
+    int64_t result=run_scan_unit(voiles_decimal_expression_entry,machine,&q.budget,&q.next,2,0);
+    if(result!=0 && result!=1) abort();
+    return (int)result;
 }
 
 static int real_fact(RealFrame *f,const char *key) {

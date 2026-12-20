@@ -82,7 +82,9 @@ fn quoted_scan(strict:int)->int{
             status = status + host.diagnostic_fact("quote_advance")
             if(byte < 32 or byte > 126){return 3}
             if(byte == 92){
-                if(host.diagnostic_fact("quote_escape") == 0){return 4}
+                # 嚴格種子字串只接受 n、r、t、反斜線及雙引號。
+                const escaped:int = host.diagnostic_fact("quote_byte")
+                if(escaped != 110 and escaped != 114 and escaped != 116 and escaped != 92 and escaped != 34){return 4}
                 status = status + host.diagnostic_fact("quote_advance")
             }
         }else{
@@ -105,18 +107,21 @@ fn source_span()->int{
     return state
 }
 
-# 0 普通來源，1 外部換行，2 單行註解，3 多行註解，4 段末。
+# 僅註解外的換行分隔語句。保留普通引號，交回字串解析。
 fn trivia()->int{
-    var state:int = host.diagnostic_fact("trivia_next")
+    var byte:int = host.diagnostic_fact("trivia_next")
     var status:int = 0
-    while(state != 0 and state != 4){
-        if(state == 1){status = status + host.diagnostic_fact("trivia_newline")}
-        else if(state == 2){status = status + host.diagnostic_fact("trivia_line")}
-        else if(host.diagnostic_fact("trivia_block") == 0){return -1}
-        state = host.diagnostic_fact("trivia_next")
+    while(byte >= 0){
+        if(byte == 10 or byte == 13){
+            status = status + host.diagnostic_fact("trivia_newline")
+        }else if(byte == 35){
+            status = status + host.diagnostic_fact("trivia_line")
+        }else if(byte == 34 and host.diagnostic_fact("trivia_triple") != 0){
+            if(host.diagnostic_fact("trivia_block") == 0){return -1}
+        }else{return status + host.diagnostic_fact("trivia_separated")}
+        byte = host.diagnostic_fact("trivia_next")
     }
-    if(state == 4){return 2}
-    return status + host.diagnostic_fact("trivia_separated")
+    return 2
 }
 
 fn quoted_output(path:int)->int{
@@ -226,12 +231,22 @@ fn token_load()->int{
     return status
 }
 
-# 兩類單步游標事件共用相同續讀契約，0 結束，2 段末。
+# 雙向修整共用空白規則。-1 到達下界，-2 在下一段繼續。
 fn trim_source()->int{
-    var state:int = host.diagnostic_fact("trim_next")
-    while(state == 1){state = host.diagnostic_fact("trim_next")}
-    return state
+    const all:int = host.diagnostic_fact("trim_all")
+    var byte:int = host.diagnostic_fact("trim_next")
+    var status:int = 0
+    while(byte >= 0){
+        if(byte != 32 and byte != 9){
+            if(all == 0 or (byte != 10 and byte != 13)){return status}
+        }
+        status = status + host.diagnostic_fact("trim_advance")
+        byte = host.diagnostic_fact("trim_next")
+    }
+    if(byte == -2){return 2}
+    return status
 }
+
 fn symbol_chain()->int{
     var state:int = host.diagnostic_fact("chain_next")
     while(state == 1){state = host.diagnostic_fact("chain_next")}

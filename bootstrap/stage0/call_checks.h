@@ -30,6 +30,9 @@ static size_t remember_call(Span target,int awaited) {
 
 /* 每個函式只入列一次。incoming 及 next 用呼叫索引加一，calloc 的零值即空串列。
    函式索引、佇列和 g->current 保持從零起算，未解析目標仍用 SIZE_MAX。 */
+#ifdef VOILES_CALL_CHECKS
+#include "event_unit.h"
+#endif
 typedef struct { size_t incoming, queued; int waits; } CallNode;
 typedef struct {
     /* nodes[i].queued 依入列順序索引，其餘欄位依函式編號索引。 */
@@ -37,6 +40,9 @@ typedef struct {
     size_t cursor, current, front, back, aliases_seen, last_read;
     size_t node_count, limit;
     int mode;
+#ifdef VOILES_CALL_CHECKS
+    EventBudget queue;
+#endif
 } CallGraph;
 
 static void advance_alias_reads(CallGraph *g,size_t end);
@@ -91,14 +97,14 @@ static int64_t call_host(void *context,const char *op,const char *fact) {
         return next_call(g);
     }
     if(!strcmp(op,"mark_caller")) return mark_caller(g);
-    if(!strcmp(op,"next_incoming")) return next_incoming(g);
+    if(!strcmp(op,"next_incoming")) {
+        if(g->mode!=4) abort();
+        if(g->front==g->back) return -1;
+        if(!take_event(&g->queue)) return -2;
+        return next_incoming(g);
+    }
     if(strcmp(op,"call_fact")) abort();
     if(!strcmp(fact,"mode")) return g->mode;
-    if(!strcmp(fact,"queue_next")) {
-        if(g->front==g->back || !g->limit) return 0;
-        --g->limit;
-        return 1;
-    }
     if(g->mode==1) {
         if(!strcmp(fact,"edge_next")) {
             if(g->cursor==g->limit) return 0;
@@ -160,12 +166,8 @@ static int check_graph(CallGraph *g) {
     int result=call_pass(g,3);
     if(result) return result;
     g->mode=4;
-    while(g->front<g->back) {
-        g->limit=2048;
-        SeedMachine machine={.context=g,.host=call_host};
-        if(voiles_call_checks_entry(&machine)) abort();
-        if(g->front<g->back && g->limit) abort();
-    }
+    SeedMachine machine={.context=g,.host=call_host};
+    if(run_event_unit(voiles_call_checks_entry,machine,&g->queue) || g->front!=g->back) abort();
     result=call_pass(g,5);
     g->mode=0;
     return result;

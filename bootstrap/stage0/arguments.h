@@ -212,11 +212,13 @@ static void scan_scalar_signatures(void) {
 
 #ifdef VOILES_FUNCTION_HEADERS
 #include "indexed_unit.h"
+#include "event_unit.h"
 extern int64_t voiles_function_headers_entry(SeedMachine *);
 typedef struct {
     SeedSignature *sig;
     size_t index, limit;
     Span n, type;
+    EventBudget budget;
     int asynchronous, phase, scanned;
 } FunctionHeader;
 
@@ -229,7 +231,7 @@ static int64_t function_host(void *context,const char *op,const char *key) {
     if(!strcmp(op,"function_fact")) {
         if(!strcmp(key,"entry")) return 0;
         if(!strcmp(key,"phase")) return h->phase;
-        if(!strcmp(key,"more")) return h->index<h->limit;
+        if(!strcmp(key,"more")) return take_event(&h->budget);
         if(!strcmp(key,"typed")) return h->type.n!=0;
         if(!strcmp(key,"main")) return is(sig->function,"main");
         if(!strcmp(key,"shared")) return shared_text.count!=0;
@@ -303,13 +305,10 @@ static int scalar_header(FunctionHeader *h) {
 static int mixed_header(FunctionHeader *h) {
     int result=function_header_phase(h,5);
     if(result) return result;
-    do {
-        if(h->index>SIZE_MAX-2048) abort();
-        h->limit=h->index+2048;
-        result=function_header_phase(h,3);
-        if(result) return result;
-        if(h->index!=h->limit && at(",")) abort();
-    } while(at(","));
+    h->phase=3;
+    SeedMachine machine={.context=h,.host=function_host};
+    result=(int)run_event_unit(voiles_function_headers_entry,machine,&h->budget);
+    if(result) return result;
     return function_header_phase(h,4);
 }
 #endif

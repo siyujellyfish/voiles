@@ -12,7 +12,7 @@ extern int64_t voiles_local_rules_entry(SeedMachine *);
 typedef struct {
     const Names *table;
     Span target;
-    size_t next, floor;
+    size_t next, limit, count;
     enum LookupKind kind;
     NameFilter filter;
     void *filter_context;
@@ -28,7 +28,7 @@ static int64_t binding_fact(void *context,const char *op,const char *key) {
        0=段末，1=未匹配，2=匹配；是否接受仍由 voil 決定。 */
     if(!strcmp(key,"next_match")) {
         if(q->kind!=BY_FIRST_NAME) abort();
-        if(q->next==q->floor) return 0;
+        if(q->next==q->limit) return 0;
         Span candidate=q->reader(q->data,q->next++);
         int matched=q->identity ? candidate.p==q->target.p : same(candidate,q->target);
         return matched ? 2 : 1;
@@ -36,9 +36,11 @@ static int64_t binding_fact(void *context,const char *op,const char *key) {
     if(!strcmp(key,"lookup")) return q->kind;
     if(!strcmp(key,"previous_match")) {
         if(q->kind==BY_FIRST_NAME) abort();
-        if(q->next==q->floor) return 0;
-        --q->next;
-        Span candidate=q->kind==BY_CHANGE ? node_changes.items[q->next].binding : q->table->items[q->next];
+        if(q->next==q->limit) return 0;
+        /* next 是已檢查的筆數，反向位置始終以查詢入口的上限計算。 */
+        ++q->next;
+        size_t index=q->count-q->next;
+        Span candidate=q->kind==BY_CHANGE ? node_changes.items[index].binding : q->table->items[index];
         int matched=q->kind==BY_NAME ? same(candidate,q->target) : candidate.p==q->target.p;
         return matched ? 2 : 1;
     }
@@ -48,14 +50,11 @@ static int64_t binding_fact(void *context,const char *op,const char *key) {
 #endif
 static size_t binding_index(const Names *table,Span target,size_t limit,enum LookupKind kind) {
 #ifdef VOILES_LOCAL_RULES
-    BindingSearch q={.table=table,.target=target,.next=limit,.kind=kind};
-    while(q.next) {
-        q.floor=q.next>8192 ? q.next-8192 : 0;
-        SeedMachine machine={.context=&q,.host=binding_fact};
-        int64_t result=voiles_local_rules_entry(&machine);
-        if(result==1) return q.next;
-        if(result!=0 || q.next!=q.floor) abort();
-    }
+    BindingSearch q={.table=table,.target=target,.count=limit,.kind=kind};
+    SeedMachine machine={.context=&q,.host=binding_fact};
+    int64_t result=run_indexed_unit(voiles_local_rules_entry,machine,&q.next,&q.limit,limit,8192);
+    if(result==1) return limit-q.next;
+    if(result) abort();
 #else
     while(limit) {
         --limit;
@@ -71,7 +70,7 @@ static size_t first_match_scan(size_t limit,Span target,NameReader reader,const 
     BindingSearch q={.target=target,.kind=BY_FIRST_NAME,.filter=filter,.filter_context=context,
                      .reader=reader,.data=data,.identity=identity};
     SeedMachine machine={.context=&q,.host=binding_fact};
-    int64_t result=run_indexed_unit(voiles_local_rules_entry,machine,&q.next,&q.floor,limit,8192);
+    int64_t result=run_indexed_unit(voiles_local_rules_entry,machine,&q.next,&q.limit,limit,8192);
     if(result==1) return q.next-1;
     if(result) abort();
 #else

@@ -100,6 +100,7 @@ static inline void space(void) {
 }
 /* 已越過開頭引號。寬鬆探測停在結尾引號，嚴格種子模式保留原 ASCII 及跳脫限制。 */
 #ifdef VOILES_DIAGNOSTIC
+#include "scan_unit.h"
 typedef struct { size_t budget; int recover, strict; } QuotedScan;
 static int64_t quoted_host(void *context,const char *op,const char *key) {
     QuotedScan *q=context;
@@ -113,20 +114,15 @@ static int64_t quoted_host(void *context,const char *op,const char *key) {
     if(!strcmp(key,"quote_byte")) return (unsigned char)*cursor;
     if(!strcmp(key,"quote_recover")) return q->recover;
     if(!strcmp(key,"quote_has_next")) return cursor[1]!=0;
-    if(!strcmp(key,"quote_escape")) return *cursor && strchr("nrt\\\"",*cursor)!=NULL;
     if(!strcmp(key,"quote_advance")) { ++cursor; return 0; }
     abort();
 }
 static int scan_quoted_mode(int recover,int strict) {
     QuotedScan q={.recover=recover,.strict=strict};
-    for(;;) {
-        const char *before=cursor;
-        q.budget=2048;
-        SeedMachine machine={.context=&q,.host=quoted_host};
-        int64_t result=voiles_diagnostic_entry(&machine);
-        if(result>=1 && result<=4) return (int)result;
-        if(result || q.budget || cursor<=before) abort();
-    }
+    SeedMachine machine={.context=&q,.host=quoted_host};
+    int64_t result=run_scan_unit(voiles_diagnostic_entry,machine,&q.budget,&cursor,0,0);
+    if(result<1 || result>4) abort();
+    return (int)result;
 }
 #endif
 static int scan_quoted_body(int recover) {
@@ -167,14 +163,9 @@ static int64_t source_span_host(void *context,const char *op,const char *key) {
 static const char *scan_source_span(const char *start,int numeric) {
 #ifdef VOILES_DIAGNOSTIC
     SourceSpanScan q={.next=start,.numeric=numeric};
-    for(;;) {
-        const char *before=q.next;
-        q.budget=2048;
-        SeedMachine machine={.context=&q,.host=source_span_host};
-        int64_t result=voiles_diagnostic_entry(&machine);
-        if(result==0) return q.next;
-        if(result!=2 || q.budget || q.next<=before) abort();
-    }
+    SeedMachine machine={.context=&q,.host=source_span_host};
+    if(run_scan_unit(voiles_diagnostic_entry,machine,&q.budget,&q.next,2,0)) abort();
+    return q.next;
 #else
     const char *p=start;
     while(numeric ? digit(*p) : word(*p)) ++p;
@@ -207,14 +198,17 @@ static int64_t source_trim_host(void *context,const char *op,const char *key) {
     SourceTrim *q=context;
     if(strcmp(op,"diagnostic_fact")) abort();
     if(!strcmp(key,"delimiter_mode")) return 14;
+    if(!strcmp(key,"trim_all")) return q->all;
     if(!strcmp(key,"trim_next")) {
-        if(!q->budget) return 2;
-        if(!q->forward && q->next==q->floor) return 0;
-        char c=q->forward ? *q->next : q->next[-1];
-        if(c!=' ' && c!='\t' && !(q->all && (c=='\r' || c=='\n'))) return 0;
+        if(!q->budget) return -2;
+        if(!q->forward && q->next==q->floor) return -1;
+        return (unsigned char)(q->forward ? *q->next : q->next[-1]);
+    }
+    if(!strcmp(key,"trim_advance")) {
+        if(!q->budget || (!q->forward && q->next==q->floor)) abort();
         --q->budget;
         q->next+=q->forward ? 1 : -1;
-        return 1;
+        return 0;
     }
     abort();
 }
@@ -222,14 +216,9 @@ static int64_t source_trim_host(void *context,const char *op,const char *key) {
 static inline const char *trim_source(const char *p,const char *floor,int all,int forward) {
 #ifdef VOILES_DIAGNOSTIC
     SourceTrim q={.next=p,.floor=floor,.all=all,.forward=forward};
-    for(;;) {
-        const char *before=q.next;
-        q.budget=2048;
-        SeedMachine machine={.context=&q,.host=source_trim_host};
-        int64_t result=voiles_diagnostic_entry(&machine);
-        if(!result) return q.next;
-        if(result!=2 || q.budget || q.next==before) abort();
-    }
+    SeedMachine machine={.context=&q,.host=source_trim_host};
+    if(run_scan_unit(voiles_diagnostic_entry,machine,&q.budget,&q.next,2,!forward)) abort();
+    return q.next;
 #else
     while(forward || p>floor) {
         char c=forward ? *p : p[-1];
@@ -294,14 +283,10 @@ static int64_t precision_zero_host(void *context,const char *op,const char *key)
 #endif
 static inline void skip_precision_zeros(void) {
 #ifdef VOILES_DIAGNOSTIC
-    while(*cursor=='0' && cursor[1]=='0') {
-        const char *before=cursor;
-        PrecisionZero q={.budget=2048};
-        SeedMachine machine={.context=&q,.host=precision_zero_host};
-        int64_t result=voiles_diagnostic_entry(&machine);
-        if(!result) return;
-        if(result!=2 || q.budget || cursor<=before) abort();
-    }
+    if(*cursor!='0' || cursor[1]!='0') return;
+    PrecisionZero q={0};
+    SeedMachine machine={.context=&q,.host=precision_zero_host};
+    if(run_scan_unit(voiles_diagnostic_entry,machine,&q.budget,&cursor,2,0)) abort();
 #else
     while(*cursor=='0' && cursor[1]=='0') ++cursor;
 #endif
