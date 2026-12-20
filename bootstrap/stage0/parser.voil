@@ -50,37 +50,15 @@ fn statement_other()->int{
 fn returned_value()->int{
     if(host.is_bool_return() != 0){
         return host.seed_bool_result()
-    }else{return host.seed_term("result") + result_tail()}
+    }else{return host.seed_term("result")}
 }
 fn condition()->int{
     if(host.at_bool_value() != 0){
         return host.seed_bool_branch()
     }else{
-        return host.seed_term("left") + left_tail() + host.seed_compare() + host.seed_term("right") + right_tail() + host.seed_branch()
+        return host.seed_term("left") + host.seed_compare() + host.seed_term("right") + host.seed_branch()
     }
 }
-fn left_tail()->int{
-    if(host.at("+") + host.at("-") != 0){
-        return host.seed_add("left") + left_tail()
-    }else{
-        return 0
-    }
-}
-fn right_tail()->int{
-    if(host.at("+") + host.at("-") != 0){
-        return host.seed_add("right") + right_tail()
-    }else{
-        return 0
-    }
-}
-fn result_tail()->int{
-    if(host.at("+") + host.at("-") != 0){
-        return host.seed_add("result") + result_tail()
-    }else{
-        return 0
-    }
-}
-
 fn bindings()->int{
     if(host.at_simple_local() != 0){
         return host.simple_local() + 1
@@ -96,10 +74,5 @@ fn int_bindings()->int{
     }
 }
 fn binding()->int{
-    return host.seed_local() + host.seed_term("init") + init_tail() + host.seed_local_end()
-}
-fn init_tail()->int{
-    if(host.at("+") + host.at("-") != 0){
-        return host.seed_add("init") + init_tail()
-    }else{return 0}
+    return host.seed_local() + host.seed_term("init") + host.seed_local_end()
 }

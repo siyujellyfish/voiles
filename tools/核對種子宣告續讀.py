@@ -44,6 +44,24 @@ with TemporaryDirectory() as directory:
     verify('fn main()->int{\n' + locals_ + 'var n0:int=1\nreturn 0}', reject=True)
     verify('fn main()->int{\n' + locals_ + 'return n42 + }', reject=True)
 
+    # 跨過固定表的 2048 項邊界，末項須保留正確的槽位、預設值及原型。
+    width = 2049
+    params = ','.join(f'p{i}:int' for i in range(width))
+    args = ','.join(map(str, range(width)))
+    pick = 'fn pick(' + params + ')->int{return p2048}\nfn main()->int{return pick('
+    verify(pick + args + ')}', ('emit-c',), public=True)
+    verify(pick + args.rsplit(',', 1)[0] + ')}', ('emit-c',), public=True, reject=True)
+    fields = ''.join(f'var x{i}:int={i}\n' for i in range(width))
+    verify('struct Box{\n' + fields + '}\nfn main()->int{var b:Box=Box()\nreturn b.x2048}',
+           ('emit-c',), public=True)
+    functions = ''.join(f'fn f{i}()->int{{return {i}}}\n' for i in range(width))
+    verify(functions + 'fn main()->int{return f2048()}', ('emit-c',), public=True)
+
+    # 反向邊每 8192 筆分段，驗證每 2048 筆分段。後段錯誤仍要指向原呼叫。
+    calls = 'fn leaf()->int{return 0}\nfn main()->int{return 42' + ' + leaf()' * 8193
+    verify(calls + '}', ('emit-c',), public=True)
+    verify(calls + ' + unknown()}', ('emit-c',), public=True, reject=True)
+
     # Rust 寫入器須依原順序處理同層運算，並在末項精確報錯。
     for count in (191, 192, 257, 1025):
         chain = '42' + ' + 3 - 3' * count

@@ -12,7 +12,7 @@ typedef struct {
 static void field_default(SeedRecord *,size_t,size_t);
 
 #ifdef VOILES_RECORD_RULES
-#include "seed_runtime.h"
+#include "indexed_unit.h"
 extern int64_t voiles_record_rules_entry(SeedMachine *);
 static int64_t record_host(void *context,const char *op,const char *key) {
     RecordQuery *q=context;
@@ -47,18 +47,11 @@ static int64_t record_host(void *context,const char *op,const char *key) {
     abort();
 }
 static int record_rule(RecordQuery q) {
-    if(q.op==CONSTRUCT_RECORD) {
-        do {
-            size_t remaining=q.type->fields.count-q.index;
-            q.limit=q.index+(remaining>2048 ? 2048 : remaining);
-            SeedMachine machine={.context=&q,.host=record_host};
-            int64_t result=voiles_record_rules_entry(&machine);
-            if(result) return (int)result;
-            if(q.index!=q.limit) abort();
-        } while(q.index<q.type->fields.count);
-        return 0;
-    }
     SeedMachine machine={.context=&q,.host=record_host};
+    /* 空結構仍須進入一次，執行最後一段的完整性檢查。 */
+    if(q.op==CONSTRUCT_RECORD && q.type->fields.count) {
+        return (int)run_indexed_unit(voiles_record_rules_entry,machine,&q.index,&q.limit,q.type->fields.count,2048);
+    }
     return (int)voiles_record_rules_entry(&machine);
 }
 #else

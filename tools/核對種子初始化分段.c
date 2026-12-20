@@ -9,6 +9,34 @@ enum { BOUNDARY=8192, LARGE=2*BOUNDARY+1 };
 static char spelling[LARGE][24];
 static Span entries[LARGE];
 
+#ifdef VOILES_LOCAL_RULES
+/* 不配置超大表，直接驗證接近 SIZE_MAX 的段末、提前命中及機器重設。 */
+typedef struct { size_t next, limit, calls, stop; } IndexProbe;
+static int64_t probe_segment(SeedMachine *machine) {
+    IndexProbe *q=machine->context;
+    assert(!machine->steps && q->next<q->limit && q->limit-q->next<=BOUNDARY);
+    seed_enter(machine,0);
+    ++q->calls;
+    if(q->stop && q->stop<=q->limit) {
+        q->next=q->stop;
+        return -7;
+    }
+    q->next=q->limit;
+    return 0;
+}
+static void check_indexed_unit(void) {
+    IndexProbe q={.next=SIZE_MAX-LARGE};
+    SeedMachine initial={.context=&q};
+    assert(!run_indexed_unit(probe_segment,initial,&q.next,&q.limit,q.next,BOUNDARY));
+    assert(!q.calls);
+    assert(!run_indexed_unit(probe_segment,initial,&q.next,&q.limit,SIZE_MAX,BOUNDARY));
+    assert(q.calls==3 && q.next==SIZE_MAX && q.limit==SIZE_MAX);
+    q=(IndexProbe){.next=42,.stop=42+BOUNDARY+1};
+    assert(run_indexed_unit(probe_segment,initial,&q.next,&q.limit,SIZE_MAX,BOUNDARY)==-7);
+    assert(q.calls==2 && q.next==q.stop && q.limit==42+2*BOUNDARY);
+}
+#endif
+
 static void expect_order(Names actual,const Span *expected,size_t count) {
     assert(actual.count==count);
     for(size_t i=0;i<count;i++) {
@@ -173,7 +201,7 @@ static void check_loop_pass(void) {
         if(at<invalid_aliases.count) invalid_aliases.items[at]=entries[0];
         LoopFrame frame={.scan=1,.expired=1};
         SeedMachine machine={.context=&frame,.host=loop_host};
-        int64_t result=state_pass(voiles_loops_entry,machine,&frame.expired,&frame.limit,invalid_aliases.count);
+        int64_t result=run_indexed_unit(voiles_loops_entry,machine,&frame.expired,&frame.limit,invalid_aliases.count,BOUNDARY);
         if(at<invalid_aliases.count) {
             assert(result==-4 && frame.expired==at+1);
             invalid_aliases.items[at]=entries[1];
@@ -2316,6 +2344,9 @@ int main(int argc,char **argv) {
     check_commit(BOUNDARY);
     check_commit(BOUNDARY+1);
     check_field_commit();
+#ifdef VOILES_LOCAL_RULES
+    check_indexed_unit();
+#endif
     check_name_search();
     check_move_search();
 #ifdef VOILES_LOOPS

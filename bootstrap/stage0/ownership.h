@@ -12,7 +12,7 @@ enum { IGNORE_CHANGE, KEEP_CHANGE, REJECT_CHANGE };
 enum { SELECT_BOOL=1, SELECT_RECORD, SELECT_OPTIONAL, SELECT_LIST, SELECT_INT };
 
 #ifdef VOILES_OWNERSHIP
-#include "seed_runtime.h"
+#include "indexed_unit.h"
 extern int64_t voiles_ownership_entry(SeedMachine *);
 static int64_t ownership_fact(void *context,const char *op,const char *key) {
     OwnershipQuery *q=context;
@@ -49,14 +49,10 @@ static int ownership_rule(OwnershipQuery query) {
 static void scan_branch_changes(Names *changes,size_t end,int exits) {
     OwnershipQuery q={.scan=1,.exits=exits,.tracking=changes!=NULL,
                       .changes=changes,.next=node_changes.count,.end=end};
-    while(q.next<end) {
-        size_t remaining=end-q.next;
-        q.limit=q.next+(remaining>8192 ? 8192 : remaining);
-        SeedMachine machine={.context=&q,.host=ownership_fact};
-        int64_t result=voiles_ownership_entry(&machine);
-        if(result==REJECT_CHANGE) error("容器移交後仍有可達路徑");
-        if(result!=IGNORE_CHANGE || q.next!=q.limit) abort();
-    }
+    SeedMachine machine={.context=&q,.host=ownership_fact};
+    int64_t result=run_indexed_unit(voiles_ownership_entry,machine,&q.next,&q.limit,end,8192);
+    if(result==REJECT_CHANGE) error("容器移交後仍有可達路徑");
+    if(result!=IGNORE_CHANGE) abort();
 }
 #else
 static int ownership_rule(OwnershipQuery q) {

@@ -1,10 +1,6 @@
 /* 僅供首代建置；後續解析器由 parser.voil 產生。 */
 #include "seed_support.h"
 
-static void sum(const char *slot) {
-    term(slot);
-    while(at("+") || at("-")) additive_term(slot);
-}
 static void body(void) {
     begin_body();
     while(at_bool_binding() || at("var") || at("const") || at_native_statement()) {
@@ -12,19 +8,19 @@ static void body(void) {
         if(at_text_binding()) text_binding(); else if(at_decimal_binding()) decimal_binding();
         else if(at_record_binding()) record_binding();
         else if(at_bool_binding()) bool_binding();
-        else { begin_local(); sum("init"); end_local(); }
+        else { begin_local(); term_chain("init"); end_local(); }
     }
     if(!rust && at("match")) { if(!native_match()) error("match 缺少返回"); }
     else if(!rust && at("with")) { if(!native_with()) error("元素借用區塊缺少返回"); }
     else if(!rust && at("try")) { if(!native_try()) error("例外處理缺少回傳"); }
     else if(at("return")) {
         begin_return();
-        if(seed_returns_bool) boolean_result(); else sum("result");
+        if(seed_returns_bool) boolean_result(); else term_chain("result");
         end_return();
     } else {
         begin_if();
         if(at_boolean_condition()) boolean_branch();
-        else { sum("left"); comparison(); sum("right"); branch(); }
+        else { term_chain("left"); comparison(); term_chain("right"); branch(); }
         body(); alternative(); body(); close_block();
     }
     end_body();

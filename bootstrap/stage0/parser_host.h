@@ -39,7 +39,7 @@ static int64_t parser_dispatch(void *context,const char *op,const char *arg) {
         if(run_source_unit(voiles_bindings_entry,machine,&resume,2)!=0) abort();
         return 0;
 #else
-        do { native_simple(); } while(!rust && simple_local_ahead());
+        native_simple();
 #endif
     }
     else if(!strcmp(op,"seed_match")) { if(!native_match()) error("match 缺少返回"); }
@@ -52,7 +52,6 @@ static int64_t parser_dispatch(void *context,const char *op,const char *arg) {
     else if(!strcmp(op,"seed_term")) term_chain(arg);
     else if(!strcmp(op,"seed_local")) begin_local();
     else if(!strcmp(op,"seed_local_end")) { end_local(); finish_declaration(); }
-    else if(!strcmp(op,"seed_add")) additive_term(arg);
     else if(!strcmp(op,"seed_import")) import_host();
     else if(!strcmp(op,"seed_function")) begin_function();
     else if(!strcmp(op,"seed_open")) begin_body();

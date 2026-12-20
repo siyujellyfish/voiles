@@ -165,7 +165,7 @@ static void emit_parameter_types(SeedSignature *sig) {
 }
 
 #ifdef VOILES_NATIVE_PROTOTYPES
-#include "seed_runtime.h"
+#include "indexed_unit.h"
 extern int64_t voiles_native_prototypes_entry(SeedMachine *);
 typedef struct {
     Span name, parameter;
@@ -262,12 +262,8 @@ static void write_prelude(int digits) {
 static void write_prototypes(void) {
 #ifdef VOILES_NATIVE_PROTOTYPES
     PrototypeOutput frame={0};
-    while(frame.next<functions.count) {
-        size_t remaining=functions.count-frame.next;
-        frame.limit=frame.next+(remaining>2048 ? 2048 : remaining);
-        SeedMachine machine={.context=&frame,.host=prototype_host};
-        if(voiles_native_prototypes_entry(&machine) || frame.next!=frame.limit) abort();
-    }
+    SeedMachine machine={.context=&frame,.host=prototype_host};
+    if(run_indexed_unit(voiles_native_prototypes_entry,machine,&frame.next,&frame.limit,functions.count,2048)) abort();
 #else
     for(size_t i=0;i<functions.count;i++) {
         if(contains(&list_functions,functions.items[i])) continue;

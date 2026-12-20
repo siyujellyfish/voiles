@@ -911,7 +911,7 @@ s.enter(depth)?;
 if s.is_bool_return()? != 0i64 {
 Ok(s.native_action("bool_result")?)
 } else {
-Ok(s.native_term("result")?.checked_add(v_native_result_tail(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(s.native_term("result")?)
 }
 }
 fn v_native_condition(s: &mut Machine, depth: usize) -> R {
@@ -919,31 +919,7 @@ s.enter(depth)?;
 if s.at_bool_value()? != 0i64 {
 Ok(s.native_action("bool_branch")?)
 } else {
-Ok(s.native_term("left")?.checked_add(v_native_left_tail(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.native_action("compare")?).ok_or(Fault::Overflow)?.checked_add(s.native_term("right")?).ok_or(Fault::Overflow)?.checked_add(v_native_right_tail(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.native_action("branch")?).ok_or(Fault::Overflow)?)
-}
-}
-fn v_native_left_tail(s: &mut Machine, depth: usize) -> R {
-s.enter(depth)?;
-if s.at("+")?.checked_add(s.at("-")?).ok_or(Fault::Overflow)? != 0i64 {
-Ok(s.native_add("left")?.checked_add(v_native_left_tail(s, depth + 1)?).ok_or(Fault::Overflow)?)
-} else {
-Ok(0i64)
-}
-}
-fn v_native_right_tail(s: &mut Machine, depth: usize) -> R {
-s.enter(depth)?;
-if s.at("+")?.checked_add(s.at("-")?).ok_or(Fault::Overflow)? != 0i64 {
-Ok(s.native_add("right")?.checked_add(v_native_right_tail(s, depth + 1)?).ok_or(Fault::Overflow)?)
-} else {
-Ok(0i64)
-}
-}
-fn v_native_result_tail(s: &mut Machine, depth: usize) -> R {
-s.enter(depth)?;
-if s.at("+")?.checked_add(s.at("-")?).ok_or(Fault::Overflow)? != 0i64 {
-Ok(s.native_add("result")?.checked_add(v_native_result_tail(s, depth + 1)?).ok_or(Fault::Overflow)?)
-} else {
-Ok(0i64)
+Ok(s.native_term("left")?.checked_add(s.native_action("compare")?).ok_or(Fault::Overflow)?.checked_add(s.native_term("right")?).ok_or(Fault::Overflow)?.checked_add(s.native_action("branch")?).ok_or(Fault::Overflow)?)
 }
 }
 fn v_native_bindings(s: &mut Machine, depth: usize) -> R {
@@ -968,13 +944,5 @@ Ok(0i64)
 }
 fn v_native_binding(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
-Ok(s.native_action("local")?.checked_add(s.native_term("init")?).ok_or(Fault::Overflow)?.checked_add(v_native_init_tail(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.native_action("local_end")?).ok_or(Fault::Overflow)?)
-}
-fn v_native_init_tail(s: &mut Machine, depth: usize) -> R {
-s.enter(depth)?;
-if s.at("+")?.checked_add(s.at("-")?).ok_or(Fault::Overflow)? != 0i64 {
-Ok(s.native_add("init")?.checked_add(v_native_init_tail(s, depth + 1)?).ok_or(Fault::Overflow)?)
-} else {
-Ok(0i64)
-}
+Ok(s.native_action("local")?.checked_add(s.native_term("init")?).ok_or(Fault::Overflow)?.checked_add(s.native_action("local_end")?).ok_or(Fault::Overflow)?)
 }

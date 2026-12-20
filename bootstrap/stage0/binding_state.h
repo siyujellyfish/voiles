@@ -7,7 +7,7 @@ enum LookupKind { BY_NAME=1, BY_DECLARATION, BY_CHANGE, BY_FIRST_NAME };
 typedef int (*NameFilter)(size_t,void *);
 typedef Span (*NameReader)(const void *,size_t);
 #ifdef VOILES_LOCAL_RULES
-#include "seed_runtime.h"
+#include "indexed_unit.h"
 extern int64_t voiles_local_rules_entry(SeedMachine *);
 typedef struct {
     const Names *table;
@@ -70,14 +70,10 @@ static size_t first_match_scan(size_t limit,Span target,NameReader reader,const 
 #ifdef VOILES_LOCAL_RULES
     BindingSearch q={.target=target,.kind=BY_FIRST_NAME,.filter=filter,.filter_context=context,
                      .reader=reader,.data=data,.identity=identity};
-    while(q.next<limit) {
-        size_t remaining=limit-q.next;
-        q.floor=q.next+(remaining>8192 ? 8192 : remaining);
-        SeedMachine machine={.context=&q,.host=binding_fact};
-        int64_t result=voiles_local_rules_entry(&machine);
-        if(result==1) return q.next-1;
-        if(result!=0 || q.next!=q.floor) abort();
-    }
+    SeedMachine machine={.context=&q,.host=binding_fact};
+    int64_t result=run_indexed_unit(voiles_local_rules_entry,machine,&q.next,&q.floor,limit,8192);
+    if(result==1) return q.next-1;
+    if(result) abort();
 #else
     for(size_t i=0;i<limit;i++) {
         Span candidate=reader(data,i);
