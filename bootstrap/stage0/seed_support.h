@@ -407,8 +407,7 @@ static inline void finish_declaration(void) {
 }
 static inline void expect(const char *s) {
     if(!take(s)) {
-        if(diagnostic.role==VALUE_TEXT || diagnostic.role==VALUE_TEXT_RESULT ||
-           diagnostic.role==VALUE_RECORD_RESULT || diagnostic.role==VALUE_UPPER) value_failure(s);
+        if(expected_value()) value_failure(s);
         error(s);
     }
 }
@@ -417,11 +416,11 @@ static inline Span name(void) {
     if(tokens) {
         const SeedToken *t=current_token();
         if(t->kind==1) { cursor=source+t->end; value_failure("關鍵字不能作為名稱"); }
-        if(t->kind!=2) value_failure(program_diagnostics && !single_source_io ? "語法錯誤: 需要合法的名稱或型別名稱" : "預期名稱");
+        if(t->kind!=2) value_failure(public_name_error() ? "語法錯誤: 需要合法的名稱或型別名稱" : "預期名稱");
         cursor=source+t->end;
         return (Span){source+t->start,t->end-t->start};
     }
-    if (!first(*cursor)) value_failure(program_diagnostics && !single_source_io ? "語法錯誤: 需要合法的名稱或型別名稱" : "預期名稱");
+    if (!first(*cursor)) value_failure(public_name_error() ? "語法錯誤: 需要合法的名稱或型別名稱" : "預期名稱");
     const char *start=cursor++;
     cursor=scan_source_span(cursor,0);
     Span result={start,(size_t)(cursor-start)};
@@ -889,7 +888,7 @@ static inline uint64_t unsigned_literal(void) {
     return v;
 #endif
 }
-#if defined(VOILES_TEXT_EXPRESSION) || defined(VOILES_COLLECTION_ITEMS) || defined(VOILES_COLLECTION_SYNTAX) || \
+#if defined(VOILES_SOURCE_DRIVER) || defined(VOILES_TEXT_EXPRESSION) || defined(VOILES_COLLECTION_ITEMS) || defined(VOILES_COLLECTION_SYNTAX) || \
     defined(VOILES_OPERATORS) || defined(VOILES_DECIMAL_EXPRESSION) || defined(VOILES_BOOLEAN_LOGIC) || defined(VOILES_SINGLE_EXPR) || \
     defined(VOILES_BINDINGS) || defined(VOILES_FLOW) || defined(VOILES_PATTERNS)
 #include "seed_runtime.h"
@@ -1513,6 +1512,9 @@ static void none_value(void) {
 }
 #include "native_integer.h"
 #include "standard_calls.h"
+#ifdef VOILES_FLOW
+static inline void term(const char *local);
+#else
 static inline void term(const char *local) {
     check_slot(local);
     if(condition_site && (!strcmp(local,"left") || !strcmp(local,"right")) &&
@@ -1570,6 +1572,7 @@ static inline void term(const char *local) {
     if(strcmp(local,"result") || !compound_return()) native_product(0);
     fprintf(out,"%s = operand_0; }\n",local);
 }
+#endif
 static inline void additive_term(const char *local) {
     check_slot(local);
     space(); const char *position=cursor;

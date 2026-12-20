@@ -77,6 +77,7 @@ struct Machine {
     output: String,
     steps: usize,
     parser_depth: usize,
+    local_pass: bool,
     pending_negations: Vec<usize>,
     functions: BTreeMap<String, Vec<String>>,
     function_param_kinds: BTreeMap<String, Vec<String>>,
@@ -150,6 +151,24 @@ impl Machine {
     }
     fn at(&self, text: &str) -> R { Ok(i64::from(self.matched_width(text) != 0)) }
     fn native_target(&self) -> R { Ok(0) }
+    fn parser_phase(&self) -> R {
+        Ok(if self.local_pass { 2 } else { i64::from(self.cursor != 0) })
+    }
+    fn local_run(&mut self) -> R {
+        let depth = self.parser_depth;
+        self.local_pass = true;
+        loop {
+            let start = self.cursor;
+            match v_main(self, depth + 1)? {
+                0 => break,
+                1 if self.cursor > start => (),
+                _ => return Err(Fault::Syntax("自舉區域語句續讀未前進".into())),
+            }
+        }
+        self.local_pass = false;
+        self.parser_depth = depth;
+        Ok(0)
+    }
     fn native_action(&self, _: &str) -> R {
         Err(Fault::Syntax("原生發射動作需要 C 宿主".into()))
     }
@@ -2537,7 +2556,7 @@ impl Machine {
             return Err(Fault::Syntax("預期自舉宿主函式".into()));
         };
         if self.module.is_some() { return Err(Fault::Syntax("一般模組不能使用自舉宿主".into())); }
-        if !matches!(name.as_str(), "native_target" | "native_action" | "native_term" | "native_add" | "mark_bool_return" | "is_bool_return" | "open_negations" | "close_negations" | "at_bool_group_or_call" | "bool_call" | "at_simple_local" | "simple_local" | "at_bool_value" | "bool_value" | "at" | "at_end" | "at_integer" | "at_call" | "at_module_call" | "at_field" | "at_field_write" | "at_list_local" | "at_nested_list_local" | "at_nested_dict_local" | "at_dict_local" | "at_dict_borrow" | "at_len" | "at_list_append" | "at_list_pop" | "at_dict_set" | "expect" |
+        if !matches!(name.as_str(), "native_target" | "parser_phase" | "local_run" | "native_action" | "native_term" | "native_add" | "mark_bool_return" | "is_bool_return" | "open_negations" | "close_negations" | "at_bool_group_or_call" | "bool_call" | "at_simple_local" | "simple_local" | "at_bool_value" | "bool_value" | "at" | "at_end" | "at_integer" | "at_call" | "at_module_call" | "at_field" | "at_field_write" | "at_list_local" | "at_nested_list_local" | "at_nested_dict_local" | "at_dict_local" | "at_dict_borrow" | "at_len" | "at_list_append" | "at_list_pop" | "at_dict_set" | "expect" |
                     "emit" | "name" | "function" | "parameter" | "parameter_type" | "value" |
                     "finish_function" | "call" | "argument" | "finish_call" |
                     "at_typed_int_call" | "typed_int_call" |
@@ -2749,7 +2768,7 @@ fn compile_tokens_with_context(path: &Path, source: &Source, tokens: Vec<Token>,
     -> Result<(String, BTreeMap<String, FunctionSignature>), String> {
     let mut machine = Machine {
         tokens: tokens.into_iter().filter(|t| !matches!(t.kind, TokenKind::Newline)).collect(),
-        cursor: 0, steps: 0, parser_depth: 0, pending_negations: Vec::new(), output: String::new(), functions: BTreeMap::new(),
+        cursor: 0, steps: 0, parser_depth: 0, local_pass: false, pending_negations: Vec::new(), output: String::new(), functions: BTreeMap::new(),
         function_param_kinds: BTreeMap::new(),
         function_param_modes: BTreeMap::new(), function_return_kinds: BTreeMap::new(),
         str_factory_calls: Vec::new(), str_factory_depth: 0, current_function: None,
@@ -2766,13 +2785,23 @@ fn compile_tokens_with_context(path: &Path, source: &Source, tokens: Vec<Token>,
         pending_matches: Vec::new(), while_scopes: Vec::new(), pending_if_scopes: Vec::new(),
         pending_tries: Vec::new(), try_flow_sequence: 0,
     };
-    v_main(&mut machine, 0).map_err(|e| {
-        let pos = source.position(machine.tokens[machine.cursor].start);
-        let message = match e { Fault::Syntax(s) => s, Fault::Limit => "自舉編譯預算耗盡".into(),
-            Fault::Overflow => "自舉編譯整數溢位".into(),
-            Fault::Conversion => "自舉編譯轉換失敗".into() };
-        format!("{}:{}:{}: {message}", path.display(), pos.line, pos.column)
-    })?;
+    // 每個完整宣告獨立計步，保留跨宣告的型別、呼叫及輸出修補位置。
+    loop {
+        let start = machine.cursor;
+        machine.steps = 0;
+        let result = v_main(&mut machine, 0).and_then(|status| match status {
+            0 => Ok(false),
+            1 if machine.cursor > start => Ok(true),
+            _ => Err(Fault::Syntax("自舉宣告續讀未前進".into())),
+        });
+        if !result.map_err(|e| {
+            let pos = source.position(machine.tokens[machine.cursor].start);
+            let message = match e { Fault::Syntax(s) => s, Fault::Limit => "自舉編譯預算耗盡".into(),
+                Fault::Overflow => "自舉編譯整數溢位".into(),
+                Fault::Conversion => "自舉編譯轉換失敗".into() };
+            format!("{}:{}:{}: {message}", path.display(), pos.line, pos.column)
+        })? { break; }
+    }
     let signatures = machine.functions.keys().map(|name| {
         (name.clone(), FunctionSignature {
             param_names: machine.functions.get(name).cloned().expect("declared parameter names registered"),

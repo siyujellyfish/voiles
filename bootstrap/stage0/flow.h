@@ -25,6 +25,18 @@ static int flow_action(Span *proof,const char *key) {
     }
     if(!strcmp(key,"simple")) { native_simple(); return 0; }
     if(!strcmp(key,"unsupported")) error("種子迴圈不支援此陳述");
+#ifdef VOILES_FLOW
+    if(!strcmp(key,"return")) { return_site=last_emitted_site; expect("return"); }
+    else if(!strcmp(key,"record")) { term("result"); end_return(); }
+    else if(!strcmp(key,"none")) none_value();
+    else if(!strcmp(key,"optional")) optional_value(optional_result,OPTIONAL_RETURN);
+    else if(!strcmp(key,"call")) collection_call(collection_result);
+    else if(!strcmp(key,"move")) node_move(name(),collection_result);
+    else if(!strcmp(key,"compound")) return compound_return();
+    else if(!strcmp(key,"sum")) native_sum(0);
+    else abort();
+    return 0;
+#else
     return_site=last_emitted_site;
     expect("return");
     if(!strcmp(key,"record")) { term("result"); end_return(); }
@@ -43,19 +55,47 @@ static int flow_action(Span *proof,const char *key) {
         fputs("return operand_0; }\n",out);
     } else abort();
     return 1;
+#endif
 }
 
 #ifdef VOILES_FLOW
 #include "seed_runtime.h"
 extern int64_t voiles_flow_entry(SeedMachine *);
+typedef struct { Span proof; const char *slot; size_t record; } FlowFrame;
 static int64_t flow_host(void *context,const char *op,const char *key) {
+    FlowFrame *f=context;
+    if(!strcmp(op,"emit")) { fputs(key,out); return 0; }
+    if(!strcmp(op,"expect")) { expect(key); return 0; }
     if(!strcmp(op,"at")) return at(key);
     if(!strcmp(op,"flow_action")) {
-        if(!strcmp(key,"clear")) { *(Span *)context=(Span){0}; return 0; }
-        return flow_action(context,key);
+        if(!strcmp(key,"clear")) f->proof=(Span){0};
+        else if(!strcmp(key,"slot")) fputs(f->slot,out);
+        else if(!strcmp(key,"atom")) atom();
+        else if(!strcmp(key,"product")) native_product(0);
+        else if(!strcmp(key,"reject")) reject_condition_type();
+        else if(!strcmp(key,"record_slot")) {
+            diagnostic.role=VALUE_RECORD_RESULT;
+            f->record=local_index(name());
+        } else if(!strcmp(key,"record_move")) {
+            fprintf(out,"SeedRecord%zu result=",(size_t)(returned_record-records));
+            emit_record_move(f->record,returned_record);
+        } else if(!strcmp(key,"text_role")) diagnostic.role=VALUE_TEXT_RESULT;
+        else if(!strcmp(key,"text")) text_expression();
+        else if(!strcmp(key,"decimal")) decimal_expression();
+        else if(!strcmp(key,"element")) list_result();
+        else return flow_action(&f->proof,key);
+        return 0;
     }
     if(strcmp(op,"flow_fact")) abort();
-    if(!strcmp(key,"proof")) return ((Span *)context)->n!=0;
+    if(!strcmp(key,"term")) return f->slot!=NULL;
+    if(!strcmp(key,"result")) return !strcmp(f->slot,"result");
+    if(!strcmp(key,"condition")) return condition_site && (!strcmp(f->slot,"left") || !strcmp(f->slot,"right"));
+    if(!strcmp(key,"element")) return element!=0;
+    if(!strcmp(key,"program")) return program_diagnostics;
+    if(!strcmp(key,"single")) return single_source_io;
+    if(!strcmp(key,"rust")) return rust;
+    if(!strcmp(key,"collection_call")) return at_collection_call();
+    if(!strcmp(key,"proof")) return f->proof.n!=0;
     if(!strcmp(key,"loop")) return loop_depth!=0;
     if(!strcmp(key,"record")) return returned_record!=NULL;
     if(!strcmp(key,"none")) return none_result;
@@ -68,8 +108,24 @@ static int64_t flow_host(void *context,const char *op,const char *key) {
     if(!strcmp(key,"statement")) return at_native_statement();
     abort();
 }
+static inline void term(const char *local) {
+    check_slot(local);
+    FlowFrame frame={.slot=local};
+    SeedMachine machine={.context=&frame,.host=flow_host};
+    switch(voiles_flow_entry(&machine)) {
+        case 0: return;
+        case -1: error("結構返回後需要結束區塊"); break;
+        case -2: error("Optional 返回後需要結束區塊"); break;
+        case -3: error("容器返回後需要結束區塊"); break;
+        case -4: error("字串返回值後需要結束區塊"); break;
+        case -5: space(); error("靜態錯誤: 回傳值型別與函式標註不一致"); break;
+        case -6: cursor=return_site; error("靜態錯誤: 需要已驗證的 int 返回值"); break;
+        default: abort();
+    }
+}
 static int flow_sequence(Span proof) {
-    SeedMachine machine={.context=&proof,.host=flow_host};
+    FlowFrame frame={.proof=proof};
+    SeedMachine machine={.context=&frame,.host=flow_host};
     int resume=0;
     int64_t result=run_source_unit(voiles_flow_entry,machine,&resume,2);
     if(result!=0 && result!=1) abort();

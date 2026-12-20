@@ -284,6 +284,16 @@ fn main()->int{
     if(mode == 19){return quoted_output(1)}
     if(mode == 20){return token_shape()}
     # 純流程查詢不需要來源。診斷以原語句位置為準，無有效來源時保留原錯誤。
+    # 缺少必要符號時，只有這四種用途沿用外層值診斷。
+    if(host.diagnostic_fact("query_expect") != 0){
+        if(host.diagnostic_fact("text_value") != 0 or host.diagnostic_fact("text_return") != 0){return 1}
+        if(host.diagnostic_fact("record_return") != 0 or host.diagnostic_fact("upper") != 0){return 1}
+        return 0
+    }
+    if(host.diagnostic_fact("query_name") != 0){
+        if(host.diagnostic_fact("single_source") != 0){return 0}
+        return host.diagnostic_fact("program")
+    }
     if(host.diagnostic_fact("query_kind") != 0){return statement_kind()}
     if(host.diagnostic_fact("query_pending") != 0){return pending_read()}
     if(host.diagnostic_fact("query_flow") != 0){return flow()}

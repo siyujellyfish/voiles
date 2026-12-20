@@ -18,8 +18,15 @@ static int64_t binding_action(void *context,const char *op,const char *arg) {
 }
 #endif
 
+extern int64_t voiles_seed_entry(SeedMachine *);
 static int64_t parser_dispatch(void *context,const char *op,const char *arg) {
-    (void)context;
+    if(!strcmp(op,"parser_phase")) return *(int *)context;
+    if(!strcmp(op,"local_run")) {
+        int phase=2, resume=0;
+        SeedMachine local={.host=parser_dispatch,.context=&phase};
+        if(run_source_unit(voiles_seed_entry,local,&resume,1)) abort();
+        return 0;
+    }
     if(!strcmp(op,"at")) return at(arg);
     if(!strcmp(op,"at_end")) return at_end();
     if(!strcmp(op,"is_bool_return")) return seed_returns_bool;

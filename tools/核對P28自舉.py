@@ -37,6 +37,30 @@ with TemporaryDirectory() as tmp:
 
     verify_public_matrix((seed, stage, next_stage), root)
 
+    # 頂層與區域宣告超過深度上限仍需依序產碼，最後才核對前向呼叫。
+    many_functions = ''.join(f'fn f{i}()->int{{return {i}}}\n' for i in range(257))
+    many_locals = ''.join(f'var a{i}:int={i}\n' for i in range(257))
+    for program, marker in [
+        ('fn main()->int{return target()}\n' + many_functions + 'fn target()->int{return 42}', 'fn v_target('),
+        ('fn main()->int{\n' + many_locals + 'return a42}', 'v_a256'),
+        ('fn main()->int{\nvar n:int=0\n' + 'n=n+1\n' * 257 + 'return n}', 'v_n'),
+    ]:
+        source.write_text(program, encoding="utf-8")
+        outputs = [invoke(cli, "bootstrap-compiler", source) for cli in (seed, stage, next_stage)]
+        code, generated, error = outputs[0]
+        assert code == 0 and not error and marker in generated, (marker, error)
+        assert outputs[1:] == outputs[:1] * 2
+    for program in [
+        'fn main()->int{return missing()}\n' + many_functions,
+        many_functions + 'fn f0()->int{return 0}\nfn main()->int{return 1}',
+        many_functions + 'import host\nfn main()->int{return 0}',
+        'fn main()->int{\n' + many_locals + 'var a0:int=1\nreturn a0}',
+    ]:
+        source.write_text(program, encoding="utf-8")
+        for cli in (seed, stage, next_stage):
+            code, generated, error = invoke(cli, "bootstrap-compiler", source)
+            assert code == 1 and not generated and error and '預算耗盡' not in error, error
+
     # 連續 not 超過原遞迴深度時，仍須保持逐層括號及相鄰運算元的輸出順序。
     for outer, inner in [(1, 2), (2048, 2049), (4097, 3)]:
         condition = 'not ' * outer + '(' + 'not ' * inner + 'false and not false) or not true'

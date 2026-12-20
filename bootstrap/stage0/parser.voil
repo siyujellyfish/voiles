@@ -1,9 +1,16 @@
 import host
 fn main()->int{
-    if(host.at("import") != 0){
-        return host.seed_import() + declarations()
-    }else{
-        return declarations()
+    if(host.parser_phase() == 2){return bindings()}else{
+        return program()
+    }
+}
+fn program()->int{
+    if(host.parser_phase() != 0){return declarations()}else{
+        if(host.at("import") != 0){
+            return host.seed_import() + declarations()
+        }else{
+            return declarations()
+        }
     }
 }
 fn declarations()->int{
@@ -11,16 +18,16 @@ fn declarations()->int{
         return 0
     }else{
         if(host.at("var") + host.at("const") != 0){
-            return host.seed_single_global() + declarations()
+            return host.seed_single_global() + 1
         }else{
             if(host.at("struct") != 0){
-                return host.seed_record() + declarations()
-            }else{return host.seed_function() + body() + host.seed_end() + declarations()}
+                return host.seed_record() + 1
+            }else{return host.seed_function() + body() + host.seed_end() + 1}
         }
     }
 }
 fn body()->int{
-    return host.seed_open() + bindings() + statement() + host.seed_close()
+    return host.seed_open() + host.local_run() + statement() + host.seed_close()
 }
 fn statement()->int{
     if(host.at("match") != 0){ return host.seed_match() }else{ return statement_other() }
@@ -76,15 +83,15 @@ fn result_tail()->int{
 
 fn bindings()->int{
     if(host.at_simple_local() != 0){
-        return host.simple_local() + bindings()
+        return host.simple_local() + 1
     }else{return int_bindings()}
 }
 fn int_bindings()->int{
     if(host.at("var") != 0){
-        return binding() + bindings()
+        return binding() + 1
     }else{
         if(host.at("const") != 0){
-            return binding() + bindings()
+            return binding() + 1
         }else{return 0}
     }
 }

@@ -1,10 +1,10 @@
 /* 以原版 compiler.voil 的控制流程讀取種子子集。尚未移植的寫入操作一律失敗。 */
 #define _XOPEN_SOURCE 700
+#define VOILES_SOURCE_DRIVER
 #include "seed_support.h"
 #include "native_build.h"
 #include "seed_runtime.h"
 #include "parser_host.h"
-extern int64_t voiles_seed_entry(SeedMachine *);
 
 
 static int returns_bool;
@@ -13,22 +13,31 @@ static int returns_bool;
 typedef struct {
     size_t counts[192];
     unsigned depth;
-} Negations;
+    int phase;
+} CompilerFrame;
 
 static int64_t dispatch(void *context,const char *op,const char *arg) {
+    CompilerFrame *pending=context;
+    if(!strcmp(op,"parser_phase")) return pending->phase;
     if(!strcmp(op,"native_target")) return !rust;
+    if(!strcmp(op,"local_run")) {
+        int resume=0;
+        CompilerFrame frame={.phase=2};
+        SeedMachine local={.host=dispatch,.context=&frame};
+        if(run_source_unit(voiles_seed_entry,local,&resume,1) || frame.depth) abort();
+        return 0;
+    }
     if(!rust) {
         if(!strcmp(op,"native_action")) {
             char action[64];
             if(!arg || snprintf(action,sizeof action,"seed_%s",arg)>=(int)sizeof action)
                 error("未知原生發射動作");
-            return parser_dispatch(context,action,NULL);
+            return parser_dispatch(&pending->phase,action,NULL);
         }
         if(!strcmp(op,"native_term")) { term_chain(arg); return 0; }
         if(!strcmp(op,"native_add")) { additive_term(arg); return 0; }
-        return parser_dispatch(context,op,arg);
+        return parser_dispatch(&pending->phase,op,arg);
     }
-    Negations *pending=context;
     if(!strcmp(op,"open_negations")) {
         if(pending->depth>=192 || !at("not")) error("否定前綴邊界無效");
         pending->counts[pending->depth++]=open_negations();
@@ -139,9 +148,9 @@ static int64_t dispatch(void *context,const char *op,const char *arg) {
 }
 
 static void parse_program(void) {
-    Negations pending={0};
+    CompilerFrame pending={0};
     SeedMachine s={.host=dispatch,.context=&pending};
-    int64_t status=voiles_seed_entry(&s);
+    int64_t status=run_source_unit(voiles_seed_entry,s,&pending.phase,1);
     if(status!=0 || pending.depth || !at_end()) error("編譯器來源未完成解析");
 }
 #include "seed_driver.h"
