@@ -160,6 +160,30 @@ static void check_branch_pass(int right) {
 }
 #endif
 
+#ifdef VOILES_LOOPS
+/* 迴圈只檢查本輪新增的失效別名，命中後需保留第一筆可見宣告的位置。 */
+static void check_loop_pass(void) {
+    assert(!locals.count && !invalid_aliases.count);
+    append(&locals,entries[0]);
+    append(&invalid_aliases,entries[0]);
+    for(size_t i=0;i<500001;i++) append(&invalid_aliases,entries[1]);
+    const size_t positions[]={BOUNDARY,BOUNDARY+1,BOUNDARY+2,500001,500002};
+    for(size_t i=0;i<sizeof positions/sizeof *positions;i++) {
+        size_t at=positions[i];
+        if(at<invalid_aliases.count) invalid_aliases.items[at]=entries[0];
+        LoopFrame frame={.scan=1,.expired=1};
+        SeedMachine machine={.context=&frame,.host=loop_host};
+        int64_t result=state_pass(voiles_loops_entry,machine,&frame.expired,&frame.limit,invalid_aliases.count);
+        if(at<invalid_aliases.count) {
+            assert(result==-4 && frame.expired==at+1);
+            invalid_aliases.items[at]=entries[1];
+        } else assert(result==0 && frame.expired==invalid_aliases.count);
+    }
+    release_names(&invalid_aliases);
+    release_names(&locals);
+}
+#endif
+
 /* 異質資料表只提供名稱讀取，首個命中位置仍由共用 voil 單元決定。 */
 static void check_structured_names(void) {
     assert(!signature_count && !record_count);
@@ -2294,6 +2318,9 @@ int main(int argc,char **argv) {
     check_field_commit();
     check_name_search();
     check_move_search();
+#ifdef VOILES_LOOPS
+    check_loop_pass();
+#endif
 #ifdef VOILES_BRANCHES
     check_branch_pass(0);
     check_branch_pass(1);

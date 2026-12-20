@@ -117,6 +117,14 @@ static void declare_delayed(void) {
 
 #endif
 
+/* 把目前的表交給續行路徑；另一條路徑取回獨立的入口快照。 */
+static Names switch_pending(Names *entry) {
+    Names current=uninitialized;
+    uninitialized=*entry;
+    *entry=(Names){0};
+    return current;
+}
+
 /* A name stays pending if either reachable successor needs initialization. */
 static void merge_pending(Names other,int other_exits,int current_exits) {
     join_pending(&uninitialized,&other,other_exits,current_exits);
@@ -240,7 +248,6 @@ static void set_handler(unsigned handler) {
 typedef struct {
     unsigned handler, outer;
     Names entry, normal;
-    int body_returns, handler_returns;
     Span kind;
     size_t base;
 } HandlerFrame;
@@ -253,19 +260,13 @@ static int handler_action(HandlerFrame *frame,const char *key) {
         frame->handler=++handler_count;
         fputs("{\n",out);
         set_handler(frame->handler);
-        frame->entry=copy_pending();
         return 0;
     }
-    if(!strcmp(key,"body")) {
-        frame->body_returns=collection_scope_block(locals.count);
-        return frame->body_returns;
-    }
-    if(!strcmp(key,"restore")) {
-        frame->normal=copy_pending();
-        restore_pending(frame->entry);
-        set_handler(frame->outer);
-        return 0;
-    }
+    if(!strcmp(key,"snapshot")) { frame->entry=copy_pending(); return 0; }
+    if(!strcmp(key,"body")) return collection_scope_block(locals.count);
+    if(!strcmp(key,"keep_normal")) { frame->normal=switch_pending(&frame->entry); return 0; }
+    if(!strcmp(key,"discard_normal")) { restore_pending(frame->entry); return 0; }
+    if(!strcmp(key,"outer")) { set_handler(frame->outer); return 0; }
     if(!strcmp(key,"except")) {
         diagnostic.role=VALUE_OTHER;
         expect("except");
@@ -289,11 +290,11 @@ static int handler_action(HandlerFrame *frame,const char *key) {
     }
     if(!strcmp(key,"catch")) {
         fputs("fault_site=NULL;\n",out);
-        frame->handler_returns=collection_scope_block(frame->base);
-        return frame->handler_returns;
+        return collection_scope_block(frame->base);
     }
-    if(strcmp(key,"merge")) abort();
-    merge_pending(frame->normal,frame->body_returns,frame->handler_returns);
+    if(!strcmp(key,"use_normal")) { restore_pending(frame->normal); return 0; }
+    if(!strcmp(key,"merge")) { merge_pending(frame->normal,0,0); return 0; }
+    if(strcmp(key,"leave")) abort();
     locals.count=frame->base;
     fprintf(out,"} done_%u: ; }\n",frame->handler);
     return 0;
@@ -316,15 +317,19 @@ static int parse_handler(HandlerFrame *frame) {
 #else
 static int parse_handler(HandlerFrame *frame) {
     handler_action(frame,"enter");
+    handler_action(frame,"snapshot");
     int normal=handler_action(frame,"body");
-    handler_action(frame,"restore");
+    handler_action(frame,normal?"discard_normal":"keep_normal");
+    handler_action(frame,"outer");
     handler_action(frame,"except");
     if(is(frame->kind,"EvaluationError")) handler_action(frame,"evaluation");
     else if(is(frame->kind,"TypeConversationError")) handler_action(frame,"conversion");
     else return -1;
     if(at("as") && !handler_action(frame,"bind")) return -2;
     int caught=handler_action(frame,"catch");
-    handler_action(frame,"merge");
+    if(caught) handler_action(frame,"use_normal");
+    else if(!normal) handler_action(frame,"merge");
+    handler_action(frame,"leave");
     return normal && caught;
 }
 #endif
@@ -638,6 +643,22 @@ static void merge_aliases(BranchFrame *b) {
 #endif
 
 static int flow_if(void);
+#if defined(VOILES_BRANCHES) || defined(VOILES_LOOPS)
+#include "seed_runtime.h"
+/* 每段只重設步數，不重設完整狀態表。提前命中時保留首筆錯誤的游標。 */
+typedef int64_t (*StateUnit)(SeedMachine *);
+static int64_t state_pass(StateUnit unit,SeedMachine initial,size_t *next,size_t *limit,size_t end) {
+    while(*next<end) {
+        size_t remaining=end-*next;
+        *limit=*next+(remaining>8192 ? 8192 : remaining);
+        SeedMachine machine=initial;
+        int64_t result=unit(&machine);
+        if(result) return result;
+        if(*next!=*limit) abort();
+    }
+    return 0;
+}
+#endif
 #ifdef VOILES_BRANCHES
 enum { SAVE_ALIASES=1, APPLY_ALIASES, JOIN_LEFT, JOIN_RIGHT };
 static void branch_pass(BranchFrame *b,int mode,size_t start,size_t end);
@@ -651,10 +672,7 @@ static int branch_action(BranchFrame *b,const char *key) {
     }
     if(!strcmp(key,"then")) return b->then_exits=flow_branch(&b->yes);
     if(!strcmp(key,"switch_arm")) {
-        /* 直接移交左臂的待初始化表；右臂從入口快照開始。 */
-        b->then_pending=uninitialized;
-        uninitialized=b->entry_pending;
-        b->entry_pending=(Names){0};
+        b->then_pending=switch_pending(&b->entry_pending);
         return 0;
     }
     if(!strcmp(key,"else")) {
@@ -730,12 +748,8 @@ static int64_t branch_host(void *context,const char *op,const char *key) {
 static void branch_pass(BranchFrame *b,int mode,size_t start,size_t end) {
     b->next=start;
     b->pass=mode;
-    while(b->next<end) {
-        size_t remaining=end-b->next;
-        b->limit=b->next+(remaining>8192 ? 8192 : remaining);
-        SeedMachine machine={.context=b,.host=branch_host};
-        if(voiles_branches_entry(&machine)!=0 || b->next!=b->limit) abort();
-    }
+    SeedMachine machine={.context=b,.host=branch_host};
+    if(state_pass(voiles_branches_entry,machine,&b->next,&b->limit,end)) abort();
     b->pass=0;
 }
 static int parse_branches(BranchFrame *b) {
@@ -851,9 +865,10 @@ static int flow_branch(Names *changes) {
 #endif
 
 typedef struct {
-    size_t base, expired;
+    size_t base, expired, limit;
     Span index, optional;
-    int present;
+    Names entry;
+    int present, scan;
 } LoopFrame;
 
 static int loop_action(LoopFrame *frame,const char *key) {
@@ -879,25 +894,26 @@ static int loop_action(LoopFrame *frame,const char *key) {
         expect("while"); expect("(");
         fputs("{ for(;;) {\n",out);
         frame->optional=optional_condition(&frame->present);
-        return frame->optional.n ? (frame->present>=2 ? 2 : 1) : 0;
+        return frame->optional.n ? frame->present : -1;
     } else if(!strcmp(key,"optional") || !strcmp(key,"boolean")) {
         if(!strcmp(key,"optional"))
             fprintf(out,"int done=0,part=local_%zu->tag%sMISSING;\n",local_index(frame->optional),frame->present?"!=":"==");
         else boolean_expression();
         expect(")");
         fputs("if(!(done || part)) break;\n",out);
-    } else if(!strcmp(key,"body")) {
+    } else if(!strcmp(key,"enter")) {
         fputs("seed_enter(s,depth);\n",out);
         frame->expired=invalid_aliases.count;
         loop_continues[loop_depth++]=0;
-        Names initial=copy_pending();
-        int exits=collection_scope_block(base);
-        restore_pending(initial);
+        frame->entry=copy_pending();
+    } else if(!strcmp(key,"body")) return collection_scope_block(base);
+    else if(!strcmp(key,"leave")) {
+        restore_pending(frame->entry);
         --loop_depth;
-        return exits;
     } else if(!strcmp(key,"continues")) return loop_continues[loop_depth];
+    else if(!strcmp(key,"scan")) return frame->scan;
     else if(!strcmp(key,"next")) {
-        if(frame->expired>=invalid_aliases.count) return 0;
+        if(frame->expired>=frame->limit) return 0;
         ++frame->expired;
         return 1;
     } else if(!strcmp(key,"visible"))
@@ -916,7 +932,10 @@ static int64_t loop_host(void *context,const char *op,const char *key) {
 }
 static int parse_loop(LoopFrame *frame) {
     SeedMachine machine={.context=frame,.host=loop_host};
-    return (int)voiles_loops_entry(&machine);
+    int64_t result=voiles_loops_entry(&machine);
+    if(result!=1) return (int)result;
+    frame->scan=1;
+    return (int)state_pass(voiles_loops_entry,machine,&frame->expired,&frame->limit,invalid_aliases.count);
 }
 #else
 static int parse_loop(LoopFrame *frame) {
@@ -928,9 +947,13 @@ static int parse_loop(LoopFrame *frame) {
     } else {
         int test=loop_action(frame,"condition");
         if(test>1) return -3;
-        loop_action(frame,test?"optional":"boolean");
+        loop_action(frame,test>=0?"optional":"boolean");
     }
-    if(!loop_action(frame,"body") || loop_continues[loop_depth]) {
+    loop_action(frame,"enter");
+    int exits=loop_action(frame,"body");
+    loop_action(frame,"leave");
+    if(!exits || loop_continues[loop_depth]) {
+        frame->limit=invalid_aliases.count;
         while(loop_action(frame,"next"))
             if(loop_action(frame,"visible")) return -4;
     }

@@ -1,37 +1,58 @@
 import host
 
-fn main()->int{
-    const boolean:int = host.pattern_action("subject")
-    var count:int = 0
-    var wildcard:int = 0
-    var reachable:int = 0
+fn subject()->int{
+    var status:int = host.pattern_action("begin")
+    if(host.at("true") != 0 or host.at("false") != 0 or host.pattern_action("bool_name") != 0){
+        status = status + host.pattern_action("boolean")
+    }else{
+        status = status + host.pattern_action("number")
+    }
+    return status + host.pattern_action("open")
+}
+
+# 排序只用於判重。分支本體仍依原始順序產生。
+fn label()->int{
     var status:int = 0
+    if(host.pattern_action("is_bool") == 0){
+        status = host.pattern_action("integer")
+    }else if(host.at("true") != 0){
+        status = host.pattern_action("true")
+    }else{
+        status = host.pattern_action("false")
+    }
+    while(host.pattern_action("search") != 0){
+        const order:int = host.pattern_action("compare")
+        if(order == 0){return -2}
+        if(order < 0){status = status + host.pattern_action("lower")}
+        else{status = status + host.pattern_action("upper")}
+    }
+    return status + host.pattern_action("label")
+}
+
+fn main()->int{
+    var status:int = 0
+    if(host.pattern_action("resume") == 0){status = subject()}
+    var wildcard:int = 0
+    var left:int = 2048
     while(host.pattern_action("case") != 0){
         if(wildcard != 0){return -1}
+        if(host.pattern_action("has_labels") != 0){status = status + host.pattern_action("else")}
         wildcard = host.pattern_action("wildcard")
         if(wildcard == 0){
-            if(boolean == 0){
-                status = host.pattern_action("integer")
-            }else if(host.at("true") != 0){
-                status = host.pattern_action("true")
-            }else{
-                status = host.pattern_action("false")
-            }
-            while(host.pattern_action("next") != 0){
-                if(host.pattern_action("same") != 0){return -2}
-            }
-            status = host.pattern_action("label")
-            count = count + 1
+            status = label()
+            if(status < 0){return status}
         }
-        if(host.pattern_action("body") == 0){
-            status = host.pattern_action("join")
-            reachable = 1
-        }
-        status = host.pattern_action("restore")
+        status = status + host.pattern_action("snapshot")
+        if(host.pattern_action("body") == 0){status = status + host.pattern_action("join")}
+        status = status + host.pattern_action("restore")
+        left = left - 1
+        # 萬用臂必須最後，留在同段檢查後面是否還有 case。
+        if(left == 0 and wildcard == 0){return 3}
     }
-    if(count == 0 and wildcard == 0){return -3}
-    if(wildcard != 0 or (boolean != 0 and count == 2)){
-        if(reachable == 0){return 2}
+    if(host.pattern_action("has_labels") == 0 and wildcard == 0){return -3}
+    if(wildcard != 0 or (host.pattern_action("is_bool") != 0 and host.pattern_action("pair") != 0)){
+        status = status + host.pattern_action("complete")
+        if(host.pattern_action("reachable") == 0){return 2}
         return 1
     }
     return status
