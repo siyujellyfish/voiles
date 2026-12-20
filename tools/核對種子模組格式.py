@@ -141,6 +141,23 @@ with tempfile.TemporaryDirectory() as directory:
     compare(path, prefix + 'fn main()->int{var a:B=O(n=42)\nreturn a.n}', False)
     compare(path, 'import first from lib as a\nimport second from lib as b\nfn main()->int{return a()+b()}', True)
 
+    # 模組限定、私有成員及回傳型別依序判定，無呼叫括號的移交仍從原名稱讀起。
+    make = 'fn make()->list[int]{var a:list[int]=[42]\nreturn a.move()}\n'
+    path.with_name('lib.voil').write_text(
+        make + make.replace('make', '_hide') + 'fn other()->int{return 42}\n', encoding='utf-8')
+    for call, reason in [
+        ('lib.make()', ''), ('lib # 註解\r\n. make ()', ''), ('x.move()', ''),
+        ('lib._hide()', '未知或私有清單函式'), ('lib.unknown()', '未知或私有清單函式'),
+        ('lib.other()', '需要同型容器結果函式'), ('make()', '需要同型容器結果函式'),
+    ]:
+        compare(path, 'import lib\nfn main()->int{\nvar x:list[int]=[]\nvar a:list[int]=' +
+                call + '\nreturn a.pop()\n}', not reason, reason)
+
+    for kind in ('int', 'int,bool', 'bool', 'str', 'float'):
+        valid = kind in ('int', 'int,bool')
+        compare(path, 'fn some()->Optional[int]{return 42}\nfn main()->int{\nvar x:Optional[' +
+                kind + ']=some()\nreturn 42\n}', valid, '' if valid else 'Optional 返回候選不符')
+
     factory = 'struct Box{var n:int}\nfn make()->Box{var b:Box=Box(n=42)\nreturn b.move()}\n'
     caller = 'fn main()->int{var b:Box=make()\nreturn b.n}'
     compare(path, factory + caller, True)

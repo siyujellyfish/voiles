@@ -1,0 +1,33 @@
+import host
+
+# 容器呼叫可用模組限定名稱。預讀時只辨認形狀，正式消耗名稱後才核對可見性。
+fn member()->int{
+    if(host.invoke_fact("module") == 0 or host.invoke_take(".") == 0){return 0}
+    return host.invoke_step("member")
+}
+
+fn probe(optional:int)->int{
+    if(host.invoke_step("peek") == 0){return 0}
+    if(optional != 0 and host.invoke_fact("optional_result") == 0){return 0}
+    const status:int = member()
+    return status + host.at("(")
+}
+
+fn main()->int{
+    const optional:int = host.invoke_fact("optional")
+    if(host.invoke_fact("probe") != 0){return probe(optional)}
+    var status:int = host.invoke_step("name")
+    if(optional != 0){
+        if(host.invoke_fact("optional_allowed") == 0){return -3}
+    }else{
+        status = status + member()
+        if(host.invoke_fact("qualified") != 0){
+            if(host.invoke_fact("private") != 0 or host.invoke_fact("exported") == 0){return -1}
+        }
+        if(host.invoke_fact("collection_allowed") == 0){return -2}
+    }
+    status = status + host.expect("(") + host.invoke_write("SEED_CHECK(")
+    status = status + host.invoke_step("multi")
+    status = status + host.invoke_step("remember")
+    return status + host.invoke_write(")")
+}

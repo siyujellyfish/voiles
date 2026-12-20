@@ -971,6 +971,48 @@ static void check_argument_labels(void) {
     source=saved_source; cursor=saved_cursor;
 }
 
+/* 探測只讀呼叫的外形。成功、失敗及精簡記號回退都必須保留原游標。 */
+static void check_node_call_probe(void) {
+    assert(!tokens && !signature_count && !signatures);
+    const char *saved_source=source,*saved_cursor=cursor;
+    Span saved_module=qualified_module;
+    SeedSignature table[]={
+        {.function={"opt",3},.result={"Optional[int]",13}},
+        {.function={"make",4},.result={"list[int]",9}}
+    };
+    signatures=table;
+    signature_count=sizeof table/sizeof *table;
+    qualified_module=(Span){"mod",3};
+    const struct { const char *input; int call,optional; } cases[]={
+        {"",0,0},{"[42]",0,0},{"opt",0,0},{"opt.move()",0,0},
+        {"opt # 說明\r\n (42)",1,1},{"make()",1,0},{"missing()",1,0},
+        {"mod.make()",1,0},{"mod # 說明\r\n . make (",1,0},
+        {"mod._hide()",1,0},{"mod.make",0,0},{"other.make()",0,0}
+    };
+    for(size_t i=0;i<sizeof cases/sizeof *cases;i++) {
+        source=cursor=cases[i].input;
+        assert(at_collection_call()==cases[i].call && cursor==source);
+        assert(at_optional_call()==cases[i].optional && cursor==source);
+        assert(at_collection_call()==cases[i].call && cursor==source);
+    }
+    source=cursor=" mod.make()";
+    read_tokens("2 1 4\n5 4 5\n2 5 9\n5 9 10\n5 10 11\n9 11 11\n");
+    assert(at_collection_call() && cursor==source);
+    assert(!at_optional_call() && cursor==source);
+    assert(is(name(),"mod") && take(".") && is(name(),"make") && take("(") && take(")"));
+    free(tokens); tokens=NULL; token_count=0;
+    source=cursor=" opt()";
+    read_tokens("2 1 4\n5 4 5\n5 5 6\n9 6 6\n");
+    assert(at_optional_call() && cursor==source);
+    assert(at_collection_call() && cursor==source);
+    assert(is(name(),"opt") && take("(") && take(")"));
+    free(tokens); tokens=NULL; token_count=0;
+    qualified_module=saved_module;
+    signatures=NULL; signature_count=0;
+    source=saved_source; cursor=saved_cursor;
+    puts("容器與 Optional 呼叫預讀、模組限定及記號回退通過");
+}
+
 static void check_argument_orders(void) {
     const char *saved_source=source,*saved_cursor=cursor;
     Span names[]={{"a",1},{"b",1},{"c",1}};
@@ -2544,6 +2586,7 @@ int main(int argc,char **argv) {
     check_signature_passes();
     check_signature_order();
     check_argument_labels();
+    check_node_call_probe();
     check_argument_orders();
     check_argument_mapping();
     check_membership_and_partials();

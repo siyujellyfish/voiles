@@ -49,6 +49,7 @@ units='
     operators:OPERATORS
     integer_values:INTEGER_VALUES
     scalar_calls:SCALAR_CALLS
+    node_calls:NODE_CALLS
     boolean_logic:BOOLEAN_LOGIC
     statements:STATEMENTS
     assignments:ASSIGNMENTS
