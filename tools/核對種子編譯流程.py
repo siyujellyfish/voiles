@@ -130,3 +130,16 @@ with TemporaryDirectory() as directory:
         result = run(compiler, 'run', source, *args)
         if result != (0, b'42\n', b''):
             raise AssertionError((program, result))
+
+    # argc 使用文字執行期，但只輸出 run 的返回值。管線關閉時不可把延後的寫入錯誤當作成功。
+    source.write_text('fn main()->int{return argc()}\n', encoding='utf-8')
+    compare(['emit-c', source], 0)
+    reader, writer = os.pipe()
+    os.close(reader)
+    try:
+        failed = subprocess.run([compiler, 'run', source], stdout=writer, stderr=subprocess.PIPE,
+                                timeout=30, env=env, cwd=directory)
+    finally:
+        os.close(writer)
+    if failed.returncode != 1 or failed.stderr:
+        raise AssertionError(failed)

@@ -115,7 +115,8 @@ static inline SeedInts seed_read_bytes(const char *path) {
 
 static inline int seed_result(int64_t value) {
 #ifdef VOILES_RUN
-    return printf("%lld\n",(long long)value)<0;
+    /* 只回傳數值時也要在結束前確認緩衝輸出成功。 */
+    return printf("%lld\n",(long long)value)<0 || fflush(stdout)!=0;
 #elif defined(VOILES_TEST)
     if(value) {
         const char *entry=getenv("VOILES_TEST_ENTRY");
