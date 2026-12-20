@@ -51,6 +51,11 @@ with TemporaryDirectory() as directory:
     pick = 'fn pick(' + params + ')->int{return p2048}\nfn main()->int{return pick('
     verify(pick + args + ')}', ('emit-c',), public=True)
     verify(pick + args.rsplit(',', 1)[0] + ')}', ('emit-c',), public=True, reject=True)
+    # 第一個具名引數正好在首段末尾，末項回填先前未給定的槽位。
+    prefix = pick + ','.join(map(str, range(width - 2))) + ',p2048=42,'
+    verify(prefix + 'p2047=0)}', ('emit-c',), public=True)
+    for last in ('0', 'p2048=0', 'missing=0'):
+        verify(prefix + last + ')}', ('emit-c',), public=True, reject=True)
     fields = ''.join(f'var x{i}:int={i}\n' for i in range(width))
     verify('struct Box{\n' + fields + '}\nfn main()->int{var b:Box=Box()\nreturn b.x2048}',
            ('emit-c',), public=True)

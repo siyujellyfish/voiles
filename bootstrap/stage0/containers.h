@@ -704,12 +704,13 @@ static void append_record(size_t id,int kind);
 #ifdef VOILES_COLLECTION_SYNTAX
 #include "seed_runtime.h"
 extern int64_t voiles_collection_syntax_entry(SeedMachine *);
-enum CollectionPhase { COLLECTION_TYPE, COLLECTION_INIT, COLLECTION_METHOD };
+enum CollectionPhase { COLLECTION_INIT, COLLECTION_METHOD };
 typedef struct {
     enum CollectionPhase phase;
-    int kind, nested, optional, boolean, resume;
+    int kind, key, nested, optional, boolean, resume, mutable;
     size_t id;
-    const char *declaration;
+    Span binding;
+    const char *declaration, *type_start;
 } CollectionSyntax;
 
 static int64_t collection_syntax_host(void *context,const char *op,const char *key) {
@@ -722,7 +723,35 @@ static int64_t collection_syntax_host(void *context,const char *op,const char *k
     if(strcmp(op,"collection_step")) abort();
     if(!strcmp(key,"resume")) return f->resume;
     if(!strcmp(key,"integer_list")) return k==1;
-    if(!strcmp(key,"type")) return f->phase==COLLECTION_TYPE;
+    if(!strcmp(key,"mutable")) { f->mutable=1; return 0; }
+    if(!strcmp(key,"binding")) {
+        f->binding=name();
+        return local_allowed(DECLARE_COLLECTION,f->binding);
+    }
+    if(!strcmp(key,"probe")) {
+        f->type_start=cursor;
+        f->kind=scan_collection_type();
+        return f->kind!=0;
+    }
+    if(!strcmp(key,"identifier")) { Span n=peek_word(); return n.n && !keyword(n); }
+    if(!strcmp(key,"rewind_type")) { cursor=f->type_start; return 0; }
+    if(!strcmp(key,"key_str")) return f->key=1;
+    if(!strcmp(key,"key_int")) return f->key=2;
+    if(!strcmp(key,"key_bool")) return f->key=3;
+    if(!strcmp(key,"classify")) {
+        f->kind=container_type(f->key,f->nested,f->optional,f->boolean);
+        return f->kind!=0;
+    }
+    if(!strcmp(key,"nodes")) { uses_nodes=uses_text=1; return 0; }
+    if(!strcmp(key,"begin")) { fprintf(out,"AUTO_NODE local_%zu=",f->id); return 0; }
+    if(!strcmp(key,"register")) {
+        if(locals.count!=f->id) abort();
+        append(&locals,f->binding);
+        register_collection(f->binding,k);
+        return 0;
+    }
+    if(!strcmp(key,"is_mutable")) return f->mutable;
+    if(!strcmp(key,"register_var")) { append(&mutable_slots,f->binding); return 0; }
     if(!strcmp(key,"method")) return f->phase==COLLECTION_METHOD;
     if(!strcmp(key,"candidates")) {
         f->optional=scan_optional_candidates();
@@ -733,7 +762,7 @@ static int64_t collection_syntax_host(void *context,const char *op,const char *k
     if(!strcmp(key,"dictionary")) return dict_kind(k);
     if(!strcmp(key,"is_nested")) return nested_kind(k);
     if(!strcmp(key,"record")) return k>=RECORD_LIST_BASE;
-    if(!strcmp(key,"bytes")) return k==1 && standard_call_ahead()==STANDARD_BYTES;
+    if(!strcmp(key,"bytes")) return standard_call_ahead()==STANDARD_BYTES;
     if(!strcmp(key,"call")) return at_collection_call();
     if(!strcmp(key,"public")) return program_diagnostics && !single_source_io;
     if(!strcmp(key,"bool_key")) return bool_key_kind(k);
@@ -755,7 +784,7 @@ static int64_t collection_syntax_host(void *context,const char *op,const char *k
 }
 static int parse_collection_syntax(CollectionSyntax *f) {
     SeedMachine machine={.context=f,.host=collection_syntax_host};
-    /* 型別查詢的 1 代表字串鍵，僅初始化階段以 1 續讀。 */
+    /* 同一個初始化框架跨段保留型別、名稱及槽位。 */
     if(f->phase==COLLECTION_INIT) return (int)run_source_unit(voiles_collection_syntax_entry,machine,&f->resume,1);
     return (int)voiles_collection_syntax_entry(&machine);
 }
@@ -763,6 +792,20 @@ static int parse_collection_syntax(CollectionSyntax *f) {
 
 static void collection_binding(void) {
     space();
+#ifdef VOILES_COLLECTION_SYNTAX
+    CollectionSyntax init={.phase=COLLECTION_INIT,.id=locals.count,.declaration=cursor};
+    int result=parse_collection_syntax(&init);
+    if(result==-1) error("Optional 容器型別尚未移植");
+    if(result==-2) error("未支援 Optional 容器候選集合");
+    if(result==-3) error("巢狀容器型別尚未移植");
+    if(result==-5) { space(); error("靜態錯誤: 容器常值與宣告型別不符"); }
+    if(result==-7) error("重複容器名稱");
+    if(result==-8) {
+        cursor=init.declaration;
+        error("靜態錯誤: 容器需要具型別常值或有效的整筆移動來源");
+    }
+    if(result) abort();
+#else
     const char *declaration=cursor;
     int mutable=take("var");
     if(!mutable) expect("const");
@@ -777,26 +820,6 @@ static void collection_binding(void) {
         cursor=declaration;
         error("靜態錯誤: 容器需要具型別常值或有效的整筆移動來源");
     }
-#ifdef VOILES_COLLECTION_SYNTAX
-    int kind=record_kind;
-    if(kind<RECORD_LIST_BASE) {
-        cursor=start;
-        CollectionSyntax type={.phase=COLLECTION_TYPE};
-        int key=parse_collection_syntax(&type);
-        if(key==-1) error("Optional 容器型別尚未移植");
-        if(key==-2) error("未支援 Optional 容器候選集合");
-        if(key==-3) error("巢狀容器型別尚未移植");
-        kind=container_type(key,type.nested,type.optional,type.boolean);
-        if(!kind) error("未支援 Optional 容器候選集合");
-        uses_nodes=uses_text=1;
-    }
-    expect("=");
-    fprintf(out,"AUTO_NODE local_%zu=",locals.count);
-    CollectionSyntax init={.phase=COLLECTION_INIT,.kind=kind,.id=locals.count,.declaration=declaration};
-    int result=parse_collection_syntax(&init);
-    if(result==-5) { space(); error("靜態錯誤: 容器常值與宣告型別不符"); }
-    if(result) abort();
-#else
     if(record_kind>=RECORD_LIST_BASE) {
         expect("="); fprintf(out,"AUTO_NODE local_%zu=",locals.count);
         if(take("[")) { expect("]"); fputs("node(LIST,0,SEED_SITE)",out); }
@@ -854,10 +877,10 @@ static void collection_binding(void) {
         else node_move_at(name(),kind,declaration);
         fputs(";\n",out);
     }
-#endif
     append(&locals,n);
     register_collection(n,kind);
     if(mutable) append(&mutable_slots,n);
+#endif
 }
 
 static void collection_method(void) {

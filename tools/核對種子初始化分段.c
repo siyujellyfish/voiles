@@ -976,14 +976,16 @@ static void check_argument_orders(void) {
     Span names[]={{"a",1},{"b",1},{"c",1}};
     SeedSignature sig={.names={.items=names,.count=3,.capacity=3}};
     const char *args[]={"a=42"," b # 註解\r\n=42","c=42","z=42"," a==42","42"};
-    for(size_t pos=0;pos<3;pos++) for(int named=0;named<2;named++)
+    /* 檢查超過尾端與 SIZE_MAX，位置失敗須優先於具名順序，且不得存取 given。 */
+    const size_t positions[]={0,1,2,3,SIZE_MAX};
+    for(size_t p=0;p<sizeof positions/sizeof *positions;p++) for(int named=0;named<2;named++)
     for(unsigned mask=0;mask<8;mask++) for(size_t i=0;i<sizeof args/sizeof *args;i++) {
         unsigned char given[3];
         for(size_t k=0;k<3;k++) given[k]=(mask>>k)&1;
         ArgumentOrder order={.signature=&sig,.given=given,.named=named};
         source=cursor=args[i];
-        size_t slot=pos, target=i<3 ? i : pos;
-        int expected=i==3 ? 1 : i>=4 && named ? 2 : given[target] ? 3 : 0;
+        size_t pos=positions[p], slot=pos, target=i<3 ? i : pos;
+        int expected=i==3 || target>=3 ? 1 : i>=4 && named ? 2 : given[target] ? 3 : 0;
         assert(resolve_argument(&order,&slot)==expected);
         assert(slot==(expected ? pos : target));
         assert(order.named==(named || (!expected && i<3)));
@@ -992,7 +994,7 @@ static void check_argument_orders(void) {
             assert(given[k]==(((mask>>k)&1) || (!expected && k==target)));
     }
     source=saved_source; cursor=saved_cursor;
-    puts("具名引數、等號回退及 288 組提交狀態通過");
+    puts("具名引數、等號回退及 480 組提交狀態通過");
 }
 
 /* 驗證真實具名解析與槽位提交；每次呼叫保有獨立 given 表。 */

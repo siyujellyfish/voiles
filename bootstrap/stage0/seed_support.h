@@ -1161,54 +1161,64 @@ static Names single_globals, single_booleans, single_mutable, single_pending;
 #ifdef VOILES_SINGLE_DECLARATIONS
 #include "seed_runtime.h"
 extern int64_t voiles_single_declarations_entry(SeedMachine *);
-typedef struct { int local; Span binding; const char *after_type, *value; } SingleDeclaration;
+typedef struct {
+    int local;
+    Span binding, reference;
+    const char *after_type, *value, *end;
+} SingleDeclaration;
 static int64_t single_decl_host(void *context,const char *op,const char *key) {
     SingleDeclaration *d=context;
     if(!strcmp(op,"decl_take")) return take(key);
     if(!strcmp(op,"at")) return at(key);
     if(strcmp(op,"single_decl")) abort();
-    if(!strcmp(key,"name")) {
-        d->binding=name();
-        return d->local || (!contains(&single_globals,d->binding) && !contains(&functions,d->binding));
-    }
     if(!strcmp(key,"local")) return d->local;
+    if(!strcmp(key,"name")) { d->binding=name(); return 0; }
+    if(!strcmp(key,"declared")) return contains(&single_globals,d->binding);
+    if(!strcmp(key,"function")) return contains(&functions,d->binding);
+    if(!strcmp(key,"horizontal")) { cursor+=strspn(cursor," \t"); return 0; }
     if(!strcmp(key,"initialize")) {
         d->after_type=cursor;
         if(!take("=")) return 0;
         space(); d->value=cursor;
         return 1;
     }
-    if(!strcmp(key,"pending")) {
-        cursor=d->after_type;
-        append(&single_pending,d->binding);
-        return 0;
-    }
+    if(!strcmp(key,"after_type")) { cursor=d->after_type; return 0; }
+    if(!strcmp(key,"pending")) { append(&single_pending,d->binding); return 0; }
     if(!strcmp(key,"number")) {
         if(!digit(*cursor)) return 0;
         (void)unsigned_literal();
         return 1;
     }
     if(!strcmp(key,"reference")) {
-        Span n=name();
-        if(!contains(&single_globals,n) || contains(&single_pending,n)) return 0;
-        return contains(&single_booleans,n)?2:1;
+        d->reference=name();
+        return contains(&single_globals,d->reference);
     }
-    abort();
+    if(!strcmp(key,"uninitialized")) return contains(&single_pending,d->reference);
+    if(!strcmp(key,"boolean")) return contains(&single_booleans,d->reference);
+    if(!strcmp(key,"newline")) { d->end=cursor; return skip_source_trivia(); }
+    if(!strcmp(key,"end")) return !*cursor;
+    if(!strcmp(key,"register")) {
+        cursor=d->end;
+        append(&single_globals,d->binding);
+    } else if(!strcmp(key,"register_var")) append(&single_mutable,d->binding);
+    else if(!strcmp(key,"register_bool")) append(&single_booleans,d->binding);
+    else abort();
+    return 0;
 }
-static int single_declaration(SingleDeclaration *d) {
-    SeedMachine machine={.context=d,.host=single_decl_host};
+static void single_declaration(int local) {
+    SingleDeclaration d={.local=local};
+    SeedMachine machine={.context=&d,.host=single_decl_host};
     int mode=(int)voiles_single_declarations_entry(&machine);
     if(mode==-1) error("const");
     if(mode==-2) error("重複頂層名稱");
-    if(mode==-3) error(d->local?"語法錯誤: 一般變數宣告必須標註型別":":");
+    if(mode==-3) error(":");
     if(mode==-4) error("語法錯誤: 首版僅接受明確的 int 或 bool 型別");
-    if(mode==-5) {
-        if(d->local) cursor+=strspn(cursor," \t");
-        error("語法錯誤: const 宣告時必須立即初始化");
-    }
-    if(mode==-6) { cursor=d->value; error("靜態錯誤: 找不到已宣告且可讀取的具名變數"); }
-    if(mode==-7) { cursor=d->value; error("靜態錯誤: 宣告初值與標註型別不一致"); }
-    return mode;
+    if(mode==-5) error("語法錯誤: const 宣告時必須立即初始化");
+    if(mode==-6) { cursor=d.value; error("靜態錯誤: 找不到已宣告且可讀取的具名變數"); }
+    if(mode==-7) { cursor=d.value; error("靜態錯誤: 宣告初值與標註型別不一致"); }
+    if(mode==-8) error("語法錯誤: 一般變數宣告必須標註型別");
+    if(mode==-9) error("語法錯誤: 頂層宣告必須以換行分隔");
+    if(mode) abort();
 }
 #endif
 
@@ -1216,10 +1226,7 @@ static inline void single_global(void) {
     space();
     if(!single_source_io) error("種子模組頂層需要函式或結構");
 #ifdef VOILES_SINGLE_DECLARATIONS
-    SingleDeclaration d={0};
-    int mode=single_declaration(&d);
-    Span binding=d.binding;
-    int mutable=mode>2, boolean=mode==2 || mode==4;
+    single_declaration(0);
 #else
     int mutable=take("var");
     if(!mutable) expect("const");
@@ -1241,13 +1248,13 @@ static inline void single_global(void) {
         if(rhs!=boolean) { cursor=value; error("靜態錯誤: 宣告初值與標註型別不一致"); }
     } else if(!mutable) error("語法錯誤: const 宣告時必須立即初始化");
     else { cursor=after_type; append(&single_pending,binding); }
-#endif
     append(&single_globals,binding);
     if(mutable) append(&single_mutable,binding);
     if(boolean) append(&single_booleans,binding);
     const char *end=cursor;
     if(!skip_source_trivia() && *cursor) error("語法錯誤: 頂層宣告必須以換行分隔");
     cursor=end;
+#endif
 }
 
 #ifdef VOILES_LOCAL_RULES
@@ -1316,8 +1323,7 @@ static inline void single_decl_type(void) {
     if(!single_source_io || (!at("var") && !at("const"))) return;
     const char *saved=cursor;
 #ifdef VOILES_SINGLE_DECLARATIONS
-    SingleDeclaration d={.local=1};
-    single_declaration(&d);
+    single_declaration(1);
 #else
     int mutable=take("var");
     if(!mutable) expect("const");
