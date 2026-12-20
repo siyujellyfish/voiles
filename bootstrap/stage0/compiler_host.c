@@ -14,15 +14,19 @@ typedef struct {
     size_t counts[192];
     unsigned depth;
     int phase;
+    const char *sequence;
+    unsigned nesting;
 } CompilerFrame;
 
 static int64_t dispatch(void *context,const char *op,const char *arg) {
     CompilerFrame *pending=context;
     if(!strcmp(op,"parser_phase")) return pending->phase;
     if(!strcmp(op,"native_target")) return !rust;
-    if(!strcmp(op,"local_run")) {
+    if(!strcmp(op,"sequence_is")) return pending->sequence && !strcmp(pending->sequence,arg);
+    if(!strcmp(op,"local_run") || !strcmp(op,"sequence")) {
         int resume=0;
-        CompilerFrame frame={.phase=2};
+        if(pending->nesting>=192) error("自舉序列巢狀過深");
+        CompilerFrame frame={.phase=arg ? 3 : 2,.sequence=arg,.nesting=pending->nesting+1};
         SeedMachine local={.host=dispatch,.context=&frame};
         if(run_source_unit(voiles_seed_entry,local,&resume,1) || frame.depth) abort();
         return 0;

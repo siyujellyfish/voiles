@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 first, rebuilt, lexer = sys.argv[1:]
 
 
-def verify(source, modes=('emit-c', 'emit-rust'), *, reject=False, public=False):
+def verify(source, modes=('emit-c', 'emit-rust'), *, reject=False, public=False, binaries=(first, rebuilt)):
     path.write_text(source, encoding='utf-8')
     env = dict(os.environ)
     env.pop('VOILES_PUBLIC_CLI', None)
@@ -18,7 +18,7 @@ def verify(source, modes=('emit-c', 'emit-rust'), *, reject=False, public=False)
         subprocess.run([lexer, path, '--compact'], stdout=output, check=True, timeout=30)
     for mode in modes:
         reference = None
-        for binary in (first, rebuilt):
+        for binary in binaries:
             for args in ([], ['--tokens', rows]):
                 r = subprocess.run([binary, mode, path, *args], env=env, capture_output=True, timeout=45)
                 actual = r.returncode, r.stdout, r.stderr
@@ -26,6 +26,7 @@ def verify(source, modes=('emit-c', 'emit-rust'), *, reject=False, public=False)
                         or '預算耗盡'.encode('utf-8') in r.stderr or (reference is not None and actual != reference)):
                     raise AssertionError((source[-120:], mode, binary, args, r.returncode, r.stderr[:240]))
                 reference = actual
+    return reference[1]
 
 
 with TemporaryDirectory() as directory:
@@ -42,6 +43,22 @@ with TemporaryDirectory() as directory:
     verify(functions + 'import host\nfn main()->int{return 0}', reject=True)
     verify('fn main()->int{\n' + locals_ + 'var n0:int=1\nreturn 0}', reject=True)
     verify('fn main()->int{\n' + locals_ + 'return n42 + }', reject=True)
+
+    # Rust 寫入器須依原順序處理同層運算，並在末項精確報錯。
+    for count in (191, 192, 257, 1025):
+        chain = '42' + ' + 3 - 3' * count
+        logic = 'true' + ' and true or false' * count
+        verify('fn main()->int{return ' + chain + '}', ('emit-rust',))
+        verify('fn main()->int{if(' + logic + '){return 42}else{return 0}}', ('emit-rust',))
+    verify('fn main()->int{return ' + chain + ' + }', ('emit-rust',), reject=True)
+    verify('fn main()->int{if(' + logic + ' and ){return 42}else{return 0}}', ('emit-rust',), reject=True)
+
+    # 首代不支援乘除。後代的來源與精簡記號要產生相同的溢位檢查及左結合順序。
+    product = '42' + ' * 2 / 2' * 257
+    generated = verify('fn main()->int{return ' + product + '}', ('emit-rust',), binaries=(rebuilt,))
+    assert b'42i64' + (b'.checked_mul(2i64).ok_or(Fault::Overflow)?'
+                       b'.checked_div(2i64).ok_or(Fault::Overflow)?') * 257 in generated
+    verify('fn main()->int{return ' + product + ' / }', ('emit-rust',), reject=True, binaries=(rebuilt,))
 
     # 首代保留原始型別分派，與後代 voil 的一般返回、提前返回及拒絕位置對照。
     for kind, body in [

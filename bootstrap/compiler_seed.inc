@@ -10,10 +10,98 @@ Ok(v_native_program(s, depth + 1)?)
 if s.parser_phase()? == 2i64 {
 Ok(v_local_step(s, depth + 1)?)
 } else {
+if s.parser_phase()? == 3i64 {
+Ok(v_sequence_step(s, depth + 1)?)
+} else {
 if s.parser_phase()? != 0i64 {
 Ok(v_declarations(s, depth + 1)?)
 } else {
-Ok(v_imports(s, depth + 1)?.checked_add(v_declarations(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(s.sequence("imports")?.checked_add(v_declarations(s, depth + 1)?).ok_or(Fault::Overflow)?)
+}
+}
+}
+}
+}
+fn v_sequence_step(s: &mut Machine, depth: usize) -> R {
+s.enter(depth)?;
+if s.sequence_is("statement")? != 0i64 {
+Ok(v_statement_step(s, depth + 1)?)
+} else {
+if s.sequence_is("add")? != 0i64 {
+Ok(v_additions(s, depth + 1)?)
+} else {
+if s.sequence_is("product")? != 0i64 {
+Ok(v_factors(s, depth + 1)?)
+} else {
+if s.sequence_is("and")? != 0i64 {
+Ok(v_more_conjunctions(s, depth + 1)?)
+} else {
+if s.sequence_is("or")? != 0i64 {
+Ok(v_more_disjunctions(s, depth + 1)?)
+} else {
+if s.sequence_is("parameters")? != 0i64 {
+Ok(v_following_parameters(s, depth + 1)?)
+} else {
+Ok(v_sequence_members(s, depth + 1)?)
+}
+}
+}
+}
+}
+}
+}
+fn v_sequence_members(s: &mut Machine, depth: usize) -> R {
+s.enter(depth)?;
+if s.sequence_is("arguments")? != 0i64 {
+Ok(v_following_arguments(s, depth + 1)?)
+} else {
+if s.sequence_is("fields")? != 0i64 {
+Ok(v_fields(s, depth + 1)?)
+} else {
+if s.sequence_is("constructor")? != 0i64 {
+Ok(v_following_constructor_arguments(s, depth + 1)?)
+} else {
+if s.sequence_is("arms")? != 0i64 {
+Ok(v_match_arms(s, depth + 1)?)
+} else {
+if s.sequence_is("list")? != 0i64 {
+Ok(v_following_list_items(s, depth + 1)?)
+} else {
+if s.sequence_is("rows")? != 0i64 {
+Ok(v_following_nested_rows(s, depth + 1)?)
+} else {
+Ok(v_sequence_items_and_blocks(s, depth + 1)?)
+}
+}
+}
+}
+}
+}
+}
+fn v_sequence_items_and_blocks(s: &mut Machine, depth: usize) -> R {
+s.enter(depth)?;
+if s.sequence_is("items")? != 0i64 {
+Ok(v_following_nested_items(s, depth + 1)?)
+} else {
+if s.sequence_is("dict")? != 0i64 {
+Ok(v_following_dict_items(s, depth + 1)?)
+} else {
+if s.sequence_is("nested_dict")? != 0i64 {
+Ok(v_following_nested_dict_items(s, depth + 1)?)
+} else {
+if s.sequence_is("if_body")? != 0i64 {
+Ok(v_if_flow_step(s, depth + 1)?)
+} else {
+if s.sequence_is("actions")? != 0i64 {
+Ok(v_action_step(s, depth + 1)?)
+} else {
+if s.sequence_is("imports")? != 0i64 {
+Ok(v_imports(s, depth + 1)?)
+} else {
+Ok(2i64)
+}
+}
+}
 }
 }
 }
@@ -21,7 +109,7 @@ Ok(v_imports(s, depth + 1)?.checked_add(v_declarations(s, depth + 1)?).ok_or(Fau
 fn v_imports(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
 if s.at("import")? != 0i64 {
-Ok(s.expect("import")?.checked_add(s.module_import()?).ok_or(Fault::Overflow)?.checked_add(v_imports(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(s.expect("import")?.checked_add(s.module_import()?).ok_or(Fault::Overflow)?.checked_add(1i64).ok_or(Fault::Overflow)?)
 } else {
 Ok(0i64)
 }
@@ -44,14 +132,14 @@ Ok(s.expect("fn")?.checked_add(s.emit("fn ")?).ok_or(Fault::Overflow)?.checked_a
 }
 fn v_structure(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
-Ok(s.expect("struct")?.checked_add(s.emit("#[derive(Clone,Copy)]\nstruct ")?).ok_or(Fault::Overflow)?.checked_add(s.structure()?).ok_or(Fault::Overflow)?.checked_add(s.expect("{")?).ok_or(Fault::Overflow)?.checked_add(s.emit("{\n")?).ok_or(Fault::Overflow)?.checked_add(v_fields(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("}")?).ok_or(Fault::Overflow)?.checked_add(s.finish_structure()?).ok_or(Fault::Overflow)?.checked_add(s.emit("}\n")?).ok_or(Fault::Overflow)?)
+Ok(s.expect("struct")?.checked_add(s.emit("#[derive(Clone,Copy)]\nstruct ")?).ok_or(Fault::Overflow)?.checked_add(s.structure()?).ok_or(Fault::Overflow)?.checked_add(s.expect("{")?).ok_or(Fault::Overflow)?.checked_add(s.emit("{\n")?).ok_or(Fault::Overflow)?.checked_add(s.sequence("fields")?).ok_or(Fault::Overflow)?.checked_add(s.expect("}")?).ok_or(Fault::Overflow)?.checked_add(s.finish_structure()?).ok_or(Fault::Overflow)?.checked_add(s.emit("}\n")?).ok_or(Fault::Overflow)?)
 }
 fn v_fields(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
 if s.at("}")? != 0i64 {
 Ok(0i64)
 } else {
-Ok(s.expect("var")?.checked_add(s.field()?).ok_or(Fault::Overflow)?.checked_add(s.expect(":")?).ok_or(Fault::Overflow)?.checked_add(s.expect("int")?).ok_or(Fault::Overflow)?.checked_add(s.expect("=")?).ok_or(Fault::Overflow)?.checked_add(s.field_default()?).ok_or(Fault::Overflow)?.checked_add(s.emit(",\n")?).ok_or(Fault::Overflow)?.checked_add(v_fields(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(s.expect("var")?.checked_add(s.field()?).ok_or(Fault::Overflow)?.checked_add(s.expect(":")?).ok_or(Fault::Overflow)?.checked_add(s.expect("int")?).ok_or(Fault::Overflow)?.checked_add(s.expect("=")?).ok_or(Fault::Overflow)?.checked_add(s.field_default()?).ok_or(Fault::Overflow)?.checked_add(s.emit(",\n")?).ok_or(Fault::Overflow)?.checked_add(1i64).ok_or(Fault::Overflow)?)
 }
 }
 fn v_signature(s: &mut Machine, depth: usize) -> R {
@@ -75,13 +163,13 @@ s.enter(depth)?;
 if s.at(")")? != 0i64 {
 Ok(0i64)
 } else {
-Ok(s.emit(", ")?.checked_add(s.parameter()?).ok_or(Fault::Overflow)?.checked_add(s.expect(":")?).ok_or(Fault::Overflow)?.checked_add(v_parameter_type(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(v_following_parameters(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(s.emit(", ")?.checked_add(s.parameter()?).ok_or(Fault::Overflow)?.checked_add(s.expect(":")?).ok_or(Fault::Overflow)?.checked_add(v_parameter_type(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.sequence("parameters")?).ok_or(Fault::Overflow)?)
 }
 }
 fn v_following_parameters(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
 if s.at(",")? != 0i64 {
-Ok(s.expect(",")?.checked_add(s.emit(", ")?).ok_or(Fault::Overflow)?.checked_add(s.parameter()?).ok_or(Fault::Overflow)?.checked_add(s.expect(":")?).ok_or(Fault::Overflow)?.checked_add(v_parameter_type(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(v_following_parameters(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(s.expect(",")?.checked_add(s.emit(", ")?).ok_or(Fault::Overflow)?.checked_add(s.parameter()?).ok_or(Fault::Overflow)?.checked_add(s.expect(":")?).ok_or(Fault::Overflow)?.checked_add(v_parameter_type(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(1i64).ok_or(Fault::Overflow)?)
 } else {
 Ok(0i64)
 }
@@ -105,7 +193,15 @@ Ok(1i64)
 if s.at_empty_int_assignment()? != 0i64 {
 Ok(1i64)
 } else {
-Ok(s.at_int_assignment()?)
+if s.at_int_assignment()? != 0i64 {
+Ok(1i64)
+} else {
+if s.at_str_local()? != 0i64 {
+Ok(1i64)
+} else {
+Ok(s.at_str_assignment()?)
+}
+}
 }
 }
 }
@@ -124,7 +220,15 @@ Ok(s.empty_int_assignment_start()?.checked_add(v_expression(s, depth + 1)?).ok_o
 if s.at_int_assignment()? != 0i64 {
 Ok(s.int_assignment_start()?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.int_assignment_finish()?).ok_or(Fault::Overflow)?.checked_add(1i64).ok_or(Fault::Overflow)?)
 } else {
+if s.at_str_local()? != 0i64 {
+Ok(s.str_local()?.checked_add(1i64).ok_or(Fault::Overflow)?)
+} else {
+if s.at_str_assignment()? != 0i64 {
+Ok(s.str_assignment()?.checked_add(1i64).ok_or(Fault::Overflow)?)
+} else {
 Ok(0i64)
+}
+}
 }
 }
 }
@@ -132,21 +236,26 @@ Ok(0i64)
 }
 fn v_statement(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
+Ok(s.sequence("statement")?)
+}
+fn v_statement_step(s: &mut Machine, depth: usize) -> R {
+s.enter(depth)?;
 if v_local_ahead(s, depth + 1)? != 0i64 {
-Ok(s.local_run()?.checked_add(v_statement(s, depth + 1)?).ok_or(Fault::Overflow)?)
-} else {
-if s.at_str_local()? != 0i64 {
-Ok(s.str_local()?.checked_add(v_statement(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(v_local_step(s, depth + 1)?)
 } else {
 if s.at("var")? != 0i64 {
-Ok(v_local(s, depth + 1)?.checked_add(v_statement(s, depth + 1)?).ok_or(Fault::Overflow)?)
-} else {
-if s.at_str_assignment()? != 0i64 {
-Ok(s.str_assignment()?.checked_add(v_statement(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(v_local(s, depth + 1)?.checked_add(1i64).ok_or(Fault::Overflow)?)
 } else {
 if s.at_field_write()? != 0i64 {
-Ok(s.field_target()?.checked_add(s.expect("=")?).ok_or(Fault::Overflow)?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.emit(";\n")?).ok_or(Fault::Overflow)?.checked_add(v_statement(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(s.field_target()?.checked_add(s.expect("=")?).ok_or(Fault::Overflow)?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.emit(";\n")?).ok_or(Fault::Overflow)?.checked_add(1i64).ok_or(Fault::Overflow)?)
 } else {
+Ok(v_statement_tail(s, depth + 1)?)
+}
+}
+}
+}
+fn v_statement_tail(s: &mut Machine, depth: usize) -> R {
+s.enter(depth)?;
 if s.at("with")? != 0i64 {
 if s.at_dict_borrow()? != 0i64 {
 Ok(v_dict_borrow(s, depth + 1)?)
@@ -173,37 +282,24 @@ Ok(v_control(s, depth + 1)?)
 }
 }
 }
-}
-}
-}
-}
-}
 fn v_try_statement(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
 if s.try_has_continuation()? != 0i64 {
-Ok(s.expect("try")?.checked_add(s.try_flow_start()?).ok_or(Fault::Overflow)?.checked_add(s.expect("{")?).ok_or(Fault::Overflow)?.checked_add(v_try_flow_body(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("}")?).ok_or(Fault::Overflow)?.checked_add(s.try_flow_handler()?).ok_or(Fault::Overflow)?.checked_add(s.expect("except")?).ok_or(Fault::Overflow)?.checked_add(s.exception_category()?).ok_or(Fault::Overflow)?.checked_add(v_exception_binding(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("{")?).ok_or(Fault::Overflow)?.checked_add(v_try_flow_body(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("}")?).ok_or(Fault::Overflow)?.checked_add(s.finish_try_flow()?).ok_or(Fault::Overflow)?.checked_add(v_after_try(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(s.expect("try")?.checked_add(s.try_flow_start()?).ok_or(Fault::Overflow)?.checked_add(s.expect("{")?).ok_or(Fault::Overflow)?.checked_add(v_try_flow_body(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("}")?).ok_or(Fault::Overflow)?.checked_add(s.try_flow_handler()?).ok_or(Fault::Overflow)?.checked_add(s.expect("except")?).ok_or(Fault::Overflow)?.checked_add(s.exception_category()?).ok_or(Fault::Overflow)?.checked_add(v_exception_binding(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("{")?).ok_or(Fault::Overflow)?.checked_add(v_try_flow_body(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("}")?).ok_or(Fault::Overflow)?.checked_add(s.finish_try_flow()?).ok_or(Fault::Overflow)?.checked_add(v_after_block(s, depth + 1)?).ok_or(Fault::Overflow)?)
 } else {
-Ok(s.expect("try")?.checked_add(s.try_start()?).ok_or(Fault::Overflow)?.checked_add(s.expect("{")?).ok_or(Fault::Overflow)?.checked_add(v_statement(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("}")?).ok_or(Fault::Overflow)?.checked_add(s.try_handler()?).ok_or(Fault::Overflow)?.checked_add(s.expect("except")?).ok_or(Fault::Overflow)?.checked_add(s.exception_category()?).ok_or(Fault::Overflow)?.checked_add(v_exception_binding(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("{")?).ok_or(Fault::Overflow)?.checked_add(v_statement(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("}")?).ok_or(Fault::Overflow)?.checked_add(s.finish_try()?).ok_or(Fault::Overflow)?.checked_add(v_after_try(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(s.expect("try")?.checked_add(s.try_start()?).ok_or(Fault::Overflow)?.checked_add(s.expect("{")?).ok_or(Fault::Overflow)?.checked_add(v_statement(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("}")?).ok_or(Fault::Overflow)?.checked_add(s.try_handler()?).ok_or(Fault::Overflow)?.checked_add(s.expect("except")?).ok_or(Fault::Overflow)?.checked_add(s.exception_category()?).ok_or(Fault::Overflow)?.checked_add(v_exception_binding(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("{")?).ok_or(Fault::Overflow)?.checked_add(v_statement(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("}")?).ok_or(Fault::Overflow)?.checked_add(s.finish_try()?).ok_or(Fault::Overflow)?.checked_add(v_after_block(s, depth + 1)?).ok_or(Fault::Overflow)?)
 }
 }
 fn v_try_flow_body(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
+Ok(s.local_run()?.checked_add(v_try_flow_end(s, depth + 1)?).ok_or(Fault::Overflow)?)
+}
+fn v_try_flow_end(s: &mut Machine, depth: usize) -> R {
+s.enter(depth)?;
 if s.at("}")? != 0i64 {
 Ok(0i64)
 } else {
-if v_local_ahead(s, depth + 1)? != 0i64 {
-Ok(s.local_run()?.checked_add(v_try_flow_body(s, depth + 1)?).ok_or(Fault::Overflow)?)
-} else {
-if s.at_str_local()? != 0i64 {
-Ok(s.str_local()?.checked_add(v_try_flow_body(s, depth + 1)?).ok_or(Fault::Overflow)?)
-} else {
-if s.at_str_assignment()? != 0i64 {
-Ok(s.str_assignment()?.checked_add(v_try_flow_body(s, depth + 1)?).ok_or(Fault::Overflow)?)
-} else {
 Ok(s.unsupported_try_flow()?)
-}
-}
-}
 }
 }
 fn v_exception_binding(s: &mut Machine, depth: usize) -> R {
@@ -214,17 +310,17 @@ Ok(s.expect("as")?.checked_add(s.exception_binding()?).ok_or(Fault::Overflow)?)
 Ok(0i64)
 }
 }
-fn v_after_try(s: &mut Machine, depth: usize) -> R {
+fn v_after_block(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
 if s.at("}")? != 0i64 {
 Ok(0i64)
 } else {
-Ok(v_statement(s, depth + 1)?)
+Ok(1i64)
 }
 }
 fn v_match_statement(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
-Ok(s.expect("match")?.checked_add(s.match_start()?).ok_or(Fault::Overflow)?.checked_add(s.expect("(")?).ok_or(Fault::Overflow)?.checked_add(v_match_subject(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect(")")?).ok_or(Fault::Overflow)?.checked_add(s.emit(" {\n")?).ok_or(Fault::Overflow)?.checked_add(s.expect("{")?).ok_or(Fault::Overflow)?.checked_add(v_match_arms(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("}")?).ok_or(Fault::Overflow)?.checked_add(s.finish_match()?).ok_or(Fault::Overflow)?.checked_add(v_after_match(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(s.expect("match")?.checked_add(s.match_start()?).ok_or(Fault::Overflow)?.checked_add(s.expect("(")?).ok_or(Fault::Overflow)?.checked_add(v_match_subject(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect(")")?).ok_or(Fault::Overflow)?.checked_add(s.emit(" {\n")?).ok_or(Fault::Overflow)?.checked_add(s.expect("{")?).ok_or(Fault::Overflow)?.checked_add(s.sequence("arms")?).ok_or(Fault::Overflow)?.checked_add(s.expect("}")?).ok_or(Fault::Overflow)?.checked_add(s.finish_match()?).ok_or(Fault::Overflow)?.checked_add(v_after_block(s, depth + 1)?).ok_or(Fault::Overflow)?)
 }
 fn v_match_subject(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
@@ -243,27 +339,19 @@ s.enter(depth)?;
 if s.at("}")? != 0i64 {
 Ok(0i64)
 } else {
-Ok(s.expect("case")?.checked_add(v_match_pattern(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("{")?).ok_or(Fault::Overflow)?.checked_add(v_match_arm_body(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("}")?).ok_or(Fault::Overflow)?.checked_add(s.finish_match_arm()?).ok_or(Fault::Overflow)?.checked_add(v_match_arms(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(s.expect("case")?.checked_add(v_match_pattern(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("{")?).ok_or(Fault::Overflow)?.checked_add(v_match_arm_body(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("}")?).ok_or(Fault::Overflow)?.checked_add(s.finish_match_arm()?).ok_or(Fault::Overflow)?.checked_add(1i64).ok_or(Fault::Overflow)?)
 }
 }
 fn v_match_arm_body(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
+Ok(s.local_run()?.checked_add(v_match_arm_tail(s, depth + 1)?).ok_or(Fault::Overflow)?)
+}
+fn v_match_arm_tail(s: &mut Machine, depth: usize) -> R {
+s.enter(depth)?;
 if s.at("}")? != 0i64 {
 Ok(0i64)
 } else {
-if v_local_ahead(s, depth + 1)? != 0i64 {
-Ok(s.local_run()?.checked_add(v_match_arm_body(s, depth + 1)?).ok_or(Fault::Overflow)?)
-} else {
-if s.at_str_local()? != 0i64 {
-Ok(s.str_local()?.checked_add(v_match_arm_body(s, depth + 1)?).ok_or(Fault::Overflow)?)
-} else {
-if s.at_str_assignment()? != 0i64 {
-Ok(s.str_assignment()?.checked_add(v_match_arm_body(s, depth + 1)?).ok_or(Fault::Overflow)?)
-} else {
 Ok(v_statement(s, depth + 1)?)
-}
-}
-}
 }
 }
 fn v_match_pattern(s: &mut Machine, depth: usize) -> R {
@@ -274,29 +362,13 @@ Ok(s.match_wildcard()?)
 Ok(s.match_pattern()?)
 }
 }
-fn v_after_match(s: &mut Machine, depth: usize) -> R {
-s.enter(depth)?;
-if s.at("}")? != 0i64 {
-Ok(0i64)
-} else {
-Ok(v_statement(s, depth + 1)?)
-}
-}
 fn v_list_borrow(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
-Ok(s.expect("with")?.checked_add(s.list_owner()?).ok_or(Fault::Overflow)?.checked_add(s.expect("[")?).ok_or(Fault::Overflow)?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("]")?).ok_or(Fault::Overflow)?.checked_add(s.expect("as")?).ok_or(Fault::Overflow)?.checked_add(s.list_alias()?).ok_or(Fault::Overflow)?.checked_add(s.expect("{")?).ok_or(Fault::Overflow)?.checked_add(v_statement(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("}")?).ok_or(Fault::Overflow)?.checked_add(s.finish_list_borrow()?).ok_or(Fault::Overflow)?.checked_add(v_after_list_borrow(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(s.expect("with")?.checked_add(s.list_owner()?).ok_or(Fault::Overflow)?.checked_add(s.expect("[")?).ok_or(Fault::Overflow)?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("]")?).ok_or(Fault::Overflow)?.checked_add(s.expect("as")?).ok_or(Fault::Overflow)?.checked_add(s.list_alias()?).ok_or(Fault::Overflow)?.checked_add(s.expect("{")?).ok_or(Fault::Overflow)?.checked_add(v_statement(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("}")?).ok_or(Fault::Overflow)?.checked_add(s.finish_list_borrow()?).ok_or(Fault::Overflow)?.checked_add(v_after_block(s, depth + 1)?).ok_or(Fault::Overflow)?)
 }
 fn v_dict_borrow(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
-Ok(s.expect("with")?.checked_add(s.dict_owner()?).ok_or(Fault::Overflow)?.checked_add(s.expect("[")?).ok_or(Fault::Overflow)?.checked_add(s.dict_selector()?).ok_or(Fault::Overflow)?.checked_add(s.expect("]")?).ok_or(Fault::Overflow)?.checked_add(s.expect("as")?).ok_or(Fault::Overflow)?.checked_add(s.dict_alias()?).ok_or(Fault::Overflow)?.checked_add(s.expect("{")?).ok_or(Fault::Overflow)?.checked_add(v_statement(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("}")?).ok_or(Fault::Overflow)?.checked_add(s.finish_dict_borrow()?).ok_or(Fault::Overflow)?.checked_add(v_after_list_borrow(s, depth + 1)?).ok_or(Fault::Overflow)?)
-}
-fn v_after_list_borrow(s: &mut Machine, depth: usize) -> R {
-s.enter(depth)?;
-if s.at("}")? != 0i64 {
-Ok(0i64)
-} else {
-Ok(v_statement(s, depth + 1)?)
-}
+Ok(s.expect("with")?.checked_add(s.dict_owner()?).ok_or(Fault::Overflow)?.checked_add(s.expect("[")?).ok_or(Fault::Overflow)?.checked_add(s.dict_selector()?).ok_or(Fault::Overflow)?.checked_add(s.expect("]")?).ok_or(Fault::Overflow)?.checked_add(s.expect("as")?).ok_or(Fault::Overflow)?.checked_add(s.dict_alias()?).ok_or(Fault::Overflow)?.checked_add(s.expect("{")?).ok_or(Fault::Overflow)?.checked_add(v_statement(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("}")?).ok_or(Fault::Overflow)?.checked_add(s.finish_dict_borrow()?).ok_or(Fault::Overflow)?.checked_add(v_after_block(s, depth + 1)?).ok_or(Fault::Overflow)?)
 }
 fn v_local(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
@@ -331,13 +403,13 @@ s.enter(depth)?;
 if s.at("]")? != 0i64 {
 Ok(0i64)
 } else {
-Ok(s.list_item()?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(v_following_list_items(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(s.list_item()?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.sequence("list")?).ok_or(Fault::Overflow)?)
 }
 }
 fn v_following_list_items(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
 if s.at(",")? != 0i64 {
-Ok(s.expect(",")?.checked_add(s.list_item()?).ok_or(Fault::Overflow)?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(v_following_list_items(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(s.expect(",")?.checked_add(s.list_item()?).ok_or(Fault::Overflow)?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(1i64).ok_or(Fault::Overflow)?)
 } else {
 Ok(0i64)
 }
@@ -351,13 +423,13 @@ s.enter(depth)?;
 if s.at("]")? != 0i64 {
 Ok(0i64)
 } else {
-Ok(s.nested_row()?.checked_add(s.expect("[")?).ok_or(Fault::Overflow)?.checked_add(v_nested_items(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("]")?).ok_or(Fault::Overflow)?.checked_add(s.finish_nested_row()?).ok_or(Fault::Overflow)?.checked_add(v_following_nested_rows(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(s.nested_row()?.checked_add(s.expect("[")?).ok_or(Fault::Overflow)?.checked_add(v_nested_items(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("]")?).ok_or(Fault::Overflow)?.checked_add(s.finish_nested_row()?).ok_or(Fault::Overflow)?.checked_add(s.sequence("rows")?).ok_or(Fault::Overflow)?)
 }
 }
 fn v_following_nested_rows(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
 if s.at(",")? != 0i64 {
-Ok(s.expect(",")?.checked_add(s.nested_row()?).ok_or(Fault::Overflow)?.checked_add(s.expect("[")?).ok_or(Fault::Overflow)?.checked_add(v_nested_items(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("]")?).ok_or(Fault::Overflow)?.checked_add(s.finish_nested_row()?).ok_or(Fault::Overflow)?.checked_add(v_following_nested_rows(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(s.expect(",")?.checked_add(s.nested_row()?).ok_or(Fault::Overflow)?.checked_add(s.expect("[")?).ok_or(Fault::Overflow)?.checked_add(v_nested_items(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("]")?).ok_or(Fault::Overflow)?.checked_add(s.finish_nested_row()?).ok_or(Fault::Overflow)?.checked_add(1i64).ok_or(Fault::Overflow)?)
 } else {
 Ok(0i64)
 }
@@ -367,13 +439,13 @@ s.enter(depth)?;
 if s.at("]")? != 0i64 {
 Ok(0i64)
 } else {
-Ok(s.nested_item()?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(v_following_nested_items(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(s.nested_item()?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.sequence("items")?).ok_or(Fault::Overflow)?)
 }
 }
 fn v_following_nested_items(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
 if s.at(",")? != 0i64 {
-Ok(s.expect(",")?.checked_add(s.nested_item()?).ok_or(Fault::Overflow)?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(v_following_nested_items(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(s.expect(",")?.checked_add(s.nested_item()?).ok_or(Fault::Overflow)?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(1i64).ok_or(Fault::Overflow)?)
 } else {
 Ok(0i64)
 }
@@ -387,13 +459,13 @@ s.enter(depth)?;
 if s.at("}")? != 0i64 {
 Ok(0i64)
 } else {
-Ok(s.dict_key()?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.emit(")")?).ok_or(Fault::Overflow)?.checked_add(v_following_dict_items(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(s.dict_key()?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.emit(")")?).ok_or(Fault::Overflow)?.checked_add(s.sequence("dict")?).ok_or(Fault::Overflow)?)
 }
 }
 fn v_following_dict_items(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
 if s.at(",")? != 0i64 {
-Ok(s.expect(",")?.checked_add(s.dict_key()?).ok_or(Fault::Overflow)?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.emit(")")?).ok_or(Fault::Overflow)?.checked_add(v_following_dict_items(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(s.expect(",")?.checked_add(s.dict_key()?).ok_or(Fault::Overflow)?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.emit(")")?).ok_or(Fault::Overflow)?.checked_add(1i64).ok_or(Fault::Overflow)?)
 } else {
 Ok(0i64)
 }
@@ -407,13 +479,13 @@ s.enter(depth)?;
 if s.at("}")? != 0i64 {
 Ok(0i64)
 } else {
-Ok(s.nested_dict_key()?.checked_add(s.expect("[")?).ok_or(Fault::Overflow)?.checked_add(v_nested_items(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("]")?).ok_or(Fault::Overflow)?.checked_add(s.finish_nested_dict_value()?).ok_or(Fault::Overflow)?.checked_add(v_following_nested_dict_items(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(s.nested_dict_key()?.checked_add(s.expect("[")?).ok_or(Fault::Overflow)?.checked_add(v_nested_items(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("]")?).ok_or(Fault::Overflow)?.checked_add(s.finish_nested_dict_value()?).ok_or(Fault::Overflow)?.checked_add(s.sequence("nested_dict")?).ok_or(Fault::Overflow)?)
 }
 }
 fn v_following_nested_dict_items(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
 if s.at(",")? != 0i64 {
-Ok(s.expect(",")?.checked_add(s.nested_dict_key()?).ok_or(Fault::Overflow)?.checked_add(s.expect("[")?).ok_or(Fault::Overflow)?.checked_add(v_nested_items(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("]")?).ok_or(Fault::Overflow)?.checked_add(s.finish_nested_dict_value()?).ok_or(Fault::Overflow)?.checked_add(v_following_nested_dict_items(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(s.expect(",")?.checked_add(s.nested_dict_key()?).ok_or(Fault::Overflow)?.checked_add(s.expect("[")?).ok_or(Fault::Overflow)?.checked_add(v_nested_items(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("]")?).ok_or(Fault::Overflow)?.checked_add(s.finish_nested_dict_value()?).ok_or(Fault::Overflow)?.checked_add(1i64).ok_or(Fault::Overflow)?)
 } else {
 Ok(0i64)
 }
@@ -423,7 +495,7 @@ s.enter(depth)?;
 if s.at(")")? != 0i64 {
 Ok(0i64)
 } else {
-Ok(s.constructor_field()?.checked_add(s.expect("=")?).ok_or(Fault::Overflow)?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(v_following_constructor_arguments(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(s.constructor_field()?.checked_add(s.expect("=")?).ok_or(Fault::Overflow)?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.sequence("constructor")?).ok_or(Fault::Overflow)?)
 }
 }
 fn v_following_constructor_arguments(s: &mut Machine, depth: usize) -> R {
@@ -439,16 +511,16 @@ s.enter(depth)?;
 if s.at(")")? != 0i64 {
 Ok(0i64)
 } else {
-Ok(s.constructor_field()?.checked_add(s.expect("=")?).ok_or(Fault::Overflow)?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(v_following_constructor_arguments(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(s.constructor_field()?.checked_add(s.expect("=")?).ok_or(Fault::Overflow)?.checked_add(v_expression(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(1i64).ok_or(Fault::Overflow)?)
 }
 }
 fn v_control(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
 if s.at("while")? != 0i64 {
-Ok(v_while_block(s, depth + 1)?.checked_add(v_statement(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(v_while_block(s, depth + 1)?.checked_add(1i64).ok_or(Fault::Overflow)?)
 } else {
 if s.if_has_continuation()? != 0i64 {
-Ok(v_continuing_if(s, depth + 1)?.checked_add(v_statement(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(v_continuing_if(s, depth + 1)?.checked_add(1i64).ok_or(Fault::Overflow)?)
 } else {
 Ok(v_condition(s, depth + 1)?.checked_add(s.if_scope_start()?).ok_or(Fault::Overflow)?.checked_add(v_body(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.expect("else")?).ok_or(Fault::Overflow)?.checked_add(s.if_scope_else()?).ok_or(Fault::Overflow)?.checked_add(s.emit("} else {\n")?).ok_or(Fault::Overflow)?.checked_add(v_body(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.if_scope_finish()?).ok_or(Fault::Overflow)?.checked_add(s.emit("}\n")?).ok_or(Fault::Overflow)?)
 }
@@ -468,6 +540,10 @@ Ok(s.if_scope_else()?)
 }
 fn v_if_flow_body(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
+Ok(s.sequence("if_body")?)
+}
+fn v_if_flow_step(s: &mut Machine, depth: usize) -> R {
+s.enter(depth)?;
 if s.at("return")? != 0i64 {
 if s.is_str_return()? != 0i64 {
 Ok(s.if_flow_return()?.checked_add(s.str_return_statement()?).ok_or(Fault::Overflow)?)
@@ -476,24 +552,16 @@ Ok(s.if_flow_return()?.checked_add(s.expect("return")?).ok_or(Fault::Overflow)?.
 }
 } else {
 if s.at("if")? != 0i64 {
-Ok(v_continuing_if(s, depth + 1)?.checked_add(v_if_flow_body(s, depth + 1)?).ok_or(Fault::Overflow)?)
-} else {
-Ok(v_if_flow_declarations(s, depth + 1)?)
-}
-}
-}
-fn v_if_flow_declarations(s: &mut Machine, depth: usize) -> R {
-s.enter(depth)?;
-if v_local_ahead(s, depth + 1)? != 0i64 {
-Ok(s.local_run()?.checked_add(v_if_flow_body(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(v_continuing_if(s, depth + 1)?.checked_add(1i64).ok_or(Fault::Overflow)?)
 } else {
 if s.at("}")? != 0i64 {
 Ok(0i64)
 } else {
-if s.at_str_local()? != 0i64 {
-Ok(s.str_local()?.checked_add(v_if_flow_body(s, depth + 1)?).ok_or(Fault::Overflow)?)
+if v_local_ahead(s, depth + 1)? != 0i64 {
+Ok(v_local_step(s, depth + 1)?)
 } else {
-Ok(s.str_assignment()?.checked_add(v_if_flow_body(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(s.str_assignment()?.checked_add(1i64).ok_or(Fault::Overflow)?)
+}
 }
 }
 }
@@ -508,11 +576,15 @@ Ok(s.expect("while")?.checked_add(s.while_scope_start()?).ok_or(Fault::Overflow)
 }
 fn v_actions(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
+Ok(s.sequence("actions")?)
+}
+fn v_action_step(s: &mut Machine, depth: usize) -> R {
+s.enter(depth)?;
 if s.at("}")? != 0i64 {
 Ok(0i64)
 } else {
 if v_local_ahead(s, depth + 1)? != 0i64 {
-Ok(s.local_run()?.checked_add(v_actions(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(v_local_step(s, depth + 1)?)
 } else {
 if s.at("break")? != 0i64 {
 Ok(s.expect("break")?.checked_add(s.emit("break;\n")?).ok_or(Fault::Overflow)?)
@@ -521,20 +593,12 @@ if s.at("continue")? != 0i64 {
 Ok(s.expect("continue")?.checked_add(s.emit("continue;\n")?).ok_or(Fault::Overflow)?)
 } else {
 if s.at("while")? != 0i64 {
-Ok(v_while_block(s, depth + 1)?.checked_add(v_actions(s, depth + 1)?).ok_or(Fault::Overflow)?)
-} else {
-if s.at_str_local()? != 0i64 {
-Ok(s.str_local()?.checked_add(v_actions(s, depth + 1)?).ok_or(Fault::Overflow)?)
-} else {
-if s.at_str_assignment()? != 0i64 {
-Ok(s.str_assignment()?.checked_add(v_actions(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(v_while_block(s, depth + 1)?.checked_add(1i64).ok_or(Fault::Overflow)?)
 } else {
 if s.at("if")? != 0i64 {
-Ok(v_continuing_if(s, depth + 1)?.checked_add(v_actions(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(v_continuing_if(s, depth + 1)?.checked_add(1i64).ok_or(Fault::Overflow)?)
 } else {
-Ok(v_call(s, depth + 1)?.checked_add(s.emit(";\n")?).ok_or(Fault::Overflow)?.checked_add(v_actions(s, depth + 1)?).ok_or(Fault::Overflow)?)
-}
-}
+Ok(v_call(s, depth + 1)?.checked_add(s.emit(";\n")?).ok_or(Fault::Overflow)?.checked_add(1i64).ok_or(Fault::Overflow)?)
 }
 }
 }
@@ -556,24 +620,24 @@ Ok(s.expect("(")?.checked_add(v_condition_value(s, depth + 1)?).ok_or(Fault::Ove
 }
 fn v_condition_value(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
-Ok(v_conjunction(s, depth + 1)?.checked_add(v_more_disjunctions(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(v_conjunction(s, depth + 1)?.checked_add(s.sequence("or")?).ok_or(Fault::Overflow)?)
 }
 fn v_more_disjunctions(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
 if s.at("or")? != 0i64 {
-Ok(s.expect("or")?.checked_add(s.emit(" || ")?).ok_or(Fault::Overflow)?.checked_add(v_conjunction(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(v_more_disjunctions(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(s.expect("or")?.checked_add(s.emit(" || ")?).ok_or(Fault::Overflow)?.checked_add(v_conjunction(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(1i64).ok_or(Fault::Overflow)?)
 } else {
 Ok(0i64)
 }
 }
 fn v_conjunction(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
-Ok(v_boolean_operand(s, depth + 1)?.checked_add(v_more_conjunctions(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(v_boolean_operand(s, depth + 1)?.checked_add(s.sequence("and")?).ok_or(Fault::Overflow)?)
 }
 fn v_more_conjunctions(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
 if s.at("and")? != 0i64 {
-Ok(s.expect("and")?.checked_add(s.emit(" && ")?).ok_or(Fault::Overflow)?.checked_add(v_boolean_operand(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(v_more_conjunctions(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(s.expect("and")?.checked_add(s.emit(" && ")?).ok_or(Fault::Overflow)?.checked_add(v_boolean_operand(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(1i64).ok_or(Fault::Overflow)?)
 } else {
 Ok(0i64)
 }
@@ -640,12 +704,12 @@ Ok(s.expect(">")?.checked_add(s.emit(" > ")?).ok_or(Fault::Overflow)?)
 }
 fn v_expression(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
-Ok(v_product(s, depth + 1)?.checked_add(v_additions(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(v_product(s, depth + 1)?.checked_add(s.sequence("add")?).ok_or(Fault::Overflow)?)
 }
 fn v_additions(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
 if s.at("+")? != 0i64 {
-Ok(s.expect("+")?.checked_add(s.emit(".checked_add(")?).ok_or(Fault::Overflow)?.checked_add(v_product(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.emit(").ok_or(Fault::Overflow)?")?).ok_or(Fault::Overflow)?.checked_add(v_additions(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(s.expect("+")?.checked_add(s.emit(".checked_add(")?).ok_or(Fault::Overflow)?.checked_add(v_product(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.emit(").ok_or(Fault::Overflow)?")?).ok_or(Fault::Overflow)?.checked_add(1i64).ok_or(Fault::Overflow)?)
 } else {
 Ok(v_subtractions(s, depth + 1)?)
 }
@@ -653,19 +717,19 @@ Ok(v_subtractions(s, depth + 1)?)
 fn v_subtractions(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
 if s.at("-")? != 0i64 {
-Ok(s.expect("-")?.checked_add(s.emit(".checked_sub(")?).ok_or(Fault::Overflow)?.checked_add(v_product(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.emit(").ok_or(Fault::Overflow)?")?).ok_or(Fault::Overflow)?.checked_add(v_additions(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(s.expect("-")?.checked_add(s.emit(".checked_sub(")?).ok_or(Fault::Overflow)?.checked_add(v_product(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.emit(").ok_or(Fault::Overflow)?")?).ok_or(Fault::Overflow)?.checked_add(1i64).ok_or(Fault::Overflow)?)
 } else {
 Ok(0i64)
 }
 }
 fn v_product(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
-Ok(v_primary(s, depth + 1)?.checked_add(v_factors(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(v_primary(s, depth + 1)?.checked_add(s.sequence("product")?).ok_or(Fault::Overflow)?)
 }
 fn v_factors(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
 if s.at("*")? != 0i64 {
-Ok(s.expect("*")?.checked_add(s.emit(".checked_mul(")?).ok_or(Fault::Overflow)?.checked_add(v_primary(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.emit(").ok_or(Fault::Overflow)?")?).ok_or(Fault::Overflow)?.checked_add(v_factors(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(s.expect("*")?.checked_add(s.emit(".checked_mul(")?).ok_or(Fault::Overflow)?.checked_add(v_primary(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.emit(").ok_or(Fault::Overflow)?")?).ok_or(Fault::Overflow)?.checked_add(1i64).ok_or(Fault::Overflow)?)
 } else {
 Ok(v_divisions(s, depth + 1)?)
 }
@@ -673,7 +737,7 @@ Ok(v_divisions(s, depth + 1)?)
 fn v_divisions(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
 if s.at("/")? != 0i64 {
-Ok(s.expect("/")?.checked_add(s.emit(".checked_div(")?).ok_or(Fault::Overflow)?.checked_add(v_primary(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.emit(").ok_or(Fault::Overflow)?")?).ok_or(Fault::Overflow)?.checked_add(v_factors(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(s.expect("/")?.checked_add(s.emit(".checked_div(")?).ok_or(Fault::Overflow)?.checked_add(v_primary(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.emit(").ok_or(Fault::Overflow)?")?).ok_or(Fault::Overflow)?.checked_add(1i64).ok_or(Fault::Overflow)?)
 } else {
 Ok(0i64)
 }
@@ -759,13 +823,13 @@ s.enter(depth)?;
 if s.at(")")? != 0i64 {
 Ok(0i64)
 } else {
-Ok(v_one_argument(s, depth + 1)?.checked_add(v_following_arguments(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(v_one_argument(s, depth + 1)?.checked_add(s.sequence("arguments")?).ok_or(Fault::Overflow)?)
 }
 }
 fn v_following_arguments(s: &mut Machine, depth: usize) -> R {
 s.enter(depth)?;
 if s.at(",")? != 0i64 {
-Ok(s.expect(",")?.checked_add(v_one_argument(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(v_following_arguments(s, depth + 1)?).ok_or(Fault::Overflow)?)
+Ok(s.expect(",")?.checked_add(v_one_argument(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(1i64).ok_or(Fault::Overflow)?)
 } else {
 Ok(0i64)
 }
