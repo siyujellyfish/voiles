@@ -61,6 +61,72 @@ with TemporaryDirectory() as tmp:
             code, generated, error = invoke(cli, "bootstrap-compiler", source)
             assert code == 1 and not generated and error and '預算耗盡' not in error, error
 
+    # 同層序列超過 192 項，巢狀結束後必須回到原本的欄位、容器或控制流程。
+    width = 257
+    fields = ''.join(f'var x{i}:int = 0\n' for i in range(width))
+    named = ','.join(f'x{i}={i}' for i in range(width))
+    record = 'struct Box{\n' + fields + '}\nfn main()->int{\nvar b:Box = Box(' + named + ',)\n'
+    writes = ''.join(f'b.x0 = {i}\n' for i in range(width))
+    text_locals = ''.join(f'var text{i}:str = "{i}"\n' for i in range(width))
+    strings = ''.join(f'text = "{i}"\n' for i in range(width))
+    text_head = 'fn main()->int{\nvar text:str = "0"\n'
+    values = ','.join(map(str, range(width)))
+    rows = ','.join(f'[{i}]' for i in range(width))
+    pairs = ','.join(f'"k{i}":{i}' for i in range(width))
+    nested = ','.join(f'"k{i}":[{i}]' for i in range(width))
+    params = ','.join(f'p{i}:int' for i in range(width))
+    cases = ''.join(f'case {i}{{return {i}}}\n' for i in range(width))
+    arithmetic = '42' + ' + 2 * 3 - 6 / 1' * width
+    logic = 'true' + ' and true or false' * width
+    mixed = record + writes + 'var text:str = "0"\n' + strings + 'return b.x256 - text.to_int() + b.x42}'
+    for program, marker in [
+        ('fn main()->int{' + text_locals + 'return text42.to_int()}', 'v_text256'),
+        (mixed, 'v_b.f_x0 = 256i64;'),
+        (text_head + 'if(true){' + strings + '}\nreturn 42}', 'v_text = String::from("256");'),
+        (text_head + 'while(false){' + strings + 'break}\nreturn 42}', 'v_text = String::from("256");'),
+        (text_head + 'try{' + strings + '}except TypeConversationError{text = "0"}\nreturn 42}',
+         'v_text = String::from("256");'),
+        ('fn main()->int{' + 'while(false){break}\n' * width + 'return 42}', 'while false'),
+        ('fn main()->int{match(42){' + cases + 'case _{return 0}}}', '256i64 => {'),
+        ('fn pick(' + params + ')->int{return p42}\nfn main()->int{return pick(' + values + ')}', 'v_p256'),
+        ('fn main()->int{var xs:list[int]=[' + values + ']\nreturn 42}', '255i64,256i64'),
+        ('fn main()->int{var xs:list[list[int]]=[[' + values + '],' + rows + ']\nreturn 42}', 'vec![256i64]'),
+        ('fn main()->int{var xs:dict{str,int}={' + pairs + '}\nreturn 42}', '("k256",256i64)'),
+        ('fn main()->int{var xs:dict{str,list[int]}={' + nested + '}\nreturn 42}', '("k256",vec![256i64])'),
+        ('fn main()->int{if(' + logic + '){return ' + arithmetic + '}else{return 0}}',
+         'true' + ' && true || false' * width),
+    ]:
+        source.write_text('import host\n' + program, encoding='utf-8')
+        outputs = [invoke(cli, 'bootstrap-compiler', source) for cli in (seed, stage, next_stage)]
+        code, generated, error = outputs[0]
+        assert code == 0 and not error and marker in generated, (marker[:64], error, generated[-160:])
+        assert outputs[1:] == outputs[:1] * 2
+        if program == mixed:
+            rust = root / 'sequences.rs'
+            rust.write_text(
+                'type R=Result<i64,Fault>; enum Fault{Overflow,Conversion,Syntax(String)} struct Machine; '
+                'impl Machine{fn enter(&mut self,_:usize)->Result<(),Fault>{Ok(())}}\n'
+                + generated + 'fn main(){std::process::exit(v_main(&mut Machine,0).unwrap_or(1) as i32)}',
+                encoding='utf-8')
+            subprocess.run(['rustc', '--edition=2021', rust, '-o', root / 'sequences'], check=True)
+            assert invoke(root / 'sequences') == (42, '', '')
+    for program in [
+        record + writes + 'b.missing = 1\nreturn 0}',
+        record.replace(',)', ',x0=42)') + 'return 0}',
+        text_head + strings + 'text = 1\nreturn 0}',
+        text_head + 'while(false){' + strings + 'var xs:list[int]=[]}\nreturn 0}',
+        'fn main()->int{var xs:dict{str,int}={' + pairs + ',"k0":1}\nreturn 0}',
+        'fn main()->int{var xs:list[list[int]]=[' + rows + ',[1,]]\nreturn 0}',
+        'fn main()->int{match(42){' + cases + 'case 0{return 0}}}',
+        'fn main()->int{return ' + arithmetic + ' + }',
+        'fn main()->int{if(' + logic + ' or ){return 42}else{return 0}}',
+    ]:
+        source.write_text('import host\n' + program, encoding='utf-8')
+        outputs = [invoke(cli, 'bootstrap-compiler', source) for cli in (seed, stage, next_stage)]
+        code, generated, error = outputs[0]
+        assert code == 1 and not generated and error and '預算耗盡' not in error, (program[-80:], error)
+        assert outputs[1:] == outputs[:1] * 2
+
     # 連續 not 超過原遞迴深度時，仍須保持逐層括號及相鄰運算元的輸出順序。
     for outer, inner in [(1, 2), (2048, 2049), (4097, 3)]:
         condition = 'not ' * outer + '(' + 'not ' * inner + 'false and not false) or not true'

@@ -2,6 +2,8 @@
 HOST(native_target, 0)
 HOST(parser_phase, 0)
 HOST(local_run, 0)
+HOST(sequence, 1)
+HOST(sequence_is, 1)
 HOST(native_action, 1)
 HOST(native_term, 1)
 HOST(native_add, 1)

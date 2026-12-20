@@ -1,22 +1,74 @@
 import host
 
 fn main()->int{
-    # 0 為檔首，1 為下一個頂層宣告，2 為當前區塊的區域語句。
+    # 0 為檔首，1 為下一個頂層宣告，2 為區域語句，3 為指定的同層序列。
     if(host.native_target() != 0){
         if(host.parser_phase() == 2){return native_bindings()}
         else{return native_program()}
     }else{
         if(host.parser_phase() == 2){return local_step()}
         else{
-            if(host.parser_phase() != 0){return declarations()}
-            else{return imports() + declarations()}
+            if(host.parser_phase() == 3){return sequence_step()}
+            else{
+                if(host.parser_phase() != 0){return declarations()}
+                else{return host.sequence("imports") + declarations()}
+            }
+        }
+    }
+}
+
+# 每次只讀一項，1 要求續讀，0 已結束，未登錄的名稱交由宿主拒絕。
+fn sequence_step()->int{
+    if(host.sequence_is("statement") != 0){return statement_step()}else{
+        if(host.sequence_is("add") != 0){return additions()}else{
+            if(host.sequence_is("product") != 0){return factors()}else{
+                if(host.sequence_is("and") != 0){return more_conjunctions()}else{
+                    if(host.sequence_is("or") != 0){return more_disjunctions()}else{
+                        if(host.sequence_is("parameters") != 0){return following_parameters()}else{
+                            return sequence_members()
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn sequence_members()->int{
+    if(host.sequence_is("arguments") != 0){return following_arguments()}else{
+        if(host.sequence_is("fields") != 0){return fields()}else{
+            if(host.sequence_is("constructor") != 0){return following_constructor_arguments()}else{
+                if(host.sequence_is("arms") != 0){return match_arms()}else{
+                    if(host.sequence_is("list") != 0){return following_list_items()}else{
+                        if(host.sequence_is("rows") != 0){return following_nested_rows()}else{
+                            return sequence_items_and_blocks()
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn sequence_items_and_blocks()->int{
+    if(host.sequence_is("items") != 0){return following_nested_items()}else{
+        if(host.sequence_is("dict") != 0){return following_dict_items()}else{
+            if(host.sequence_is("nested_dict") != 0){return following_nested_dict_items()}else{
+                if(host.sequence_is("if_body") != 0){return if_flow_step()}else{
+                    if(host.sequence_is("actions") != 0){return action_step()}else{
+                        if(host.sequence_is("imports") != 0){return imports()}else{
+                            return 2
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
 fn imports()->int{
     if (host.at("import") != 0) {
-        return host.expect("import") + host.module_import() + imports()
+        return host.expect("import") + host.module_import() + 1
     } else {
         return 0
     }
@@ -40,14 +92,14 @@ fn declaration()->int{
 }
 
 fn structure()->int{
-    return host.expect("struct") + host.emit("#[derive(Clone,Copy)]\nstruct ") + host.structure() + host.expect("{") + host.emit("{\n") + fields() + host.expect("}") + host.finish_structure() + host.emit("}\n")
+    return host.expect("struct") + host.emit("#[derive(Clone,Copy)]\nstruct ") + host.structure() + host.expect("{") + host.emit("{\n") + host.sequence("fields") + host.expect("}") + host.finish_structure() + host.emit("}\n")
 }
 
 fn fields()->int{
     if (host.at("}") != 0) {
         return 0
     } else {
-        return host.expect("var") + host.field() + host.expect(":") + host.expect("int") + host.expect("=") + host.field_default() + host.emit(",\n") + fields()
+        return host.expect("var") + host.field() + host.expect(":") + host.expect("int") + host.expect("=") + host.field_default() + host.emit(",\n") + 1
     }
 }
 
@@ -71,13 +123,13 @@ fn parameters()->int{
     if (host.at(")") != 0) {
         return 0
     } else {
-        return host.emit(", ") + host.parameter() + host.expect(":") + parameter_type() + following_parameters()
+        return host.emit(", ") + host.parameter() + host.expect(":") + parameter_type() + host.sequence("parameters")
     }
 }
 
 fn following_parameters()->int{
     if (host.at(",") != 0) {
-        return host.expect(",") + host.emit(", ") + host.parameter() + host.expect(":") + parameter_type() + following_parameters()
+        return host.expect(",") + host.emit(", ") + host.parameter() + host.expect(":") + parameter_type() + 1
     } else {
         return 0
     }
@@ -95,7 +147,9 @@ fn local_ahead()->int{
     if(host.at_simple_local() != 0){return 1}else{
         if(host.at_int_local() != 0){return 1}else{
             if(host.at_empty_int_assignment() != 0){return 1}else{
-                return host.at_int_assignment()
+                if(host.at_int_assignment() != 0){return 1}else{
+                    if(host.at_str_local() != 0){return 1}else{return host.at_str_assignment()}
+                }
             }
         }
     }
@@ -113,54 +167,53 @@ fn local_step()->int{
             }else{
                 if(host.at_int_assignment() != 0){
                     return host.int_assignment_start() + expression() + host.int_assignment_finish() + 1
-                }else{return 0}
+                }else{
+                    if(host.at_str_local() != 0){return host.str_local() + 1}else{
+                        if(host.at_str_assignment() != 0){return host.str_assignment() + 1}else{return 0}
+                    }
+                }
             }
         }
     }
 }
 
+# 完整本體才允許結構、容器宣告及欄位賦值。受限區塊只用 local_step。
 fn statement()->int{
-    if (local_ahead() != 0) {
-        return host.local_run() + statement()
-    } else {
-        if (host.at_str_local() != 0) {
-            return host.str_local() + statement()
+    return host.sequence("statement")
+}
+
+fn statement_step()->int{
+    if(local_ahead() != 0){return local_step()}else{
+        if(host.at("var") != 0){return local() + 1}else{
+            if(host.at_field_write() != 0){
+                return host.field_target() + host.expect("=") + expression() + host.emit(";\n") + 1
+            }else{return statement_tail()}
+        }
+    }
+}
+
+fn statement_tail()->int{
+    if (host.at("with") != 0) {
+        if (host.at_dict_borrow() != 0) {
+            return dict_borrow()
         } else {
-            if (host.at("var") != 0) {
-                return local() + statement()
+            return list_borrow()
+        }
+    } else {
+        if (host.at("try") != 0) {
+            return try_statement()
+        } else {
+            if (host.at("match") != 0) {
+                return match_statement()
             } else {
-                if (host.at_str_assignment() != 0) {
-                    return host.str_assignment() + statement()
-                } else {
-                    if (host.at_field_write() != 0) {
-                        return host.field_target() + host.expect("=") + expression() + host.emit(";\n") + statement()
+                if (host.at("return") != 0) {
+                    if (host.is_str_return() != 0) {
+                        return host.str_return_statement()
                     } else {
-                        if (host.at("with") != 0) {
-                            if (host.at_dict_borrow() != 0) {
-                                return dict_borrow()
-                            } else {
-                                return list_borrow()
-                            }
-                        } else {
-                            if (host.at("try") != 0) {
-                                return try_statement()
-                            } else {
-                                if (host.at("match") != 0) {
-                                    return match_statement()
-                                } else {
-                                    if (host.at("return") != 0) {
-                                        if (host.is_str_return() != 0) {
-                                            return host.str_return_statement()
-                                        } else {
-                                            return host.expect("return") + host.return_start() + return_value() + host.emit(")\n")
-                                        }
-                                    } else {
-                                        return control()
-                                    }
-                                }
-                            }
-                        }
+                        return host.expect("return") + host.return_start() + return_value() + host.emit(")\n")
                     }
+                } else {
+                    return control()
                 }
             }
         }
@@ -169,30 +222,18 @@ fn statement()->int{
 
 fn try_statement()->int{
     if (host.try_has_continuation() != 0) {
-        return host.expect("try") + host.try_flow_start() + host.expect("{") + try_flow_body() + host.expect("}") + host.try_flow_handler() + host.expect("except") + host.exception_category() + exception_binding() + host.expect("{") + try_flow_body() + host.expect("}") + host.finish_try_flow() + after_try()
+        return host.expect("try") + host.try_flow_start() + host.expect("{") + try_flow_body() + host.expect("}") + host.try_flow_handler() + host.expect("except") + host.exception_category() + exception_binding() + host.expect("{") + try_flow_body() + host.expect("}") + host.finish_try_flow() + after_block()
     } else {
-        return host.expect("try") + host.try_start() + host.expect("{") + statement() + host.expect("}") + host.try_handler() + host.expect("except") + host.exception_category() + exception_binding() + host.expect("{") + statement() + host.expect("}") + host.finish_try() + after_try()
+        return host.expect("try") + host.try_start() + host.expect("{") + statement() + host.expect("}") + host.try_handler() + host.expect("except") + host.exception_category() + exception_binding() + host.expect("{") + statement() + host.expect("}") + host.finish_try() + after_block()
     }
 }
 
 fn try_flow_body()->int{
-    if (host.at("}") != 0) {
-        return 0
-    } else {
-        if (local_ahead() != 0) {
-            return host.local_run() + try_flow_body()
-        } else {
-            if (host.at_str_local() != 0) {
-                return host.str_local() + try_flow_body()
-            } else {
-                if (host.at_str_assignment() != 0) {
-                    return host.str_assignment() + try_flow_body()
-                } else {
-                    return host.unsupported_try_flow()
-                }
-            }
-        }
-    }
+    return host.local_run() + try_flow_end()
+}
+
+fn try_flow_end()->int{
+    if(host.at("}") != 0){return 0}else{return host.unsupported_try_flow()}
 }
 
 fn exception_binding()->int{
@@ -203,16 +244,17 @@ fn exception_binding()->int{
     }
 }
 
-fn after_try()->int{
+# try、match 和借用區塊可結束本體，或接著讀下一個同層語句。
+fn after_block()->int{
     if (host.at("}") != 0) {
         return 0
     } else {
-        return statement()
+        return 1
     }
 }
 
 fn match_statement()->int{
-    return host.expect("match") + host.match_start() + host.expect("(") + match_subject() + host.expect(")") + host.emit(" {\n") + host.expect("{") + match_arms() + host.expect("}") + host.finish_match() + after_match()
+    return host.expect("match") + host.match_start() + host.expect("(") + match_subject() + host.expect(")") + host.emit(" {\n") + host.expect("{") + host.sequence("arms") + host.expect("}") + host.finish_match() + after_block()
 }
 
 fn match_subject()->int{
@@ -231,28 +273,16 @@ fn match_arms()->int{
     if (host.at("}") != 0) {
         return 0
     } else {
-        return host.expect("case") + match_pattern() + host.expect("{") + match_arm_body() + host.expect("}") + host.finish_match_arm() + match_arms()
+        return host.expect("case") + match_pattern() + host.expect("{") + match_arm_body() + host.expect("}") + host.finish_match_arm() + 1
     }
 }
 
 fn match_arm_body()->int{
-    if (host.at("}") != 0) {
-        return 0
-    } else {
-        if (local_ahead() != 0) {
-            return host.local_run() + match_arm_body()
-        } else {
-            if (host.at_str_local() != 0) {
-                return host.str_local() + match_arm_body()
-            } else {
-                if (host.at_str_assignment() != 0) {
-                    return host.str_assignment() + match_arm_body()
-                } else {
-                    return statement()
-                }
-            }
-        }
-    }
+    return host.local_run() + match_arm_tail()
+}
+
+fn match_arm_tail()->int{
+    if(host.at("}") != 0){return 0}else{return statement()}
 }
 
 fn match_pattern()->int{
@@ -263,28 +293,12 @@ fn match_pattern()->int{
     }
 }
 
-fn after_match()->int{
-    if (host.at("}") != 0) {
-        return 0
-    } else {
-        return statement()
-    }
-}
-
 fn list_borrow()->int{
-    return host.expect("with") + host.list_owner() + host.expect("[") + expression() + host.expect("]") + host.expect("as") + host.list_alias() + host.expect("{") + statement() + host.expect("}") + host.finish_list_borrow() + after_list_borrow()
+    return host.expect("with") + host.list_owner() + host.expect("[") + expression() + host.expect("]") + host.expect("as") + host.list_alias() + host.expect("{") + statement() + host.expect("}") + host.finish_list_borrow() + after_block()
 }
 
 fn dict_borrow()->int{
-    return host.expect("with") + host.dict_owner() + host.expect("[") + host.dict_selector() + host.expect("]") + host.expect("as") + host.dict_alias() + host.expect("{") + statement() + host.expect("}") + host.finish_dict_borrow() + after_list_borrow()
-}
-
-fn after_list_borrow()->int{
-    if (host.at("}") != 0) {
-        return 0
-    } else {
-        return statement()
-    }
+    return host.expect("with") + host.dict_owner() + host.expect("[") + host.dict_selector() + host.expect("]") + host.expect("as") + host.dict_alias() + host.expect("{") + statement() + host.expect("}") + host.finish_dict_borrow() + after_block()
 }
 
 fn local()->int{
@@ -319,13 +333,13 @@ fn list_items()->int{
     if (host.at("]") != 0) {
         return 0
     } else {
-        return host.list_item() + expression() + following_list_items()
+        return host.list_item() + expression() + host.sequence("list")
     }
 }
 
 fn following_list_items()->int{
     if (host.at(",") != 0) {
-        return host.expect(",") + host.list_item() + expression() + following_list_items()
+        return host.expect(",") + host.list_item() + expression() + 1
     } else {
         return 0
     }
@@ -339,13 +353,13 @@ fn nested_rows()->int{
     if (host.at("]") != 0) {
         return 0
     } else {
-        return host.nested_row() + host.expect("[") + nested_items() + host.expect("]") + host.finish_nested_row() + following_nested_rows()
+        return host.nested_row() + host.expect("[") + nested_items() + host.expect("]") + host.finish_nested_row() + host.sequence("rows")
     }
 }
 
 fn following_nested_rows()->int{
     if (host.at(",") != 0) {
-        return host.expect(",") + host.nested_row() + host.expect("[") + nested_items() + host.expect("]") + host.finish_nested_row() + following_nested_rows()
+        return host.expect(",") + host.nested_row() + host.expect("[") + nested_items() + host.expect("]") + host.finish_nested_row() + 1
     } else {
         return 0
     }
@@ -355,13 +369,13 @@ fn nested_items()->int{
     if (host.at("]") != 0) {
         return 0
     } else {
-        return host.nested_item() + expression() + following_nested_items()
+        return host.nested_item() + expression() + host.sequence("items")
     }
 }
 
 fn following_nested_items()->int{
     if (host.at(",") != 0) {
-        return host.expect(",") + host.nested_item() + expression() + following_nested_items()
+        return host.expect(",") + host.nested_item() + expression() + 1
     } else {
         return 0
     }
@@ -375,13 +389,13 @@ fn dict_items()->int{
     if (host.at("}") != 0) {
         return 0
     } else {
-        return host.dict_key() + expression() + host.emit(")") + following_dict_items()
+        return host.dict_key() + expression() + host.emit(")") + host.sequence("dict")
     }
 }
 
 fn following_dict_items()->int{
     if (host.at(",") != 0) {
-        return host.expect(",") + host.dict_key() + expression() + host.emit(")") + following_dict_items()
+        return host.expect(",") + host.dict_key() + expression() + host.emit(")") + 1
     } else {
         return 0
     }
@@ -395,13 +409,13 @@ fn nested_dict_items()->int{
     if (host.at("}") != 0) {
         return 0
     } else {
-        return host.nested_dict_key() + host.expect("[") + nested_items() + host.expect("]") + host.finish_nested_dict_value() + following_nested_dict_items()
+        return host.nested_dict_key() + host.expect("[") + nested_items() + host.expect("]") + host.finish_nested_dict_value() + host.sequence("nested_dict")
     }
 }
 
 fn following_nested_dict_items()->int{
     if (host.at(",") != 0) {
-        return host.expect(",") + host.nested_dict_key() + host.expect("[") + nested_items() + host.expect("]") + host.finish_nested_dict_value() + following_nested_dict_items()
+        return host.expect(",") + host.nested_dict_key() + host.expect("[") + nested_items() + host.expect("]") + host.finish_nested_dict_value() + 1
     } else {
         return 0
     }
@@ -411,7 +425,7 @@ fn constructor_arguments()->int{
     if (host.at(")") != 0) {
         return 0
     } else {
-        return host.constructor_field() + host.expect("=") + expression() + following_constructor_arguments()
+        return host.constructor_field() + host.expect("=") + expression() + host.sequence("constructor")
     }
 }
 
@@ -427,16 +441,16 @@ fn constructor_tail()->int{
     if (host.at(")") != 0) {
         return 0
     } else {
-        return host.constructor_field() + host.expect("=") + expression() + following_constructor_arguments()
+        return host.constructor_field() + host.expect("=") + expression() + 1
     }
 }
 
 fn control()->int{
     if (host.at("while") != 0) {
-        return while_block() + statement()
+        return while_block() + 1
     } else {
         if (host.if_has_continuation() != 0) {
-            return continuing_if() + statement()
+            return continuing_if() + 1
         } else {
             return condition() + host.if_scope_start() + body() + host.expect("else") + host.if_scope_else() + host.emit("} else {\n") + body() + host.if_scope_finish() + host.emit("}\n")
         }
@@ -456,6 +470,10 @@ fn if_flow_else()->int{
 }
 
 fn if_flow_body()->int{
+    return host.sequence("if_body")
+}
+
+fn if_flow_step()->int{
     if (host.at("return") != 0) {
         if (host.is_str_return() != 0) {
             return host.if_flow_return() + host.str_return_statement()
@@ -463,25 +481,9 @@ fn if_flow_body()->int{
             return host.if_flow_return() + host.expect("return") + host.emit("Ok(") + return_value() + host.emit(")\n")
         }
     } else {
-        if (host.at("if") != 0) {
-            return continuing_if() + if_flow_body()
-        } else {
-            return if_flow_declarations()
-        }
-    }
-}
-
-fn if_flow_declarations()->int{
-    if (local_ahead() != 0) {
-        return host.local_run() + if_flow_body()
-    } else {
-        if (host.at("}") != 0) {
-            return 0
-        } else {
-            if (host.at_str_local() != 0) {
-                return host.str_local() + if_flow_body()
-            } else {
-                return host.str_assignment() + if_flow_body()
+        if(host.at("if") != 0){return continuing_if() + 1}else{
+            if(host.at("}") != 0){return 0}else{
+                if(local_ahead() != 0){return local_step()}else{return host.str_assignment() + 1}
             }
         }
     }
@@ -496,33 +498,17 @@ fn while_block()->int{
 }
 
 fn actions()->int{
-    if (host.at("}") != 0) {
-        return 0
-    } else {
-        if (local_ahead() != 0) {
-            return host.local_run() + actions()
-        } else {
-            if (host.at("break") != 0) {
-                return host.expect("break") + host.emit("break;\n")
-            } else {
-                if (host.at("continue") != 0) {
-                    return host.expect("continue") + host.emit("continue;\n")
-                } else {
-                    if (host.at("while") != 0) {
-                        return while_block() + actions()
-                    } else {
-                        if (host.at_str_local() != 0) {
-                            return host.str_local() + actions()
-                        } else {
-                            if (host.at_str_assignment() != 0) {
-                                return host.str_assignment() + actions()
-                            } else {
-                                if (host.at("if") != 0) {
-                                    return continuing_if() + actions()
-                                } else {
-                                    return call() + host.emit(";\n") + actions()
-                                }
-                            }
+    return host.sequence("actions")
+}
+
+fn action_step()->int{
+    if(host.at("}") != 0){return 0}else{
+        if(local_ahead() != 0){return local_step()}else{
+            if(host.at("break") != 0){return host.expect("break") + host.emit("break;\n")}else{
+                if(host.at("continue") != 0){return host.expect("continue") + host.emit("continue;\n")}else{
+                    if(host.at("while") != 0){return while_block() + 1}else{
+                        if(host.at("if") != 0){return continuing_if() + 1}else{
+                            return call() + host.emit(";\n") + 1
                         }
                     }
                 }
@@ -544,24 +530,24 @@ fn comparison()->int{
 }
 
 fn condition_value()->int{
-    return conjunction() + more_disjunctions()
+    return conjunction() + host.sequence("or")
 }
 
 fn more_disjunctions()->int{
     if (host.at("or") != 0) {
-        return host.expect("or") + host.emit(" || ") + conjunction() + more_disjunctions()
+        return host.expect("or") + host.emit(" || ") + conjunction() + 1
     } else {
         return 0
     }
 }
 
 fn conjunction()->int{
-    return boolean_operand() + more_conjunctions()
+    return boolean_operand() + host.sequence("and")
 }
 
 fn more_conjunctions()->int{
     if (host.at("and") != 0) {
-        return host.expect("and") + host.emit(" && ") + boolean_operand() + more_conjunctions()
+        return host.expect("and") + host.emit(" && ") + boolean_operand() + 1
     } else {
         return 0
     }
@@ -628,12 +614,12 @@ fn strict()->int{
 }
 
 fn expression()->int{
-    return product() + additions()
+    return product() + host.sequence("add")
 }
 
 fn additions()->int{
     if (host.at("+") != 0) {
-        return host.expect("+") + host.emit(".checked_add(") + product() + host.emit(").ok_or(Fault::Overflow)?") + additions()
+        return host.expect("+") + host.emit(".checked_add(") + product() + host.emit(").ok_or(Fault::Overflow)?") + 1
     } else {
         return subtractions()
     }
@@ -641,19 +627,19 @@ fn additions()->int{
 
 fn subtractions()->int{
     if (host.at("-") != 0) {
-        return host.expect("-") + host.emit(".checked_sub(") + product() + host.emit(").ok_or(Fault::Overflow)?") + additions()
+        return host.expect("-") + host.emit(".checked_sub(") + product() + host.emit(").ok_or(Fault::Overflow)?") + 1
     } else {
         return 0
     }
 }
 
 fn product()->int{
-    return primary() + factors()
+    return primary() + host.sequence("product")
 }
 
 fn factors()->int{
     if (host.at("*") != 0) {
-        return host.expect("*") + host.emit(".checked_mul(") + primary() + host.emit(").ok_or(Fault::Overflow)?") + factors()
+        return host.expect("*") + host.emit(".checked_mul(") + primary() + host.emit(").ok_or(Fault::Overflow)?") + 1
     } else {
         return divisions()
     }
@@ -661,7 +647,7 @@ fn factors()->int{
 
 fn divisions()->int{
     if (host.at("/") != 0) {
-        return host.expect("/") + host.emit(".checked_div(") + primary() + host.emit(").ok_or(Fault::Overflow)?") + factors()
+        return host.expect("/") + host.emit(".checked_div(") + primary() + host.emit(").ok_or(Fault::Overflow)?") + 1
     } else {
         return 0
     }
@@ -747,13 +733,13 @@ fn call_arguments()->int{
     if (host.at(")") != 0) {
         return 0
     } else {
-        return one_argument() + following_arguments()
+        return one_argument() + host.sequence("arguments")
     }
 }
 
 fn following_arguments()->int{
     if (host.at(",") != 0) {
-        return host.expect(",") + one_argument() + following_arguments()
+        return host.expect(",") + one_argument() + 1
     } else {
         return 0
     }

@@ -77,7 +77,7 @@ struct Machine {
     output: String,
     steps: usize,
     parser_depth: usize,
-    local_pass: bool,
+    sequence: Option<&'static str>,
     pending_negations: Vec<usize>,
     functions: BTreeMap<String, Vec<String>>,
     function_param_kinds: BTreeMap<String, Vec<String>>,
@@ -152,22 +152,30 @@ impl Machine {
     fn at(&self, text: &str) -> R { Ok(i64::from(self.matched_width(text) != 0)) }
     fn native_target(&self) -> R { Ok(0) }
     fn parser_phase(&self) -> R {
-        Ok(if self.local_pass { 2 } else { i64::from(self.cursor != 0) })
+        Ok(match self.sequence {
+            None => i64::from(self.cursor != 0),
+            Some("local") => 2,
+            Some(_) => 3,
+        })
     }
-    fn local_run(&mut self) -> R {
+    fn local_run(&mut self) -> R { self.sequence("local") }
+    fn sequence_is(&self, kind: &str) -> R { Ok(i64::from(self.sequence == Some(kind))) }
+    fn sequence(&mut self, kind: &'static str) -> R {
         let depth = self.parser_depth;
-        self.local_pass = true;
-        loop {
+        let outer = self.sequence.replace(kind);
+        // 巢狀序列共用本宣告的計步，結束或失敗時都還原外層。
+        let result = loop {
             let start = self.cursor;
-            match v_main(self, depth + 1)? {
-                0 => break,
-                1 if self.cursor > start => (),
-                _ => return Err(Fault::Syntax("自舉區域語句續讀未前進".into())),
+            match v_main(self, depth + 1) {
+                Ok(0) => break Ok(0),
+                Ok(1) if self.cursor > start => (),
+                Err(error) => break Err(error),
+                _ => break Err(Fault::Syntax("自舉序列無效或未前進".into())),
             }
-        }
-        self.local_pass = false;
+        };
+        self.sequence = outer;
         self.parser_depth = depth;
-        Ok(0)
+        result
     }
     fn native_action(&self, _: &str) -> R {
         Err(Fault::Syntax("原生發射動作需要 C 宿主".into()))
@@ -2556,7 +2564,7 @@ impl Machine {
             return Err(Fault::Syntax("預期自舉宿主函式".into()));
         };
         if self.module.is_some() { return Err(Fault::Syntax("一般模組不能使用自舉宿主".into())); }
-        if !matches!(name.as_str(), "native_target" | "parser_phase" | "local_run" | "native_action" | "native_term" | "native_add" | "mark_bool_return" | "is_bool_return" | "open_negations" | "close_negations" | "at_bool_group_or_call" | "bool_call" | "at_simple_local" | "simple_local" | "at_bool_value" | "bool_value" | "at" | "at_end" | "at_integer" | "at_call" | "at_module_call" | "at_field" | "at_field_write" | "at_list_local" | "at_nested_list_local" | "at_nested_dict_local" | "at_dict_local" | "at_dict_borrow" | "at_len" | "at_list_append" | "at_list_pop" | "at_dict_set" | "expect" |
+        if !matches!(name.as_str(), "native_target" | "parser_phase" | "local_run" | "sequence" | "sequence_is" | "native_action" | "native_term" | "native_add" | "mark_bool_return" | "is_bool_return" | "open_negations" | "close_negations" | "at_bool_group_or_call" | "bool_call" | "at_simple_local" | "simple_local" | "at_bool_value" | "bool_value" | "at" | "at_end" | "at_integer" | "at_call" | "at_module_call" | "at_field" | "at_field_write" | "at_list_local" | "at_nested_list_local" | "at_nested_dict_local" | "at_dict_local" | "at_dict_borrow" | "at_len" | "at_list_append" | "at_list_pop" | "at_dict_set" | "expect" |
                     "emit" | "name" | "function" | "parameter" | "parameter_type" | "value" |
                     "finish_function" | "call" | "argument" | "finish_call" |
                     "at_typed_int_call" | "typed_int_call" |
@@ -2768,7 +2776,7 @@ fn compile_tokens_with_context(path: &Path, source: &Source, tokens: Vec<Token>,
     -> Result<(String, BTreeMap<String, FunctionSignature>), String> {
     let mut machine = Machine {
         tokens: tokens.into_iter().filter(|t| !matches!(t.kind, TokenKind::Newline)).collect(),
-        cursor: 0, steps: 0, parser_depth: 0, local_pass: false, pending_negations: Vec::new(), output: String::new(), functions: BTreeMap::new(),
+        cursor: 0, steps: 0, parser_depth: 0, sequence: None, pending_negations: Vec::new(), output: String::new(), functions: BTreeMap::new(),
         function_param_kinds: BTreeMap::new(),
         function_param_modes: BTreeMap::new(), function_return_kinds: BTreeMap::new(),
         str_factory_calls: Vec::new(), str_factory_depth: 0, current_function: None,
