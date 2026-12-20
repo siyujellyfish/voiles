@@ -891,7 +891,7 @@ static inline uint64_t unsigned_literal(void) {
 }
 #if defined(VOILES_TEXT_EXPRESSION) || defined(VOILES_COLLECTION_ITEMS) || defined(VOILES_COLLECTION_SYNTAX) || \
     defined(VOILES_OPERATORS) || defined(VOILES_DECIMAL_EXPRESSION) || defined(VOILES_BOOLEAN_LOGIC) || defined(VOILES_SINGLE_EXPR) || \
-    defined(VOILES_BINDINGS) || defined(VOILES_FLOW)
+    defined(VOILES_BINDINGS) || defined(VOILES_FLOW) || defined(VOILES_PATTERNS)
 #include "seed_runtime.h"
 typedef int64_t (*SourceUnit)(SeedMachine *);
 /* 各單元使用獨立於正常結果的續讀碼。每段使用新機器，保留呼叫端的狀態和游標。 */

@@ -20,12 +20,12 @@ def emit(binary, destination, env, *args):
     return result.returncode, result.stderr
 
 
-def verify(body, *, valid=True, run=False, env=public, tokens=True, newline='\n'):
+def verify(body, *, valid=True, run=False, env=public, tokens=True, newline='\n', reason=''):
     source = 'fn main()->int{\n' + body + '\n}\n'
     path.write_text(source.replace('\n', newline), encoding='utf-8')
     result = emit(first, expected, env)
     code, error = result
-    if code != int(not valid) or bool(error) == valid or bool(expected.stat().st_size) != valid:
+    if reason not in error or code != int(not valid) or bool(error) == valid or bool(expected.stat().st_size) != valid:
         raise AssertionError((body[-120:], result))
     cases = [(rebuilt, ())]
     if tokens:
@@ -99,6 +99,39 @@ with tempfile.TemporaryDirectory() as work:
         verify(body, env=native, newline=newline)
         sites = re.findall(r'seed_site="[^"]*?:(\d+:\d+)"', expected.read_text(encoding='utf-8'))
         assert sites == ['4:9', '4:6', '4:12', '5:9'], sites
+
+    # 2048 個完整模式後續讀，保留原判別式、已見標籤和前段未初始化義務。
+    for count in (999, 1000, 2047, 2048, 2049, 4097):
+        labels = ''.join(f'case {i}{{return 0}}\n' for i in reversed(range(count)))
+        verify('var pending:int\nmatch(-1){\n' + labels + 'case _{pending=42}}\nreturn pending')
+    labels = ''.join(f'case {i}{{return 0}}\n' for i in range(2048))
+    verify('match(0){\n' + labels + '}\nreturn 42')
+    verify('var n:int\nmatch(0){\n' + labels + '}\nreturn n', valid=False)
+    verify('var n:int\nmatch(0){\n' + labels.replace('case 0{return 0}', 'case 0{}')
+           + 'case _{n=42}}\nreturn n', valid=False)
+    verify('var n:int\nmatch(0){\n' + labels.replace('case 0{return 0}', 'case 0{n=42}')
+           + 'case _{return 0}}\nreturn n', newline='\r\n')
+    for duplicate in ('-0', '0x3ff', '2047'):
+        verify('match(0){\n' + labels + 'case ' + duplicate + '{} case _{}}\nreturn 0',
+               valid=False, env=native, reason='重複模式')
+    verify('match(0){\n' + labels.replace('case 2047{return 0}', 'case _{}')
+           + 'case 2048{}}\nreturn 0', valid=False, env=native, reason='萬用模式必須是最後一臂')
+    extremes = 'case 9223372036854775807{return 1} case -9223372036854775808{return 42} '
+    verify('match(-9223372036854775808){' + extremes + 'case 0{return 0} case _{return 2}}', run=True)
+    for duplicate in ('0x7fffffffffffffff', '-0x8000000000000000'):
+        verify('match(0){' + extremes + 'case ' + duplicate + '{} case _{}}\nreturn 0',
+               valid=False, env=native, reason='重複模式')
+    verify('var b:bool=false\nvar n:int\nmatch(b){case true{return 1} case false{n=42}}\nreturn n', run=True)
+    verify('var n:int\nmatch(false){case true{n=42}}\nreturn n', valid=False)
+
+    # 正常路徑和處理器同時續行、單側返回、兩側返回，以及迴圈的零次執行路徑。
+    for body, caught in [('n=42', 'n=1'), ('n=42', 'return 1'), ('return 1/0', 'n=42')]:
+        verify('var n:int\ntry{' + body + '} except EvaluationError{' + caught + '}\nreturn n', run=True)
+    for body, caught in [('', 'n=42'), ('n=42', ''), ('return 1', ''), ('', 'return 1')]:
+        verify('var n:int\ntry{' + body + '} except EvaluationError{' + caught + '}\nreturn n', valid=False)
+    verify('try{return 1/0} except EvaluationError{return 42}', run=True)
+    verify('var n:int\nfor i in 0..1{try{n=42} except EvaluationError{break}}\nreturn n', valid=False)
+    verify('var n:int=0\nfor i in 0..3{match(i){case 0{continue} case 2{break} case _{n=42}}}\nreturn n', run=True)
 
     # 跨越各自原有步數預算。只產碼，避免要求 cc 編譯百萬行的單一函式。
     verify('if(true){\nvar n:int=0\n' + 'n=1\n' * 250001 + 'return n+41}\nreturn 1', tokens=False)

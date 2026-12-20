@@ -69,51 +69,81 @@ typedef struct {
     DiagnosticSite site;
     Names entry, joined;
     int64_t *labels, value;
-    size_t count, index;
+    size_t count, capacity, low, high, middle;
+    int resume, boolean, reachable;
 } PatternFrame;
 
+static void insert_pattern(PatternFrame *p) {
+    if(p->count==p->capacity) {
+        if(p->capacity>SIZE_MAX/2/sizeof *p->labels) error("模式表過大");
+        size_t capacity=p->capacity ? p->capacity*2 : 16;
+        int64_t *more=realloc(p->labels,capacity*sizeof *more);
+        if(!more) error("記憶體不足");
+        p->labels=more;
+        p->capacity=capacity;
+    }
+    if(p->low<p->count)
+        memmove(p->labels+p->low+1,p->labels+p->low,(p->count-p->low)*sizeof *p->labels);
+    p->labels[p->low]=p->value;
+    ++p->count;
+}
+
 static int pattern_action(PatternFrame *p,const char *key) {
-    if(!strcmp(key,"subject")) {
+    if(!strcmp(key,"resume")) return p->resume;
+    if(!strcmp(key,"begin")) {
         statement_site();
         p->site=diagnostic; p->site.role=VALUE_EFFECT;
         expect("match"); expect("(");
         fputs("{\n",out);
-        int boolean=at("true") || at("false") || bool_name(peek_word());
-        if(boolean) { boolean_expression(); fputs("int64_t subject=done || part;\n",out); }
-        else { native_sum(0); fputs("int64_t subject=operand_0;\n",out); }
+    } else if(!strcmp(key,"bool_name")) return bool_name(peek_word());
+    else if(!strcmp(key,"boolean")) {
+        p->boolean=1;
+        boolean_expression(); fputs("int64_t subject=done || part;\n",out);
+    } else if(!strcmp(key,"number")) {
+        native_sum(0); fputs("int64_t subject=operand_0;\n",out);
+    } else if(!strcmp(key,"open")) {
         expect(")"); expect("{");
-        p->entry=copy_pending();
-        return boolean;
-    }
-    if(!strcmp(key,"case")) {
+    } else if(!strcmp(key,"is_bool")) return p->boolean;
+    else if(!strcmp(key,"has_labels")) return p->count!=0;
+    else if(!strcmp(key,"pair")) return p->count==2;
+    else if(!strcmp(key,"reachable")) return p->reachable;
+    else if(!strcmp(key,"case")) {
         if(!take("case")) return 0;
         diagnostic=p->site;
+        p->low=0; p->high=p->count;
         return 1;
-    }
-    if(!strcmp(key,"wildcard")) {
-        if(p->count) fputs("else ",out);
-        p->index=0;
-        return take("_");
-    }
-    if(!strcmp(key,"integer")) p->value=case_integer(0);
+    } else if(!strcmp(key,"else")) fputs("else ",out);
+    else if(!strcmp(key,"wildcard")) return take("_");
+    else if(!strcmp(key,"integer")) p->value=case_integer(0);
     else if(!strcmp(key,"true")) { expect("true"); p->value=1; }
     else if(!strcmp(key,"false")) { expect("false"); p->value=0; }
-    else if(!strcmp(key,"next")) return p->index<p->count;
-    else if(!strcmp(key,"same")) return p->labels[p->index++]==p->value;
+    else if(!strcmp(key,"search")) return p->low<p->high;
+    else if(!strcmp(key,"compare")) {
+        p->middle=p->low+(p->high-p->low)/2;
+        int64_t item=p->labels[p->middle];
+        return (p->value>item)-(p->value<item);
+    } else if(!strcmp(key,"lower")) p->high=p->middle;
+    else if(!strcmp(key,"upper")) p->low=p->middle+1;
     else if(!strcmp(key,"label")) {
-        int64_t *more=realloc(p->labels,(p->count+1)*sizeof *more);
-        if(!more) error("記憶體不足");
-        p->labels=more; p->labels[p->count++]=p->value;
+        insert_pattern(p);
         if(p->value==INT64_MIN) fputs("if(subject==INT64_MIN)",out);
         else fprintf(out,"if(subject==INT64_C(%" PRId64 "))",p->value);
-    } else if(!strcmp(key,"body")) {
+    } else if(!strcmp(key,"snapshot")) p->entry=copy_pending();
+    else if(!strcmp(key,"body")) {
         if(!at("{")) value_failure("{");
         fputs("{\n",out);
         return flow_block();
-    } else if(!strcmp(key,"join")) join_pending(&p->joined,&uninitialized,0,0);
-    else if(!strcmp(key,"restore")) {
+    } else if(!strcmp(key,"join")) {
+        p->reachable=1;
+        join_pending(&p->joined,&uninitialized,0,0);
+    } else if(!strcmp(key,"restore")) {
         fputs("}\n",out);
-        restore_pending(p->entry); p->entry=copy_pending();
+        restore_pending(p->entry);
+        p->entry=(Names){0};
+    } else if(!strcmp(key,"complete")) {
+        /* 已窮盡才用所有續行臂的聯集取代入口；否則未命中的路徑保留整份入口。 */
+        restore_pending(p->joined);
+        p->joined=(Names){0};
     } else abort();
     return 0;
 }
@@ -128,24 +158,36 @@ static int64_t pattern_host(void *context,const char *op,const char *key) {
 }
 static int parse_patterns(PatternFrame *p) {
     SeedMachine machine={.context=p,.host=pattern_host};
-    return (int)voiles_patterns_entry(&machine);
+    return (int)run_source_unit(voiles_patterns_entry,machine,&p->resume,3);
 }
 #else
 static int parse_patterns(PatternFrame *p) {
-    int boolean=pattern_action(p,"subject"), wildcard=0, reachable=0;
+    pattern_action(p,"begin");
+    int boolean=at("true") || at("false") || bool_name(peek_word());
+    pattern_action(p,boolean?"boolean":"number");
+    pattern_action(p,"open");
+    int wildcard=0;
     while(pattern_action(p,"case")) {
         if(wildcard) return -1;
+        if(p->count) pattern_action(p,"else");
         wildcard=pattern_action(p,"wildcard");
         if(!wildcard) {
             pattern_action(p,!boolean?"integer":at("true")?"true":"false");
-            while(pattern_action(p,"next")) if(pattern_action(p,"same")) return -2;
+            while(pattern_action(p,"search")) {
+                int order=pattern_action(p,"compare");
+                if(!order) return -2;
+                pattern_action(p,order<0?"lower":"upper");
+            }
             pattern_action(p,"label");
         }
-        if(!pattern_action(p,"body")) { reachable=1; pattern_action(p,"join"); }
+        pattern_action(p,"snapshot");
+        if(!pattern_action(p,"body")) pattern_action(p,"join");
         pattern_action(p,"restore");
     }
     if(!p->count && !wildcard) return -3;
-    return wildcard || (boolean && p->count==2) ? (reachable?1:2) : 0;
+    if(!wildcard && !(boolean && p->count==2)) return 0;
+    pattern_action(p,"complete");
+    return p->reachable?1:2;
 }
 #endif
 
@@ -155,8 +197,7 @@ static int native_match(void) {
     if(result==-1) error("萬用模式必須是最後一臂");
     if(result==-2) value_failure("重複模式");
     if(result==-3) error("缺少模式");
-    expect("}"); free(frame.labels); free(frame.entry.items);
-    merge_pending(frame.joined,0,result!=0);
+    expect("}"); free(frame.labels); free(frame.joined.items);
     if(result==2) fputs("__builtin_unreachable();\n",out);
     fputs("}\n",out);
     return result==2;

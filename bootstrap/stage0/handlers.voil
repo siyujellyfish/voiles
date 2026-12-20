@@ -8,15 +8,21 @@ fn select_handler()->int{
 
 fn main()->int{
     var status:int = host.handler_action("enter")
+    status = status + host.handler_action("snapshot")
     const normal:int = host.handler_action("body")
-    status = status + host.handler_action("restore")
+    if(normal == 0){status = status + host.handler_action("keep_normal")}
+    else{status = status + host.handler_action("discard_normal")}
+    status = status + host.handler_action("outer")
     status = status + host.handler_action("except")
     if(select_handler() < 0){return -1}
     if(host.at("as") != 0){
         if(host.handler_action("bind") == 0){return -2}
     }
     const caught:int = host.handler_action("catch")
-    status = status + host.handler_action("merge")
+    # 只有兩條路徑都能續行時才需要取聯集。
+    if(caught != 0){status = status + host.handler_action("use_normal")}
+    else if(normal == 0){status = status + host.handler_action("merge")}
+    status = status + host.handler_action("leave")
     if(normal != 0 and caught != 0){return status + 1}
     return status
 }

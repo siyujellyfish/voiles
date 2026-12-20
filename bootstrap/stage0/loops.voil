@@ -8,19 +8,24 @@ fn header()->int{
     }
     const test:int = host.loop_action("condition")
     if(test > 1){return -3}
-    if(test == 1){return host.loop_action("optional")}
+    if(test >= 0){return host.loop_action("optional")}
     return host.loop_action("boolean")
 }
 
 fn main()->int{
-    if(host.loop_action("depth") >= 191){return -1}
-    const status:int = header()
-    if(status != 0){return status}
-    const exits:int = host.loop_action("body")
-    if(exits == 0 or host.loop_action("continues") != 0){
+    if(host.loop_action("scan") != 0){
         while(host.loop_action("next") != 0){
             if(host.loop_action("visible") != 0){return -4}
         }
+        return 0
     }
-    return 0
+    if(host.loop_action("depth") >= 191){return -1}
+    var status:int = header()
+    if(status != 0){return status}
+    status = status + host.loop_action("enter")
+    const exits:int = host.loop_action("body")
+    status = status + host.loop_action("leave")
+    # 只在可能進入下一輪時查詢失效借用，從第一筆新增紀錄開始。
+    if(exits == 0 or host.loop_action("continues") != 0){return 1}
+    return status
 }
