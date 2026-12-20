@@ -47,20 +47,25 @@ fn transfer()->int{
 fn main()->int{
     const phase:int = host.call_kind("phase")
     var status:int = 0
-    if(phase == 0){
+    if(phase == 1){
         while(host.call_step("next") != 0){
             if(host.call_kind("first") == 0){status = status + host.expect(",")}
             status = status + host.call_step("resolve")
             status = status + evaluate()
         }
-    }else if(phase == 1){
-        if(host.call_kind("scalar") != 0 and host.at(",") != 0){status = status + host.expect(",")}
-        status = status + host.expect(")")
-        status = status + host.call_step("invoke")
     }else if(phase == 2){
         while(host.call_step("next") != 0){
             status = status + transfer()
         }
+    }else{
+        # 先按來源順序完成全部引數的求值與借用檢查，再依形參順序移交。
+        status = host.call_step("begin")
+        status = status + host.call_step("evaluate_all")
+        if(host.call_kind("scalar") != 0 and host.at(",") != 0){status = status + host.expect(",")}
+        status = status + host.expect(")")
+        status = status + host.call_step("invoke")
+        status = status + host.call_step("transfer_all")
+        status = status + host.call_step("end")
     }
     return status
 }

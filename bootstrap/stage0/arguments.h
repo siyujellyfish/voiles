@@ -579,6 +579,7 @@ static int64_t argument_fact(void *context,const char *op,const char *key) {
         q->slot=first_name_index(&order->signature->names,q->label);
         return q->slot!=SIZE_MAX;
     }
+    if(!strcmp(key,"in_range")) return q->slot<order->signature->names.count;
     if(!strcmp(key,"after_named")) return order->named;
     if(q->slot>=order->signature->names.count) abort();
     if(!strcmp(key,"given")) return order->given[q->slot];
@@ -640,8 +641,8 @@ typedef struct {
     ArgumentOrder order;
     Names borrowed;
     size_t index, slot, limit;
-    int phase;
 #ifdef VOILES_CALL_ARGUMENTS
+    int phase;
     const char *text_start;
     size_t text_owner;
 #endif
@@ -748,8 +749,18 @@ static int call_step(CallArguments *f,const char *key) {
 #ifdef VOILES_CALL_ARGUMENTS
 #include "indexed_unit.h"
 extern int64_t voiles_call_arguments_entry(SeedMachine *);
+static void call_arguments_phase(CallArguments *f,int phase);
 static int64_t call_arguments_host(void *context,const char *op,const char *key) {
     CallArguments *f=context;
+    if(!strcmp(op,"call_step") && !f->phase) {
+        if(!strcmp(key,"begin")) fputs("({\n",out);
+        else if(!strcmp(key,"evaluate_all")) call_arguments_phase(f,1);
+        else if(!strcmp(key,"invoke")) return call_step(f,key);
+        else if(!strcmp(key,"transfer_all")) call_arguments_phase(f,2);
+        else if(!strcmp(key,"end")) fputs("); })",out);
+        else abort();
+        return 0;
+    }
     if(!strcmp(op,"expect")) { expect(key); return 0; }
     if(!strcmp(op,"at")) return at(key);
     if(!strcmp(op,"call_step")) return call_step(f,key);
@@ -771,12 +782,12 @@ static int64_t call_arguments_host(void *context,const char *op,const char *key)
 }
 /* 跨段保留同一呼叫的 given、借用表、來源游標與形參位置。 */
 static void call_arguments_phase(CallArguments *f,int phase) {
+    if(f->phase || f->index) abort();
     f->phase=phase;
     SeedMachine machine={.context=f,.host=call_arguments_host};
-    if(phase==1) {
-        if(voiles_call_arguments_entry(&machine)) abort();
-    } else if(run_indexed_unit(voiles_call_arguments_entry,machine,&f->index,&f->limit,
-                               f->order.signature->names.count,2048)) abort();
+    if(run_indexed_unit(voiles_call_arguments_entry,machine,&f->index,&f->limit,
+                        f->order.signature->names.count,2048)) abort();
+    f->phase=0;
 }
 #endif
 
@@ -785,12 +796,11 @@ static void multi_call(SeedSignature *sig) {
     CallArguments frame={.order={.signature=sig,.given=calloc(sig->names.count,1)},
                          .limit=sig->names.count};
     if(sig->names.count && !frame.order.given) error("記憶體不足");
-    fputs("({\n",out);
 #ifdef VOILES_CALL_ARGUMENTS
-    call_arguments_phase(&frame,0);
-    call_arguments_phase(&frame,1);
-    call_arguments_phase(&frame,2);
+    SeedMachine machine={.context=&frame,.host=call_arguments_host};
+    if(voiles_call_arguments_entry(&machine)) abort();
 #else
+    fputs("({\n",out);
     while(call_step(&frame,"next")) {
         if(frame.index>1) expect(",");
         call_step(&frame,"resolve");
@@ -806,8 +816,8 @@ static void multi_call(SeedSignature *sig) {
         call_step(&frame,optional_signature_mask(type)?"move_optional":collection_type_kind(type)?"move_collection":
                   is(type,"str")?"move_text":"copy");
     }
-#endif
     fputs("); })",out);
+#endif
     free(frame.order.given); free(frame.borrowed.items);
     --call_depth;
 }

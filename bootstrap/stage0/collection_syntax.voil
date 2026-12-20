@@ -3,9 +3,10 @@ import host
 fn key_type()->int{
     if(host.collection_take("dict") != 0){
         var status:int = host.expect("{")
-        if(host.collection_take("str") != 0){return 1}
-        if(host.collection_take("int") != 0){return 2}
-        return 3 + status + host.expect("bool")
+        if(host.collection_take("str") != 0){return host.collection_step("key_str")}
+        if(host.collection_take("int") != 0){return host.collection_step("key_int")}
+        status = status + host.expect("bool")
+        return status + host.collection_step("key_bool")
     }
     const start:int = host.expect("list")
     return start + host.expect("[")
@@ -36,7 +37,30 @@ fn declaration()->int{
     }else{
         status = status + host.expect("}")
     }
-    return key + status
+    if(host.collection_step("classify") == 0){return -2}
+    return status + host.collection_step("nodes")
+}
+
+# 結構清單保留預讀結果。其餘型別從冒號後重讀，以保留精確的錯誤位置。
+fn binding()->int{
+    var status:int = 0
+    if(host.collection_take("var") != 0){
+        status = host.collection_step("mutable")
+    }else{status = host.expect("const")}
+    if(host.collection_step("binding") == 0){return -7}
+    status = status + host.expect(":")
+    const found:int = host.collection_step("probe")
+    if(found == 0 and host.collection_step("public") != 0){
+        if(host.collection_take("list") != 0 and host.collection_take("[") != 0){
+            if(host.collection_step("identifier") != 0){return -8}
+        }
+    }
+    if(host.collection_step("record") == 0){
+        status = status + host.collection_step("rewind_type")
+        const result:int = declaration()
+        if(result != 0){return result}
+    }
+    return status + host.expect("=") + host.collection_step("begin")
 }
 
 # 只有讀完元素和逗號才可續讀。重入時必須讀元素，不能接受尾隨逗號。
@@ -68,7 +92,6 @@ fn elements()->int{
 }
 
 fn initialize()->int{
-    if(host.collection_step("resume") != 0){return elements()}
     if(host.collection_step("dictionary") != 0){
         if(host.collection_take("{") != 0){return elements()}
     }else if(host.collection_take("[") != 0){
@@ -78,7 +101,7 @@ fn initialize()->int{
         }
         return elements()
     }
-    if(host.collection_step("bytes") != 0){return host.collection_step("read")}
+    if(host.collection_step("integer_list") != 0 and host.collection_step("bytes") != 0){return host.collection_step("read")}
     if(host.collection_step("call") != 0){return host.collection_step("invoke")}
     return host.collection_step("move")
 }
@@ -110,8 +133,19 @@ fn method()->int{
     return status
 }
 
-fn main()->int{
-    if(host.collection_step("type") != 0){return declaration()}
-    if(host.collection_step("method") != 0){return method()}
+fn initializer()->int{
+    if(host.collection_step("resume") != 0){return elements()}
+    const result:int = binding()
+    if(result != 0){return result}
     return initialize()
+}
+
+fn main()->int{
+    if(host.collection_step("method") != 0){return method()}
+    const result:int = initializer()
+    # 續讀或失敗均不得登記局部槽位。完成整個右值才可讀取這個名稱。
+    if(result != 0){return result}
+    const status:int = host.collection_step("register")
+    if(host.collection_step("is_mutable") != 0){return status + host.collection_step("register_var")}
+    return status
 }

@@ -83,3 +83,14 @@ with TemporaryDirectory() as directory:
     for sign in ('+', '-'):
         verify('var a:list[int]=[]\na.append(1) ' + sign + ' 2\nreturn 42',
                public=True, valid=False, reason='此語句需要完整的容器方法呼叫')
+
+    # 同名錯誤先於右側型別，未知結構清單回到宣告起點。跨段後只能提交一次。
+    for body, reason in [
+        ('var x:list[Unknown]=[]', ':2:1: 靜態錯誤: 容器需要具型別常值或有效的整筆移動來源'),
+        ('var x:list[bool]=[true]\nvar x:list[Missing]=[]', ':3:6: 重複容器名稱'),
+        ('var x:dict{int,Optional[int]}={}', ':2:24: Optional 容器型別尚未移植'),
+        ('var x:list[int]=[' + '0,' * 2048 + '1]\nconst x:list[int]=[]', ':3:8: 重複容器名稱'),
+    ]:
+        verify(body + '\nreturn 42', public=True, valid=False, reason=reason)
+    verify('var x:list[int]=[' + '0,' * 2048 + '1]\nx.append(42)\nreturn x.pop()',
+           public=True, execute=True)

@@ -31,12 +31,14 @@ cases = [
     ('var x:int\nif(true){x=42}\nreturn x', False),
     ('var x:int\nif(true){return 42}\nreturn x', False),
 ]
-def verify(path, body, valid, mode='check'):
+def verify(path, body, valid, mode='check', *, error=None):
     results = []
     for compiler in sys.argv[1:]:
         run = subprocess.run([compiler, mode, path], capture_output=True, encoding='utf-8', timeout=10)
         if run.returncode != int(not valid) or run.stdout or bool(run.stderr) == valid:
             raise AssertionError((body, run))
+        if error is not None and run.stderr != f'{path}:{error}\n':
+            raise AssertionError((body, run.stderr, error))
         results.append(run.stderr)
     if len(set(results)) != 1:
         raise AssertionError((body, results))
@@ -97,3 +99,23 @@ with tempfile.TemporaryDirectory() as directory:
     ]:
         path.write_text(declarations + '\nfn main()->int{\nreturn 42\n}\n', encoding='utf-8')
         verify(path, declarations, valid, 'check-single')
+
+    # 全域待初始化、參照型別及區域預讀須在相同來源位置拒絕。
+    for newline in ('\r', '\n', '\r\n'):
+        for text, reason in [
+            ('var a:int\nfn main()->int{\na=42\nreturn a\n}', None),
+            ('const g:bool=true\nvar a:bool=g\nfn main()->int{return 42}', None),
+            ('var a:bool #註解\nconst b:bool=a\nfn main()->int{return 42}',
+             '2:14: 靜態錯誤: 找不到已宣告且可讀取的具名變數'),
+            ('var a:int=42\nconst b:bool=a\nfn main()->int{return 42}',
+             '2:14: 靜態錯誤: 宣告初值與標註型別不一致'),
+            ('var a:int=42 """註解""" const b:int=a\nfn main()->int{return 42}',
+             '1:27: 語法錯誤: 頂層宣告必須以換行分隔'),
+            ('fn main()->int{\nconst x:int \t # end\nreturn 42\n}',
+             '2:15: 語法錯誤: const 宣告時必須立即初始化'),
+            ('fn main()->int{\nconst x  =42\nreturn x\n}',
+             '2:10: 語法錯誤: 一般變數宣告必須標註型別'),
+            ('fn main()->int{return 42}\nvar main:int=1', '2:9: 重複頂層名稱'),
+        ]:
+            path.write_text(text.replace('\n', newline), encoding='utf-8')
+            verify(path, text, reason is None, 'check-single', error=reason)

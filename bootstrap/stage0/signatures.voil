@@ -9,9 +9,10 @@ fn argument_label()->int{
 
 fn argument_order()->int{
     const labeled:int = argument_label()
-    if(labeled != 0){
-        if(host.signature_fact("resolve") == 0){return 1}
-    }else if(host.signature_fact("after_named") != 0){return 2}
+    if(labeled != 0 and host.signature_fact("resolve") == 0){return 1}
+    # 未具名的位置也須先核對範圍，失敗時不可讀寫已給定表。
+    if(host.signature_fact("in_range") == 0){return 1}
+    if(labeled == 0 and host.signature_fact("after_named") != 0){return 2}
     if(host.signature_fact("given") != 0){return 3}
     if(labeled != 0){return host.signature_fact("accept_named")}
     return host.signature_fact("accept")

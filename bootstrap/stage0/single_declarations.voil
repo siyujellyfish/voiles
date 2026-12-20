@@ -3,28 +3,46 @@ import host
 fn initial()->int{
     if(host.decl_take("true") != 0 or host.decl_take("false") != 0){return 2}
     if(host.single_decl("number") != 0){return 1}
-    return host.single_decl("reference")
+    if(host.single_decl("reference") == 0 or host.single_decl("uninitialized") != 0){return 0}
+    if(host.single_decl("boolean") != 0){return 2}
+    return 1
 }
 
 fn main()->int{
+    const local:int = host.single_decl("local")
     const mutable:int = host.decl_take("var")
     if(mutable == 0 and host.decl_take("const") == 0){return -1}
-    if(host.single_decl("name") == 0){return -2}
-    if(host.decl_take(":") == 0){return -3}
+    var status:int = host.single_decl("name")
+    if(local == 0){
+        if(host.single_decl("declared") != 0 or host.single_decl("function") != 0){return -2}
+    }
+    if(host.decl_take(":") == 0){
+        if(local != 0){return -8}
+        return -3
+    }
     var kind:int = 1
     if(host.decl_take("bool") != 0){
         kind = 2
     }else if(host.decl_take("int") == 0){return -4}
-    if(host.single_decl("local") != 0){
-        if(mutable == 0 and host.at("=") == 0){return -5}
-        return 0
+    # 區域宣告只預讀，實際登記由區域語句處理。
+    if(local != 0){
+        if(mutable == 0 and host.at("=") == 0){return host.single_decl("horizontal") - 5}
+        return status
     }
-    if(host.single_decl("initialize") == 0){
+    # 無初值的 var 應從型別結尾檢查換行。所有檢查通過後才登記名稱。
+    const initialized:int = host.single_decl("initialize")
+    if(initialized == 0){
         if(mutable == 0){return -5}
-        return host.single_decl("pending") + kind + 2
+        status = status + host.single_decl("after_type")
+    }else{
+        const actual:int = initial()
+        if(actual == 0){return -6}
+        if(actual != kind){return -7}
     }
-    const actual:int = initial()
-    if(actual == 0){return -6}
-    if(actual != kind){return -7}
-    return kind + 2 * mutable
+    if(host.single_decl("newline") == 0 and host.single_decl("end") == 0){return -9}
+    status = status + host.single_decl("register")
+    if(initialized == 0){status = status + host.single_decl("pending")}
+    if(mutable != 0){status = status + host.single_decl("register_var")}
+    if(kind == 2){status = status + host.single_decl("register_bool")}
+    return status
 }
