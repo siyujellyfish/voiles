@@ -108,6 +108,35 @@ fn ready()->bool{return self.ok}
             code, out, err = invoke(binary, 'emit-c', path)
             if code != 1 or out or detail not in err:
                 raise AssertionError((source, err))
+
+    # 尾端與提前返回都必須完整讀完 none 或呼叫，不得接受後接的純量算式。
+    sink = 'fn drop(a:int,b:int)->none{return none}\n'
+    for nested in (False, True):
+        def effect(value):
+            body = 'return ' + value
+            if nested:
+                body = 'if(true){' + body + '}\nreturn none'
+            return main('relay()\nreturn 42', sink + 'fn relay()->none{' + body + '}')
+        for value in ('none', 'drop(b=2,a=40)', 'drop(40,2)'):
+            verify(effect(value))
+        for value in ('42', 'true', 'unknown()'):
+            verify_diagnostics(effect(value),
+                               ':2:27: 靜態錯誤: 回傳型別不符' if nested else ':2:18: 靜態錯誤: 回傳型別不符',
+                               '需要 none 返回值')
+        for value in ('none + 1', 'drop(1,2) + 1'):
+            verify(effect(value), None, 'none 返回後需要結束區塊')
+        verify(effect('drop(a=1,a=2)'), None, '重複具名引數')
+
+    # 相同的 Optional 證明只有在 int 返回時才可走直接取值路徑。
+    def pick(kind, alternative):
+        return f'fn pick(x:Optional[int])->{kind}{{if(x!=none){{return x}}\nreturn {alternative}}}'
+    verify(main('return pick(42)', pick('int', '0')))
+    verify(main('var x:Optional[int]=pick(42)\nif(x!=none){return x}\nreturn 0',
+                pick('Optional[int]', 'none')))
+    verify_diagnostics(main('return 42', pick('none', 'none')), '回傳型別不符', '需要 none 返回值')
+    for kind, fallback in [('bool', 'false'), ('str', '"text"')]:
+        verify(main('return 42', pick(kind, fallback)), None, '種子迴圈不支援此陳述')
+
     verify_diagnostics(main(call, counter.replace('self.ok = true', 'self.ok = k')),
                         ':4:1: 靜態錯誤: 方法簽章重複，或方法本體的型別與簽章不符', '方法引數型別不符')
     verify(main(call, counter.replace('var n:int', 'const n:int')), None, '不可修改常數欄位')

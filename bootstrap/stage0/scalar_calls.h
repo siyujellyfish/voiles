@@ -5,13 +5,14 @@ extern int64_t voiles_scalar_calls_entry(SeedMachine *);
    into those tables, until the outer argument has finished evaluating. */
 typedef struct {
     Span target, arg, type;
-    int boolean, awaited, qualified, reads_text;
+    int boolean, awaited, qualified, reads_text, effect;
     size_t index, slot;
     const char *saved;
     SeedSignature *signature;
 } ScalarCall;
 
 static int invoke_fact(ScalarCall *f,const char *key) {
+    if(!strcmp(key,"effect")) return f->effect;
     if(!strcmp(key,"rust")) return rust;
     if(!strcmp(key,"host")) return host_imported;
     if(!strcmp(key,"boolean")) return f->boolean;

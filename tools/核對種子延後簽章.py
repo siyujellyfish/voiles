@@ -121,6 +121,10 @@ with tempfile.TemporaryDirectory() as directory:
         ('fn f()->list[int]{var x:list[int]=[42]\nreturn x.move()}', 'var xs:list[int]=f()\nreturn xs.pop()'),
         ('fn f(a:dict{str,int})->int{with a["x"] as n {return n}}',
          'var d:dict{str,int}={"x":42}\nreturn f(d.move())'),
+        ('fn f(a:int,b:int)->none{return none}\nfn relay()->none{return f(b=2,a=40)}',
+         'relay()\nreturn 42'),
+        ('fn f(a:int,b:int)->none{return none}\nfn relay()->none{if(true){return f(40,2)}\nreturn none}',
+         'relay()\nreturn 42'),
         ('fn f(a:int)->none{return none}', 'f(1)\nreturn 42'),
         ('fn f(a:int)->str{return "*"}', 'return 42'),
     ]:

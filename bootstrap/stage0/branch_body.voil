@@ -21,8 +21,17 @@ fn conditional()->int{
     return status + host.branch_body_step("branches")
 }
 
+# 整數返回的縮限捷徑不得略過其他回傳型別的檢查。
+fn integer_result()->int{
+    if(host.branch_body_fact("record") != 0 or host.branch_body_fact("none") != 0){return 0}
+    if(host.branch_body_fact("bool") != 0 or host.branch_body_fact("decimal") != 0){return 0}
+    if(host.branch_body_fact("text") != 0 or host.branch_body_fact("collection") != 0){return 0}
+    if(host.branch_body_fact("optional") != 0){return 0}
+    return 1
+}
+
 fn narrowed()->int{
-    if(host.branch_body_fact("proof") == 0 or host.branch_body_fact("integer") == 0 or host.at("return") == 0){return 0}
+    if(host.branch_body_fact("proof") == 0 or integer_result() == 0 or host.at("return") == 0){return 0}
     var status:int = host.branch_body_step("save") + host.expect("return")
     if(host.branch_body_step("matches") != 0){
         if(host.branch_body_fact("type") == 1 and host.at("}") != 0){

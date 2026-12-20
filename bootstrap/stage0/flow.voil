@@ -5,6 +5,18 @@ fn collection_value()->int{
     return host.flow_action("move")
 }
 
+# 函式尾端與提前返回共用相同的 none 語法和錯誤順序。
+fn none_value()->int{
+    var status:int = 0
+    if(host.scan_take("none") != 0){
+        status = host.emit("0")
+    }else if(host.flow_fact("none_call") != 0){
+        status = host.flow_action("none_call")
+    }else{return host.flow_action("require_none")}
+    if(host.at("}") == 0){return host.flow_action("end_none")}
+    return status
+}
+
 # 函式尾端的具名結果由外層補上 return。區塊中的提前返回直接寫出。
 fn result_value()->int{
     var status:int = 0
@@ -16,7 +28,7 @@ fn result_value()->int{
         return status
     }
     if(host.flow_fact("none") != 0){
-        return host.emit("int64_t result=") + host.flow_action("none") + host.emit(";\n")
+        return host.emit("int64_t result=") + none_value() + host.emit(";\n")
     }
     if(host.flow_fact("optional") != 0){
         status = host.emit("Node *result=({\n") + host.flow_action("optional")
@@ -56,7 +68,7 @@ fn scalar(result:int)->int{
 fn term()->int{
     if(host.flow_fact("result") != 0){return result_value()}
     var status:int = 0
-    if(host.flow_fact("condition") != 0){
+    if(host.flow_fact("condition") != 0 and (host.flow_fact("left") != 0 or host.flow_fact("right") != 0)){
         if(host.at("none") != 0 or host.at("true") != 0 or host.at("false") != 0 or host.at("\"") != 0){
             status = host.flow_action("reject")
         }
@@ -69,7 +81,7 @@ fn returned()->int{
         return host.flow_action("return") + host.flow_action("record") + 1
     }
     if(host.flow_fact("none") != 0){
-        return host.flow_action("return") + host.emit("return ") + host.flow_action("none") + host.emit(";\n") + 1
+        return host.flow_action("return") + host.emit("return ") + none_value() + host.emit(";\n") + 1
     }
     if(host.flow_fact("optional") != 0){
         return host.flow_action("return") + host.emit("{\n") + host.flow_action("optional") + host.emit("return move_node(&candidate); }\n") + 1

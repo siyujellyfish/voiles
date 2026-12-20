@@ -28,7 +28,9 @@ static int flow_action(Span *proof,const char *key) {
 #ifdef VOILES_FLOW
     if(!strcmp(key,"return")) { return_site=last_emitted_site; expect("return"); }
     else if(!strcmp(key,"record")) { term("result"); end_return(); }
-    else if(!strcmp(key,"none")) none_value();
+    else if(!strcmp(key,"none_call")) emit_none_call();
+    else if(!strcmp(key,"require_none")) value_failure("需要 none 返回值");
+    else if(!strcmp(key,"end_none")) error("none 返回後需要結束區塊");
     else if(!strcmp(key,"optional")) optional_value(optional_result,OPTIONAL_RETURN);
     else if(!strcmp(key,"call")) collection_call(collection_result);
     else if(!strcmp(key,"move")) node_move(name(),collection_result);
@@ -67,6 +69,7 @@ static int64_t flow_host(void *context,const char *op,const char *key) {
     if(!strcmp(op,"emit")) { fputs(key,out); return 0; }
     if(!strcmp(op,"expect")) { expect(key); return 0; }
     if(!strcmp(op,"at")) return at(key);
+    if(!strcmp(op,"scan_take")) return take(key);
     if(!strcmp(op,"flow_action")) {
         if(!strcmp(key,"clear")) f->proof=(Span){0};
         else if(!strcmp(key,"slot")) fputs(f->slot,out);
@@ -89,7 +92,9 @@ static int64_t flow_host(void *context,const char *op,const char *key) {
     if(strcmp(op,"flow_fact")) abort();
     if(!strcmp(key,"term")) return f->slot!=NULL;
     if(!strcmp(key,"result")) return !strcmp(f->slot,"result");
-    if(!strcmp(key,"condition")) return condition_site && (!strcmp(f->slot,"left") || !strcmp(f->slot,"right"));
+    if(!strcmp(key,"condition")) return condition_site!=NULL;
+    if(!strcmp(key,"left") || !strcmp(key,"right")) return !strcmp(f->slot,key);
+    if(!strcmp(key,"none_call")) return at_none_call();
     if(!strcmp(key,"element")) return element!=0;
     if(!strcmp(key,"program")) return program_diagnostics;
     if(!strcmp(key,"single")) return single_source_io;
@@ -97,16 +102,9 @@ static int64_t flow_host(void *context,const char *op,const char *key) {
     if(!strcmp(key,"collection_call")) return at_collection_call();
     if(!strcmp(key,"proof")) return f->proof.n!=0;
     if(!strcmp(key,"loop")) return loop_depth!=0;
-    if(!strcmp(key,"record")) return returned_record!=NULL;
-    if(!strcmp(key,"none")) return none_result;
-    if(!strcmp(key,"optional")) return optional_result!=0;
-    if(!strcmp(key,"collection")) return collection_result!=0;
-    if(!strcmp(key,"bool")) return seed_returns_bool;
-    if(!strcmp(key,"decimal")) return decimal_result;
-    if(!strcmp(key,"text")) return text_result;
     if(!strcmp(key,"bool_binding")) return at_bool_binding();
     if(!strcmp(key,"statement")) return at_native_statement();
-    abort();
+    return result_fact(key);
 }
 static inline void term(const char *local) {
     check_slot(local);
