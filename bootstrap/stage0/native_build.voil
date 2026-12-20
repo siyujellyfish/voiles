@@ -1,0 +1,19 @@
+import host
+
+# 只有連結成功才可發布或執行。失敗時由宿主統一關閉檔案、清理建置目錄。
+fn link_program()->int{
+    if(host.driver_fact("pack") != 0){return host.driver_step("static")}
+    if(host.driver_fact("run") != 0){return host.driver_step("runnable")}
+    if(host.driver_fact("test") != 0){return host.driver_step("suite")}
+    return host.driver_step("ordinary")
+}
+
+fn main()->int{
+    if(host.driver_fact("extension") == 0){return host.driver_step("invalid")}
+    if(host.driver_step("prepare") != 0){return 1}
+    if(host.driver_step("generate") != 0){return 1}
+    if(link_program() != 0){return 1}
+    if(host.driver_fact("output") != 0){return host.driver_step("publish")}
+    if(host.driver_fact("test") != 0){return host.driver_step("test_entry")}
+    return host.driver_step("execute")
+}

@@ -309,6 +309,8 @@ for driver in voiles compiler; do
     test "$(cat "$work/actual")" = '|甲 乙--Ω4'
 done
 
+env -i PATH="$work/bin" PYTHONUTF8=1 "$(command -v python3)" "$root/tools/核對種子原生建置.py" "$work/seed/voiles" "$work/seed/compiler"
+
 # 移走小型解析器後，編譯器仍可直接產生 C、建置及靜態封裝。
 mv "$work/seed/voiles" "$work/standalone-parser"
 for mode in build pack; do
@@ -766,6 +768,18 @@ env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror -I"$src" \
     -Dvoiles_seed_entry=voiles_boolean_logic_entry -c "$work/logic.c" -o "$work/logic.o"
 env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror -I"$src" \
     -DVOILES_BOOLEAN_LOGIC "$work/logic-parser.c" "$src/stage.c" "$work/logic.o" -o "$work/logic-parser"
+# 只改 voil 的 run 連結模式。普通產物返回 0，不應像 run 一樣印出 0。
+sed 's/host.driver_step("runnable")/host.driver_step("ordinary")/' "$src/native_build.voil" > "$work/ordinary.voil"
+"$work/seed/compiler" emit-c "$work/ordinary.voil" > "$work/ordinary.c"
+env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror -I"$src" \
+    -Dvoiles_seed_entry=voiles_native_build_entry -c "$work/ordinary.c" -o "$work/ordinary.o"
+env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror -I"$src" \
+    -DVOILES_NATIVE_DRIVER "$work/logic-parser.c" "$src/stage.c" "$work/ordinary.o" -o "$work/seed/ordinary"
+printf 'fn main()->int{return 0}\n' > "$work/zero.voil"
+test "$(env -i PATH="$work/bin" "$cli" run "$work/zero.voil")" = 0
+env -i PATH="$work/bin" "$work/seed/ordinary" run "$work/zero.voil" > "$work/actual"
+test ! -s "$work/actual"
+
 # 後代的 emit-rust 走 compiler.voil，另將運算單元接回小型解析器驗證其 Rust 路徑。
 "$work/seed/compiler" emit-c "$src/operators.voil" > "$work/operators.c"
 env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror -I"$src" \
