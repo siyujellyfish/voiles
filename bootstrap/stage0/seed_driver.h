@@ -304,7 +304,25 @@ static void write_startup(int digits,int entry,int module) {
 #endif
 }
 
-typedef struct { int check, digits, entry, module; } Compilation;
+typedef struct {
+    int argc;
+    char **argv;
+    const char *input,*rows;
+    int check,single,diagnostics,emit_rust,digits;
+} SeedOptions;
+
+static void check_single_delimiters(void);
+static void load_rows(const char *path) {
+    char *rows=load(path);
+    read_tokens(rows);
+    free(rows);
+}
+static int open_output(const SeedOptions *options) {
+    rust=options->emit_rust;
+    out=tmpfile();
+    if(!out) { perror("tmpfile"); return 1; }
+    return 0;
+}
 
 static void finish_output(void) {
     if(fflush(out) || fseek(out,0,SEEK_SET)) error("無法完成種子輸出");
@@ -319,46 +337,65 @@ static void copy_body(void) {
 
 #ifdef VOILES_COMPILE_DRIVER
 #include "seed_runtime.h"
+typedef struct { const SeedOptions *options; int entry, module; } Compilation;
 extern int64_t voiles_compile_driver_entry(SeedMachine *);
 static int64_t driver_host(void *context,const char *op,const char *key) {
     Compilation *c=context;
     if(!strcmp(op,"at")) return at(key);
+    if(!strcmp(op,"scan_take")) return take(key);
     if(!strcmp(op,"driver_fact")) {
-        if(!strcmp(key,"check")) return c->check;
+        if(!strcmp(key,"compact")) return c->options->rows!=NULL;
+        if(!strcmp(key,"check")) return c->options->check;
         if(!strcmp(key,"single")) return single_source_io;
         if(!strcmp(key,"rust")) return rust;
-        if(!strcmp(key,"digits")) return c->digits;
+        if(!strcmp(key,"digits")) return c->options->digits;
         if(!strcmp(key,"module")) return c->module;
         if(!strcmp(key,"host")) return host_imported;
         abort();
     }
     if(strcmp(op,"driver_step")) abort();
     if(!strcmp(key,"import")) { c->entry=parse_imported_entry(); return c->entry; }
-    if(!strcmp(key,"shared_int")) read_shared_integers();
+    if(!strcmp(key,"output")) return open_output(c->options) ? -5 : 0;
+    if(!strcmp(key,"delimiters")) check_single_delimiters();
+    else if(!strcmp(key,"rows")) load_rows(c->options->rows);
+    else if(!strcmp(key,"rewind")) cursor=source;
+    else if(!strcmp(key,"shared_int")) read_shared_integers();
     else if(!strcmp(key,"shared_text")) read_shared_text();
     else if(!strcmp(key,"scan")) scan_scalar_signatures();
     else if(!strcmp(key,"parse")) parse_program();
     else if(!strcmp(key,"verify")) c->module=verify_program_calls();
     else if(!strcmp(key,"exports")) digit_exports();
     else if(!strcmp(key,"finish")) finish_output();
-    else if(!strcmp(key,"prelude")) write_prelude(c->digits);
+    else if(!strcmp(key,"prelude")) write_prelude(c->options->digits);
     else if(!strcmp(key,"records")) emit_record_types(stdout);
     else if(!strcmp(key,"prototypes")) write_prototypes();
     else if(!strcmp(key,"body")) copy_body();
-    else if(!strcmp(key,"startup")) write_startup(c->digits,c->entry,c->module);
+    else if(!strcmp(key,"startup")) write_startup(c->options->digits,c->entry,c->module);
     else abort();
     return 0;
 }
-static void compile_source(int check,int digits) {
-    Compilation frame={.check=check,.digits=digits};
+static int compile_source(const SeedOptions *options) {
+    Compilation frame={.options=options};
     SeedMachine machine={.context=&frame,.host=driver_host};
     int result=(int)voiles_compile_driver_entry(&machine);
     if(result==-1) { space(); error("語法錯誤: 首版頂層只接受 fn、const、var 宣告"); }
     if(result==-2) error("數字核心不可依賴 host");
     if(result==-3) error("需要可執行的一般入口");
+    if(result==-4) error("記號輸入限單一來源");
+    if(result==-5) return 1;
+    if(result) abort();
+    return 0;
 }
 #else
-static void compile_source(int check,int digits) {
+static int compile_source(const SeedOptions *options) {
+    int check=options->check,digits=options->digits;
+    if(single_source_io) check_single_delimiters();
+    if(options->rows) {
+        load_rows(options->rows);
+        if(take("import") && !at("host")) error("記號輸入限單一來源");
+        cursor=source;
+    }
+    if(open_output(options)) return 1;
     if(single_source_io && (at("import") || at("struct") || at("share") || at("async"))) {
         space(); error("語法錯誤: 首版頂層只接受 fn、const、var 宣告");
     }
@@ -376,7 +413,7 @@ static void compile_source(int check,int digits) {
     }
     if(check && (module || host_imported)) error("需要可執行的一般入口");
     finish_output();
-    if(check) return;
+    if(check) return 0;
     if(!rust) {
         write_prelude(digits);
         emit_record_types(stdout);
@@ -384,41 +421,75 @@ static void compile_source(int check,int digits) {
     }
     copy_body();
     if(!rust) write_startup(digits,entry,module);
+    return 0;
 }
 #endif
 
 enum SeedMode {
-    MODE_USAGE, MODE_VERSION, MODE_HELP, MODE_RUN, MODE_TEST, MODE_BUILD, MODE_PACK,
-    MODE_FILE, MODE_CHECK, MODE_SINGLE, MODE_C, MODE_RUST, MODE_DIGITS
+    MODE_USAGE, MODE_VERSION, MODE_HELP, MODE_RUN, MODE_TEST, MODE_BUILD, MODE_PACK, MODE_SOURCE
 };
 
 #ifdef VOILES_SEED_OPTIONS
 #include "seed_runtime.h"
 extern int64_t voiles_seed_options_entry(SeedMachine *);
-typedef struct { int argc; char **argv; } SeedOptions;
+
+/* 單元以具名動作選擇命令與來源，無須在兩種語言間同步列舉值。 */
+static int64_t option_step(SeedOptions *o,const char *key) {
+    if(!strcmp(key,"usage")) return MODE_USAGE;
+#ifdef VOILES_SEED_NATIVE_BUILD
+    if(!strcmp(key,"version")) return MODE_VERSION;
+    if(!strcmp(key,"help")) return MODE_HELP;
+    if(!strcmp(key,"test")) return MODE_TEST;
+    if(!strcmp(key,"run") && o->argc>=3) return MODE_RUN;
+    if(!strcmp(key,"build") && o->argc==5) return MODE_BUILD;
+    if(!strcmp(key,"pack") && o->argc==5) return MODE_PACK;
+#endif
+    if(!strcmp(key,"path") || !strcmp(key,"input")) {
+        int index=!strcmp(key,"path") ? 1 : 2;
+        if(index>=o->argc) abort();
+        o->input=o->argv[index];
+        return MODE_SOURCE;
+    }
+    if(!strcmp(key,"tokens") && o->argc==5) o->rows=o->argv[4];
+    else if(!strcmp(key,"check")) o->check=1;
+    else if(!strcmp(key,"single")) o->single=1;
+    else if(!strcmp(key,"diagnostics")) o->diagnostics=1;
+    else if(!strcmp(key,"rust")) o->emit_rust=1;
+    else if(!strcmp(key,"digits")) o->digits=1;
+    else abort();
+    return 0;
+}
 static int64_t options_host(void *context,const char *op,const char *key) {
     SeedOptions *o=context;
     if(!strcmp(op,"option_is")) return o->argc>1 && !strcmp(o->argv[1],key);
     if(!strcmp(op,"option_flag")) return o->argc>3 && !strcmp(o->argv[3],key);
+    if(!strcmp(op,"driver_step")) return option_step(o,key);
     if(strcmp(op,"option_fact")) abort();
     if(!strcmp(key,"count")) return o->argc;
     if(!strcmp(key,"path")) return o->argc>1 && o->argv[1][0]!='-';
-    if(!strcmp(key,"version")) {
-#ifdef VOILES_VERSION
-        return 1;
+    if(!strcmp(key,"program")) return getenv("VOILES_PROGRAM_DIAGNOSTICS")!=NULL;
+#ifdef VOILES_SEED_NATIVE_BUILD
+    if(!strcmp(key,"native")) return 1;
 #else
-        return 0;
+    if(!strcmp(key,"native")) return 0;
 #endif
-    }
+#ifdef VOILES_VERSION
+    if(!strcmp(key,"version")) return 1;
+#else
+    if(!strcmp(key,"version")) return 0;
+#endif
     abort();
 }
-static enum SeedMode seed_mode(int argc,char **argv) {
-    SeedOptions options={argc,argv};
-    SeedMachine machine={.context=&options,.host=options_host};
-    return (enum SeedMode)voiles_seed_options_entry(&machine);
+static enum SeedMode seed_mode(SeedOptions *options) {
+    SeedMachine machine={.context=options,.host=options_host};
+    int64_t mode=voiles_seed_options_entry(&machine);
+    if(mode<MODE_USAGE || mode>MODE_SOURCE) abort();
+    return (enum SeedMode)mode;
 }
 #else
-static enum SeedMode seed_mode(int argc,char **argv) {
+static enum SeedMode seed_mode(SeedOptions *o) {
+    int argc=o->argc;
+    char **argv=o->argv;
 #ifdef VOILES_SEED_NATIVE_BUILD
 #ifdef VOILES_VERSION
     if(argc==2 && !strcmp(argv[1],"--version")) return MODE_VERSION;
@@ -431,14 +502,21 @@ static enum SeedMode seed_mode(int argc,char **argv) {
         if(!strcmp(argv[1],"pack")) return MODE_PACK;
     }
 #endif
-    if(argc==2 && argv[1][0]!='-') return MODE_FILE;
-    if(argc==3 && !strcmp(argv[1],"check-single")) return MODE_SINGLE;
-    if(argc==3 && !strcmp(argv[1],"check")) return MODE_CHECK;
+    if(argc==2 && argv[1][0]!='-') {
+        o->input=argv[1];
+        o->check=1;
+        return MODE_SOURCE;
+    }
     if(argc!=3 && !(argc==5 && !strcmp(argv[3],"--tokens"))) return MODE_USAGE;
-    if(!strcmp(argv[1],"emit-c")) return MODE_C;
-    if(!strcmp(argv[1],"emit-rust")) return MODE_RUST;
-    if(!strcmp(argv[1],"emit-digits-c")) return MODE_DIGITS;
-    return MODE_USAGE;
+    o->input=argv[2];
+    if(argc==3 && !strcmp(argv[1],"check-single")) o->check=o->single=1;
+    else if(argc==3 && !strcmp(argv[1],"check")) o->check=o->diagnostics=1;
+    else if(!strcmp(argv[1],"emit-c")) o->diagnostics=getenv("VOILES_PROGRAM_DIAGNOSTICS")!=NULL;
+    else if(!strcmp(argv[1],"emit-rust")) o->emit_rust=1;
+    else if(!strcmp(argv[1],"emit-digits-c")) o->digits=1;
+    else return MODE_USAGE;
+    if(argc==5) o->rows=argv[4];
+    return MODE_SOURCE;
 }
 #endif
 
@@ -574,10 +652,9 @@ static void check_single_delimiters(void) {
 
 int main(int argc,char **argv) {
     public_cli=getenv("VOILES_PUBLIC_CLI")!=NULL;
-    enum SeedMode mode=seed_mode(argc,argv);
-    /* 一般程式的診斷與公開命令共用，保留原始種子產碼及運算子執行期位置。 */
-    program_diagnostics=public_cli || mode==MODE_CHECK ||
-        (mode==MODE_C && getenv("VOILES_PROGRAM_DIAGNOSTICS")!=NULL);
+    SeedOptions options={.argc=argc,.argv=argv};
+    enum SeedMode mode=seed_mode(&options);
+    program_diagnostics=public_cli || options.diagnostics;
 #ifdef VOILES_SEED_NATIVE_BUILD
 #ifdef VOILES_VERSION
     if(mode==MODE_VERSION) {
@@ -607,27 +684,19 @@ int main(int argc,char **argv) {
     if(mode==MODE_USAGE) {
         fputs("用法：voiles-seed emit-c|emit-rust 檔案.voil [--tokens 精簡記號檔]\n",stderr); return 2;
     }
-    single_source_io=mode==MODE_SINGLE;
-    int check=single_source_io || mode==MODE_FILE || mode==MODE_CHECK;
-    int digits=mode==MODE_DIGITS;
-    const char *input=mode==MODE_FILE ? argv[1] : argv[2];
-    if(check) {
+    if(mode!=MODE_SOURCE || !options.input) abort();
+    single_source_io=options.single;
+    const char *input=options.input;
+    if(options.check) {
         const char *ext=strrchr(input,'.');
         if(!ext || strcmp(ext,".voil")) { fputs("入口必須使用 .voil 副檔名\n",stderr); return 2; }
     }
     file=input; char *data=load(file); source=cursor=data;
-    if(single_source_io) check_single_delimiters();
-    if(argc==5) {
-        char *rows=load(argv[4]);
-        read_tokens(rows);
-        free(rows);
-        const char *saved=cursor;
-        if(take("import") && !at("host")) error("記號輸入限單一來源");
-        cursor=saved;
+    if(compile_source(&options)) {
+        free(tokens);
+        free(data);
+        return 1;
     }
-    rust=mode==MODE_RUST;
-    out=tmpfile(); if(!out) {perror("tmpfile");return 1;}
-    compile_source(check,digits);
     int failed=fflush(stdout)!=0;
     release_record_types();
     free(imported_symbols.items); free(imported_aliases.items);

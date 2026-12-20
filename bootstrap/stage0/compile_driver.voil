@@ -1,5 +1,17 @@
 import host
 
+# 先檢查裸檔與精簡記號，再開啟產碼暫存。成功的 import 探測必須復原游標。
+fn prepare_source()->int{
+    var status:int = 0
+    if(host.driver_fact("single") != 0){status = host.driver_step("delimiters")}
+    if(host.driver_fact("compact") != 0){
+        status = status + host.driver_step("rows")
+        if(host.scan_take("import") != 0 and host.at("host") == 0){return -4}
+        status = status + host.driver_step("rewind")
+    }
+    return status + host.driver_step("output")
+}
+
 fn parse_source()->int{
     if(host.driver_fact("single") != 0){
         if(host.at("import") != 0 or host.at("struct") != 0 or host.at("share") != 0 or host.at("async") != 0){return -1}
@@ -15,7 +27,9 @@ fn parse_source()->int{
 }
 
 fn main()->int{
-    var status:int = parse_source()
+    var status:int = prepare_source()
+    if(status != 0){return status}
+    status = parse_source()
     if(status != 0){return status}
     status = status + host.driver_step("verify")
     if(host.driver_fact("digits") != 0){

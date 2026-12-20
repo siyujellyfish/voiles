@@ -1,31 +1,59 @@
 import host
 
+# 先核對參數，再選擇來源。裸檔、check 和 check-single 使用不同的診斷規則。
+fn checked(path:int,single:int)->int{
+    var status:int = host.driver_step("check")
+    if(path != 0){return status + host.driver_step("path")}
+    if(single != 0){
+        status = status + host.driver_step("single")
+    }else{
+        status = status + host.driver_step("diagnostics")
+    }
+    return status + host.driver_step("input")
+}
+
+fn emit(count:int)->int{
+    var status:int = 0
+    if(host.option_is("emit-c") != 0){
+        if(host.option_fact("program") != 0){status = status + host.driver_step("diagnostics")}
+    }else if(host.option_is("emit-rust") != 0){
+        status = status + host.driver_step("rust")
+    }else if(host.option_is("emit-digits-c") != 0){
+        status = status + host.driver_step("digits")
+    }else{return host.driver_step("usage")}
+    if(count == 5){status = status + host.driver_step("tokens")}
+    return status + host.driver_step("input")
+}
+
 fn main()->int{
     const count:int = host.option_fact("count")
+    const native:int = host.option_fact("native")
     if(count == 2){
-        if(host.option_is("--version") != 0 and host.option_fact("version") != 0){return 1}
-        if(host.option_is("--help") != 0){return 2}
-        if(host.option_is("test") != 0){return 4}
-        if(host.option_fact("path") != 0){return 7}
-        return 0
-    }
-    if(count < 3){return 0}
-    if(host.option_is("run") != 0 and (count == 3 or host.option_flag("--") != 0)){return 3}
-    if(count == 3){
-        if(host.option_is("test") != 0){return 4}
-        if(host.option_is("check") != 0){return 8}
-        if(host.option_is("check-single") != 0){return 9}
-    }else{
-        if(count != 5){return 0}
-        if(host.option_flag("-o") != 0){
-            if(host.option_is("build") != 0){return 5}
-            if(host.option_is("pack") != 0){return 6}
-            return 0
+        if(native != 0){
+            if(host.option_is("--version") != 0 and host.option_fact("version") != 0){return host.driver_step("version")}
+            if(host.option_is("--help") != 0){return host.driver_step("help")}
+            if(host.option_is("test") != 0){return host.driver_step("test")}
         }
-        if(host.option_flag("--tokens") == 0){return 0}
+        if(host.option_fact("path") != 0){return checked(1,0)}
+        return host.driver_step("usage")
     }
-    if(host.option_is("emit-c") != 0){return 10}
-    if(host.option_is("emit-rust") != 0){return 11}
-    if(host.option_is("emit-digits-c") != 0){return 12}
-    return 0
+    if(count < 3){return host.driver_step("usage")}
+    # run 的 -- 後即使有兩個參數，也不能當成記號檔或輸出路徑。
+    if(native != 0 and host.option_is("run") != 0 and (count == 3 or host.option_flag("--") != 0)){
+        return host.driver_step("run")
+    }
+    if(count == 3){
+        if(native != 0 and host.option_is("test") != 0){return host.driver_step("test")}
+        if(host.option_is("check") != 0){return checked(0,0)}
+        if(host.option_is("check-single") != 0){return checked(0,1)}
+    }else{
+        if(count != 5){return host.driver_step("usage")}
+        if(native != 0 and host.option_flag("-o") != 0){
+            if(host.option_is("build") != 0){return host.driver_step("build")}
+            if(host.option_is("pack") != 0){return host.driver_step("pack")}
+            return host.driver_step("usage")
+        }
+        if(host.option_flag("--tokens") == 0){return host.driver_step("usage")}
+    }
+    return emit(count)
 }
