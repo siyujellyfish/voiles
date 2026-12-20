@@ -35,56 +35,120 @@ static int invoke(char *const args[],int output) {
 }
 typedef enum { BUILD, PACK, RUN, TEST } NativeMode;
 
-static int native_command(char *input,char *output,NativeMode mode,char **arguments,size_t count) {
-    const char *ext=strrchr(input,'.');
-    if(!ext || strcmp(ext,".voil")) {fputs("入口必須使用 .voil 副檔名\n",stderr);return 1;}
-    char *self=realpath("/proc/self/exe",NULL);
-    char *dest=output ? strdup(output) : NULL;
+typedef struct {
+    char *input,*output,**arguments;
+    size_t count;
+    NativeMode mode;
+    char *self,*dir,*source_path,*exe;
+} NativeBuild;
+
+static int native_extension(const NativeBuild *b) {
+    const char *ext=strrchr(b->input,'.');
+    return ext && !strcmp(ext,".voil");
+}
+static int native_invalid(void) {
+    fputs("入口必須使用 .voil 副檔名\n",stderr);
+    return 1;
+}
+static int native_prepare(NativeBuild *b) {
+    b->self=realpath("/proc/self/exe",NULL);
+    char *dest=b->output ? strdup(b->output) : NULL;
     const char *temp=getenv("TMPDIR");
-    char *parent=output ? (dest ? realpath(parent_dir(dest),NULL) : NULL)
-                        : realpath(temp && *temp ? temp : "/tmp",NULL);
+    char *parent=b->output ? (dest ? realpath(parent_dir(dest),NULL) : NULL)
+                           : realpath(temp && *temp ? temp : "/tmp",NULL);
     char *dir=parent ? join_path(parent,".voiles-seed-XXXXXX") : NULL;
     free(parent);
-    if(!self || !dir || !mkdtemp(dir)) {
-        perror("種子建置目錄"); free(self); free(dest); free(dir); return 1;
+    free(dest);
+    if(!b->self || !dir || !mkdtemp(dir)) {
+        perror("種子建置目錄"); free(dir); return 1;
     }
-    char *source_path=join_path(dir,"program.c");
-    char *exe=join_path(dir,"program");
-    int failed=1, fd=-1;
-    if(!source_path || !exe) {perror("malloc");goto done;}
-    fd=open(source_path,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0600);
-    if(fd<0) {perror(source_path);goto done;}
-    char *generate[]={self,"emit-c",input,NULL};
-    if(invoke(generate,fd)) goto done;
-    if(close(fd)<0) {fd=-1;perror(source_path);goto done;}
-    fd=-1;
-    const char *flag=mode==PACK ? "-static" : mode==RUN ? "-DVOILES_RUN" :
-                     mode==TEST ? "-DVOILES_TEST" : NULL;
-    char *cc[]={"cc","-std=c11","-O2","-I",parent_dir(self),"-x","c","-o",exe,
-                source_path,(char *)flag,NULL};
-    if(invoke(cc,-1)) goto done;
-    if(output) {
-        if(link(exe,output)<0) {
-            int cause=errno;
-            fprintf(stderr,"無法建立輸出 %s：%s (os error %d)\n",output,strerror(cause),cause);
-            goto done;
-        }
-        failed=0;
-    } else {
-        /* count 取自已驗證的 argc。保留空字串、引數順序和最後的 NULL。 */
-        char **command=calloc(count+2,sizeof *command);
-        if(!command) {perror("calloc");goto done;}
-        command[0]=exe;
-        if(count) memcpy(command+1,arguments,count*sizeof *arguments);
-        if(mode==TEST && setenv("VOILES_TEST_ENTRY",input,1)<0) perror("setenv");
-        else failed=invoke(command,-1);
-        free(command);
+    /* 只有本次成功建立的目錄才能在離開時移除。 */
+    b->dir=dir;
+    b->source_path=join_path(dir,"program.c");
+    b->exe=join_path(dir,"program");
+    if(!b->source_path || !b->exe) {perror("malloc");return 1;}
+    return 0;
+}
+static int native_generate(const NativeBuild *b) {
+    int fd=open(b->source_path,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0600);
+    if(fd<0) {perror(b->source_path);return 1;}
+    char *generate[]={b->self,"emit-c",b->input,NULL};
+    int failed=invoke(generate,fd);
+    if(close(fd)<0 && !failed) {perror(b->source_path);return 1;}
+    return failed;
+}
+static int native_link(NativeBuild *b,char *flag) {
+    char *cc[]={"cc","-std=c11","-O2","-I",parent_dir(b->self),"-x","c","-o",b->exe,
+                b->source_path,flag,NULL};
+    return invoke(cc,-1);
+}
+static int native_publish(const NativeBuild *b) {
+    if(link(b->exe,b->output)==0) return 0;
+    int cause=errno;
+    fprintf(stderr,"無法建立輸出 %s：%s (os error %d)\n",b->output,strerror(cause),cause);
+    return 1;
+}
+static int native_execute(const NativeBuild *b,int test) {
+    /* count 取自已驗證的 argc。保留空字串、引數順序和最後的 NULL。 */
+    char **command=calloc(b->count+2,sizeof *command);
+    if(!command) {perror("calloc");return 1;}
+    command[0]=b->exe;
+    if(b->count) memcpy(command+1,b->arguments,b->count*sizeof *b->arguments);
+    int failed=1;
+    if(test && setenv("VOILES_TEST_ENTRY",b->input,1)<0) perror("setenv");
+    else failed=invoke(command,-1);
+    free(command);
+    return failed;
+}
+
+#ifdef VOILES_NATIVE_DRIVER
+#include "seed_runtime.h"
+extern int64_t voiles_native_build_entry(SeedMachine *);
+static int64_t native_driver_host(void *context,const char *op,const char *key) {
+    NativeBuild *b=context;
+    if(!strcmp(op,"driver_fact")) {
+        if(!strcmp(key,"extension")) return native_extension(b);
+        if(!strcmp(key,"pack")) return b->mode==PACK;
+        if(!strcmp(key,"run")) return b->mode==RUN;
+        if(!strcmp(key,"test")) return b->mode==TEST;
+        if(!strcmp(key,"output")) return b->output!=NULL;
+        abort();
     }
-done:
-    if(fd>=0) close(fd);
-    if(exe) unlink(exe);
-    if(source_path) unlink(source_path);
-    rmdir(dir);
-    free(source_path);free(exe);free(dir);free(dest);free(self);
+    if(strcmp(op,"driver_step")) abort();
+    if(!strcmp(key,"invalid")) return native_invalid();
+    if(!strcmp(key,"prepare")) return native_prepare(b);
+    if(!strcmp(key,"generate")) return native_generate(b);
+    if(!strcmp(key,"static")) return native_link(b,"-static");
+    if(!strcmp(key,"runnable")) return native_link(b,"-DVOILES_RUN");
+    if(!strcmp(key,"suite")) return native_link(b,"-DVOILES_TEST");
+    if(!strcmp(key,"ordinary")) return native_link(b,NULL);
+    if(!strcmp(key,"publish")) return native_publish(b);
+    if(!strcmp(key,"test_entry")) return native_execute(b,1);
+    if(!strcmp(key,"execute")) return native_execute(b,0);
+    abort();
+}
+static int native_driver(NativeBuild *b) {
+    SeedMachine machine={.context=b,.host=native_driver_host};
+    return (int)voiles_native_build_entry(&machine);
+}
+#else
+static int native_driver(NativeBuild *b) {
+    if(!native_extension(b)) return native_invalid();
+    if(native_prepare(b) || native_generate(b)) return 1;
+    char *flag=b->mode==PACK ? "-static" : b->mode==RUN ? "-DVOILES_RUN" :
+               b->mode==TEST ? "-DVOILES_TEST" : NULL;
+    if(native_link(b,flag)) return 1;
+    if(b->output) return native_publish(b);
+    return native_execute(b,b->mode==TEST);
+}
+#endif
+
+static int native_command(char *input,char *output,NativeMode mode,char **arguments,size_t count) {
+    NativeBuild b={.input=input,.output=output,.mode=mode,.arguments=arguments,.count=count};
+    int failed=native_driver(&b);
+    if(b.exe) unlink(b.exe);
+    if(b.source_path) unlink(b.source_path);
+    if(b.dir) rmdir(b.dir);
+    free(b.source_path);free(b.exe);free(b.dir);free(b.self);
     return failed;
 }

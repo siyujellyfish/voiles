@@ -82,6 +82,7 @@ units='
     native_startup:NATIVE_STARTUP
     compile_driver:COMPILE_DRIVER
     seed_options:SEED_OPTIONS
+    native_build:NATIVE_DRIVER
     standard_calls:STANDARD_CALLS
     native_prelude:NATIVE_PRELUDE
     call_arguments:CALL_ARGUMENTS
