@@ -1,5 +1,7 @@
 /* 自舉內部宿主名稱及其字串實參數。 */
 HOST(native_target, 0)
+HOST(parser_phase, 0)
+HOST(local_run, 0)
 HOST(native_action, 1)
 HOST(native_term, 1)
 HOST(native_add, 1)

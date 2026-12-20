@@ -1,14 +1,88 @@
 import host
 
+fn collection_value()->int{
+    if(host.flow_fact("collection_call") != 0){return host.flow_action("call")}
+    return host.flow_action("move")
+}
+
+# 函式尾端的具名結果由外層補上 return。區塊中的提前返回直接寫出。
+fn result_value()->int{
+    var status:int = 0
+    if(host.flow_fact("record") != 0){
+        status = host.flow_action("record_slot")
+        status = status + host.expect(".") + host.expect("move") + host.expect("(") + host.expect(")")
+        status = status + host.flow_action("record_move") + host.emit(";\n")
+        if(host.at("}") == 0){return -1}
+        return status
+    }
+    if(host.flow_fact("none") != 0){
+        return host.emit("int64_t result=") + host.flow_action("none") + host.emit(";\n")
+    }
+    if(host.flow_fact("optional") != 0){
+        status = host.emit("Node *result=({\n") + host.flow_action("optional")
+        if(host.at("}") == 0){return -2}
+        return status + host.emit("move_node(&candidate); });\n")
+    }
+    if(host.flow_fact("collection") != 0){
+        status = host.emit("Node *result=") + collection_value()
+        if(host.at("}") == 0){return -3}
+        return status + host.emit(";\n")
+    }
+    if(host.flow_fact("text") != 0){
+        status = host.flow_action("text_role") + host.emit("Text *result=") + host.flow_action("text")
+        if(host.at("}") == 0){return -4}
+        return status + host.emit(";\n")
+    }
+    if(host.flow_fact("decimal") != 0){
+        return host.emit("int64_t result=") + host.flow_action("decimal") + host.emit(";\n")
+    }
+    if(host.flow_fact("element") != 0){return host.flow_action("element")}
+    if(host.flow_fact("program") != 0 and (host.at("true") != 0 or host.at("false") != 0)){
+        if(host.flow_fact("single") != 0){return -5}
+        return -6
+    }
+    return scalar(1)
+}
+
+fn scalar(result:int)->int{
+    if(host.flow_fact("rust") != 0){return host.flow_action("atom")}
+    var status:int = host.emit("int64_t ") + host.flow_action("slot") + host.emit("; {\n")
+    if(result == 0 or host.flow_action("compound") == 0){
+        status = status + host.flow_action("product")
+    }
+    return status + host.flow_action("slot") + host.emit(" = operand_0; }\n")
+}
+
+fn term()->int{
+    if(host.flow_fact("result") != 0){return result_value()}
+    var status:int = 0
+    if(host.flow_fact("condition") != 0){
+        if(host.at("none") != 0 or host.at("true") != 0 or host.at("false") != 0 or host.at("\"") != 0){
+            status = host.flow_action("reject")
+        }
+    }
+    return status + scalar(0)
+}
+
 fn returned()->int{
-    if(host.flow_fact("record") != 0){return host.flow_action("record")}
-    if(host.flow_fact("none") != 0){return host.flow_action("none")}
-    if(host.flow_fact("optional") != 0){return host.flow_action("optional")}
-    if(host.flow_fact("collection") != 0){return host.flow_action("collection")}
+    if(host.flow_fact("record") != 0){
+        return host.flow_action("return") + host.flow_action("record") + 1
+    }
+    if(host.flow_fact("none") != 0){
+        return host.flow_action("return") + host.emit("return ") + host.flow_action("none") + host.emit(";\n") + 1
+    }
+    if(host.flow_fact("optional") != 0){
+        return host.flow_action("return") + host.emit("{\n") + host.flow_action("optional") + host.emit("return move_node(&candidate); }\n") + 1
+    }
+    if(host.flow_fact("collection") != 0){
+        return host.flow_action("return") + host.emit("return ") + collection_value() + host.emit(";\n") + 1
+    }
     if(host.flow_fact("bool") != 0 or host.flow_fact("decimal") != 0 or host.flow_fact("text") != 0){
         return host.flow_action("unsupported")
     }
-    return host.flow_action("integer")
+    var status:int = host.flow_action("return") + host.emit("{\n")
+    if(host.flow_action("compound") == 0){status = status + host.flow_action("sum")}
+    return status + host.emit("return operand_0; }\n") + 1
 }
 
 fn step()->int{
@@ -31,6 +105,7 @@ fn step()->int{
 }
 
 fn main()->int{
+    if(host.flow_fact("term") != 0){return term()}
     var left:int = 2048
     while(host.at("}") == 0){
         if(left == 0){return 2}

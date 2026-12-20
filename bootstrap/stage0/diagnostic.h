@@ -35,7 +35,7 @@ static const struct { const char *plain,*flow; } value_messages[]={
 #ifdef VOILES_DIAGNOSTIC
 #include "seed_runtime.h"
 extern int64_t voiles_diagnostic_entry(SeedMachine *);
-enum DiagnosticMode { QUERY_VALUE, QUERY_FLOW, QUERY_STATEMENT, QUERY_KIND, QUERY_PENDING };
+enum DiagnosticMode { QUERY_VALUE, QUERY_FLOW, QUERY_STATEMENT, QUERY_KIND, QUERY_PENDING, QUERY_EXPECT, QUERY_NAME };
 typedef struct {
     DiagnosticSite site;
     enum DiagnosticMode mode;
@@ -49,6 +49,12 @@ static int64_t diagnostic_fact(void *context,const char *op,const char *fact) {
     if(!strcmp(op,"diagnostic_word") && query->mode==QUERY_KIND) return is(d->origin.token,fact);
     if(strcmp(op,"diagnostic_fact")) abort();
     if(!strcmp(fact,"delimiter_mode")) return 0;
+    if(!strcmp(fact,"query_expect")) return query->mode==QUERY_EXPECT;
+    if(!strcmp(fact,"query_name")) return query->mode==QUERY_NAME;
+    if(!strcmp(fact,"text_value")) return d->role==VALUE_TEXT;
+    if(!strcmp(fact,"text_return")) return d->role==VALUE_TEXT_RESULT;
+    if(!strcmp(fact,"record_return")) return d->role==VALUE_RECORD_RESULT;
+    if(!strcmp(fact,"upper")) return d->role==VALUE_UPPER;
     if(!strcmp(fact,"query_kind")) return query->mode==QUERY_KIND;
     if(!strcmp(fact,"query_pending")) return query->mode==QUERY_PENDING;
     if(!strcmp(fact,"delayed") && query->mode==QUERY_PENDING) {
@@ -78,6 +84,8 @@ static int query_diagnostic(DiagnosticQuery *query) {
 static int diagnostic_choice(DiagnosticSite d,enum DiagnosticMode mode) {
     return query_diagnostic(&(DiagnosticQuery){.site=d,.mode=mode});
 }
+static int expected_value(void) { return diagnostic_choice(diagnostic,QUERY_EXPECT); }
+static int public_name_error(void) { return diagnostic_choice(diagnostic,QUERY_NAME); }
 static int flow_diagnostic(DiagnosticSite d) { return diagnostic_choice(d,QUERY_FLOW); }
 static int statement_ready(DiagnosticSite d) { return diagnostic_choice(d,QUERY_STATEMENT); }
 static const char *value_message(DiagnosticSite d) {
@@ -90,6 +98,11 @@ static const char *value_message(DiagnosticSite d) {
     }
 }
 #else
+static int expected_value(void) {
+    return diagnostic.role==VALUE_TEXT || diagnostic.role==VALUE_TEXT_RESULT ||
+           diagnostic.role==VALUE_RECORD_RESULT || diagnostic.role==VALUE_UPPER;
+}
+static int public_name_error(void) { return program_diagnostics && !single_source_io; }
 static int flow_diagnostic(DiagnosticSite d) {
     return !d.object_result && (d.text_result || d.typed_signature || d.control_flow || d.typed_local);
 }
