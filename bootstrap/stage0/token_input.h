@@ -255,8 +255,8 @@ static int64_t token_load_host(void *context,const char *op,const char *key) {
     if(strcmp(op,"diagnostic_fact")) abort();
     if(!strcmp(key,"delimiter_mode")) return 13;
     if(!strcmp(key,"row_next")) {
-        if(q->done || !q->budget) return 0;
-        --q->budget;
+        int step=scan_step(&q->budget,!q->done);
+        if(step!=1) return step;
         skip_source_trivia();
         q->kind=token_number(&q->rows,' ');
         q->start=token_number(&q->rows,' ');
@@ -265,9 +265,11 @@ static int64_t token_load_host(void *context,const char *op,const char *key) {
         return 1;
     }
     if(!strcmp(key,"row_position")) return q->start==(size_t)(cursor-source) && q->end<=q->length && q->end>=q->start;
-    if(!strcmp(key,"row_eof")) return q->kind==9;
-    if(!strcmp(key,"row_eof_valid")) return q->start==q->length && q->end==q->length && !*q->rows;
-    if(!strcmp(key,"row_kind_valid")) return q->kind>=1 && q->kind<=6 && q->start!=q->end;
+    /* 類別欄位先按 size_t 讀取，過大的值不可截成合法的類別或 EOF。 */
+    if(!strcmp(key,"row_kind")) return q->kind>9 ? 10 : (int64_t)q->kind;
+    if(!strcmp(key,"row_at_end")) return q->end==q->length;
+    if(!strcmp(key,"row_empty")) return q->start==q->end;
+    if(!strcmp(key,"row_last")) return !*q->rows;
     if(!strcmp(key,"row_validate")) { validate_span(q->item); return 0; }
     if(!strcmp(key,"row_append")) {
         if(token_count==q->capacity) {
@@ -289,16 +291,12 @@ static void read_tokens(const char *rows) {
 #ifdef VOILES_DIAGNOSTIC
     token_hint=0;
     TokenLoad q={.rows=rows,.length=strlen(source)};
-    while(!q.done) {
-        size_t before=token_count;
-        q.budget=2048;
-        SeedMachine machine={.context=&q,.host=token_load_host};
-        int64_t result=voiles_diagnostic_entry(&machine);
-        if(result==1) error("記號與來源位置不符");
-        if(result==2) error("記號結尾錯誤");
-        if(result==3) error("記號類別或長度錯誤");
-        if(result || token_count<=before || (!q.done && q.budget)) abort();
-    }
+    SeedMachine machine={.context=&q,.host=token_load_host};
+    int64_t result=run_scan_unit(voiles_diagnostic_entry,machine,&q.budget,&q.rows,SCAN_MORE,0);
+    if(result==1) error("記號與來源位置不符");
+    if(result==2) error("記號結尾錯誤");
+    if(result==3) error("記號類別或長度錯誤");
+    if(result || !q.done || !token_count || tokens[token_count-1].kind!=9) abort();
     cursor=source;
 #else
     size_t length=strlen(source), capacity=0;

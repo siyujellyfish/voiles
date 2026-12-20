@@ -51,11 +51,11 @@ typedef struct {
 } MethodBody;
 
 #ifdef VOILES_METHOD_BODY
-#include "seed_runtime.h"
+#include "scan_unit.h"
 extern int64_t voiles_method_body_entry(SeedMachine *);
 typedef struct {
     MethodBody *body;
-    size_t slot;
+    size_t slot,budget;
     int resume;
 } BodyFrame;
 
@@ -69,6 +69,11 @@ static int64_t body_host(void *context,const char *op,const char *key) {
     if(!strcmp(op,"c_part")) { fputs(key,out); return 0; }
     if(strcmp(op,"body_action")) abort();
     if(!strcmp(key,"resume")) return f->resume;
+    if(!strcmp(key,"next")) {
+        if(!f->budget) return 0;
+        --f->budget;
+        return 1;
+    }
     if(!strcmp(key,"site")) statement_site();
     else if(!strcmp(key,"space")) space();
     else if(!strcmp(key,"lookup")) f->slot=field_index(r,name());
@@ -91,30 +96,31 @@ static int64_t body_host(void *context,const char *op,const char *key) {
     return 0;
 }
 
+/* 正值是下一段的起點加一。方法單元只在讀完一個完整運算元後讓出。 */
+static int64_t method_segment(SeedMachine *machine) {
+    BodyFrame *frame=machine->context;
+    int64_t result=voiles_method_body_entry(machine);
+    if(result<=0) return result;
+    if(result>3) abort();
+    frame->resume=(int)result-1;
+    return 1;
+}
 static void parse_method_body(MethodBody *b) {
     BodyFrame frame={.body=b};
-    for(;;) {
-        const char *start=cursor;
-        SeedMachine machine={.context=&frame,.host=body_host};
-        int64_t result=voiles_method_body_entry(&machine);
-        switch(result) {
-            case 0: return;
-            case 1: case 2: case 3:
-                if(cursor<=start) abort();
-                frame.resume=(int)result-1;
-                break;
-            case -1: error("不可修改常數欄位"); break;
-            case -2: error("方法欄位型別不支援"); break;
-            case -3: error("方法欄位型別不符"); break;
-            case -4:
-                if(program_diagnostics && !single_source_io) {
-                    cursor=method_site;
-                    error("靜態錯誤: 方法簽章重複，或方法本體的型別與簽章不符");
-                }
-                error("方法引數型別不符");
-                break;
-            default: abort();
-        }
+    SeedMachine machine={.context=&frame,.host=body_host};
+    switch(run_scan_unit(method_segment,machine,&frame.budget,&cursor,1,0)) {
+        case 0: return;
+        case -1: error("不可修改常數欄位"); break;
+        case -2: error("方法欄位型別不支援"); break;
+        case -3: error("方法欄位型別不符"); break;
+        case -4:
+            if(program_diagnostics && !single_source_io) {
+                cursor=method_site;
+                error("靜態錯誤: 方法簽章重複，或方法本體的型別與簽章不符");
+            }
+            error("方法引數型別不符");
+            break;
+        default: abort();
     }
 }
 #else

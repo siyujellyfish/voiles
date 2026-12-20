@@ -25,8 +25,8 @@ fn decode(lead:int)->int{
 # 以原解碼核心巡覽整份來源；拒絕 U+FFFD 消耗三位元組，其餘非法位元組逐一恢復。
 fn scan()->int{
     var status:int = 0
-    while(host.unit_byte("next") != 0){
-        const lead:int = host.unit_byte("0")
+    var lead:int = host.unit_byte("next")
+    while(lead >= 0){
         if(lead < 128){
             status = status + host.unit_byte("advance1")
         }else{
@@ -43,8 +43,10 @@ fn scan()->int{
                 status = status + host.unit_byte("advance4")
             }
         }
+        lead = host.unit_byte("next")
     }
-    return status
+    if(lead == -1){return status}
+    return lead
 }
 fn main()->int{
     if(host.unit_byte("mode") != 0){return scan()}

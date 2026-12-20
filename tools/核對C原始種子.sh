@@ -621,6 +621,7 @@ env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror -DVOILES_LOCAL_RUL
 cmp "$work/pending-original.out" "$work/pending-rebuilt.out"
 # 字串、精簡記號與語句拒絕逐案核對退出碼、空 stdout、完整診斷及原來源位置。
 for invalid in quote-invalid-escape quote-trailing-escape quote-unclosed quote-newline quote-non-ascii quote-token-end token-interior token-after-eof token-number-empty token-number-separator token-number-overflow span-name span-int span-quote span-escape span-row-position span-row-kind span-row-eof span-row-zero \
+    span-row-wide span-row-wide-eof span-row-early span-row-order \
     span-keyword span-identifier span-name-cut span-int-cut span-name-order span-int-order \
     span-short-quote span-missing-quote span-quote-kind span-arrow-cut span-arrow-kind \
     span-symbol-wide span-hash span-high-byte span-symbol-kind \
@@ -639,6 +640,9 @@ for invalid in quote-invalid-escape quote-trailing-escape quote-unclosed quote-n
     done
     cmp "$work/quote-original.err" "$work/quote-rebuilt.err"
     case "$invalid" in
+        span-row-wide|span-row-wide-eof) expected='token-span-rejection:1:1: 記號類別或長度錯誤' ;;
+        span-row-early) expected='token-span-rejection:1:1: 記號結尾錯誤' ;;
+        span-row-order) expected='token-span-rejection:1:1: 記號與來源位置不符' ;;
         site-read-single) expected='current.voil:2:1: 靜態錯誤: 變數在所有可達路徑完成初始化前不可讀取' ;;
         site-read-declared) expected='current.voil:1:2: 靜態錯誤: 此執行路徑需要初值' ;;
         site-read-return) expected='current.voil:1:3: 靜態錯誤: 回傳型別不符' ;;

@@ -55,8 +55,7 @@ fn next_operand()->int{
 # 0 讀下一句，1 繼續寫入式，2 繼續返回式。只在完整運算元之間換段。
 fn main()->int{
     var state:int = host.body_action("resume")
-    var left:int = 2048
-    while(left > 0){
+    while(host.body_action("next") != 0){
         var flag:int = 0
         if(state == 0){
             const writing:int = host.at("self")
@@ -74,7 +73,6 @@ fn main()->int{
             if(status != 0){return status}
             state = 0
         }
-        left = left - 1
     }
     return state + 1
 }
