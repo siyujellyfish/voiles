@@ -14,9 +14,23 @@ fn sum_op()->int{
     return 0
 }
 
-fn condition_op()->int{
-    if(host.operator_take("and") != 0){return host.operator_open("and")}
-    if(host.operator_take("or") != 0){return host.operator_open("or")}
+# and 只在本組為真時讀右項，or 先結算本組再決定是否開始下一組。
+fn condition_op(target:int)->int{
+    if(host.operator_take("and") != 0){
+        if(target != 0){return host.emit(" && ") + 1}
+        return host.emit("if (!done && part) {\n") + 1
+    }
+    if(host.operator_take("or") != 0){
+        if(target != 0){return host.emit(" || ") + 1}
+        return host.emit("done = done || part; if (!done) {\n") + 1
+    }
+    return 0
+}
+
+# 小型解析器連結運算單元時，Rust 寫入器的右項仍限於單一原子。
+fn rust_sum_op()->int{
+    if(host.operator_take("+") != 0){return host.emit(".checked_add(") + 1}
+    if(host.operator_take("-") != 0){return host.emit(".checked_sub(") + 1}
     return 0
 }
 
@@ -44,18 +58,20 @@ fn main()->int{
     if(host.operator_mode("factor") != 0){return factor()}
     var left:int = 2048
     var status:int = 0
-    if(host.operator_mode("tail") != 0){
-        while(host.at("+") != 0 or host.at("-") != 0){
-            if(left == 0){return 2}
-            status = status + host.operator_add()
+    if(host.operator_mode("condition") != 0){
+        const target:int = host.operator_mode("rust")
+        while(left > 0){
+            if(condition_op(target) == 0){return status}
+            status = status + host.operator_operand("condition")
+            if(target == 0){status = status + host.emit("}\n")}
             left = left - 1
         }
-        return status
+        return 2
     }
-    if(host.operator_mode("condition") != 0){
+    if(host.operator_mode("tail") != 0 and host.operator_mode("rust") != 0){
         while(left > 0){
-            if(condition_op() == 0){return status}
-            status = status + host.operator_operand("condition") + host.operator_close()
+            if(rust_sum_op() == 0){return status}
+            status = status + host.operator_operand("atom") + host.emit(").ok_or(Fault::Overflow)?")
             left = left - 1
         }
         return 2
@@ -69,7 +85,10 @@ fn main()->int{
         }
         return 2
     }
-    if(host.operator_mode("resume") == 0){status = host.operator_operand("product")}
+    # 具名暫存已由 term 寫出首項，與一般加減共用後續項的解析。
+    if(host.operator_mode("tail") == 0 and host.operator_mode("resume") == 0){
+        status = host.operator_operand("product")
+    }
     while(left > 0){
         if(sum_op() == 0){return status}
         status = status + host.operator_operand("product") + host.operator_close()

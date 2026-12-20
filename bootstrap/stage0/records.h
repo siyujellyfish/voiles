@@ -104,7 +104,7 @@ static void seed_record(void) {
 }
 #endif
 #ifdef VOILES_NATIVE_RECORDS
-#include "seed_runtime.h"
+#include "indexed_unit.h"
 extern int64_t voiles_native_records_entry(SeedMachine *);
 typedef struct { FILE *stream; size_t id, next, field, limit; int phase; } RecordLayout;
 static void layout_fields(const RecordLayout *parent,int phase);
@@ -146,21 +146,13 @@ static int64_t layout_host(void *context,const char *op,const char *key) {
 static void layout_fields(const RecordLayout *parent,int phase) {
     RecordLayout pass={.stream=parent->stream,.id=parent->id,.phase=phase};
     size_t count=records[pass.id].fields.count;
-    while(pass.field<count) {
-        size_t remaining=count-pass.field;
-        pass.limit=pass.field+(remaining>2048 ? 2048 : remaining);
-        SeedMachine machine={.context=&pass,.host=layout_host};
-        if(voiles_native_records_entry(&machine) || pass.field!=pass.limit) abort();
-    }
+    SeedMachine machine={.context=&pass,.host=layout_host};
+    if(run_indexed_unit(voiles_native_records_entry,machine,&pass.field,&pass.limit,count,2048)) abort();
 }
 static void emit_record_types(FILE *stream) {
     RecordLayout frame={.stream=stream};
-    while(frame.next<record_count) {
-        size_t remaining=record_count-frame.next;
-        frame.limit=frame.next+(remaining>2048 ? 2048 : remaining);
-        SeedMachine machine={.context=&frame,.host=layout_host};
-        if(voiles_native_records_entry(&machine) || frame.next!=frame.limit) abort();
-    }
+    SeedMachine machine={.context=&frame,.host=layout_host};
+    if(run_indexed_unit(voiles_native_records_entry,machine,&frame.next,&frame.limit,record_count,2048)) abort();
 }
 #else
 static void emit_record_types(FILE *stream) {

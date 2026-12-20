@@ -211,7 +211,7 @@ static void scan_scalar_signatures(void) {
 #include "await_rules.h"
 
 #ifdef VOILES_FUNCTION_HEADERS
-#include "seed_runtime.h"
+#include "indexed_unit.h"
 extern int64_t voiles_function_headers_entry(SeedMachine *);
 typedef struct {
     SeedSignature *sig;
@@ -293,13 +293,10 @@ static int function_header_phase(FunctionHeader *h,int phase) {
 static int scalar_header(FunctionHeader *h) {
     int result=function_header_phase(h,0);
     if(result) return result;
-    while(h->index<h->sig->names.count) {
-        size_t remaining=h->sig->names.count-h->index;
-        h->limit=h->index+(remaining>2048 ? 2048 : remaining);
-        result=function_header_phase(h,1);
-        if(result) return result;
-        if(h->index!=h->limit) abort();
-    }
+    h->phase=1;
+    SeedMachine machine={.context=h,.host=function_host};
+    result=(int)run_indexed_unit(voiles_function_headers_entry,machine,&h->index,&h->limit,h->sig->names.count,2048);
+    if(result) return result;
     return function_header_phase(h,2);
 }
 /* 混合形參由來源增長，段末不消耗下一個逗號。 */
@@ -318,7 +315,7 @@ static int mixed_header(FunctionHeader *h) {
 #endif
 
 #ifdef VOILES_SIGNATURE_OUTPUT
-#include "seed_runtime.h"
+#include "indexed_unit.h"
 extern int64_t voiles_signature_output_entry(SeedMachine *);
 typedef struct {
     SeedSignature *sig;
@@ -382,17 +379,10 @@ static int node_signature_type(Span t) {
 }
 static void signature_output_phase(SignatureOutput *f,int phase) {
     f->phase=phase;
+    SeedMachine machine={.context=f,.host=signature_output_host};
     if(phase==1 || phase==3) {
-        while(f->index<f->sig->types.count) {
-            size_t remaining=f->sig->types.count-f->index;
-            f->limit=f->index+(remaining>2048 ? 2048 : remaining);
-            SeedMachine machine={.context=f,.host=signature_output_host};
-            if(voiles_signature_output_entry(&machine) || f->index!=f->limit) abort();
-        }
-    } else {
-        SeedMachine machine={.context=f,.host=signature_output_host};
-        if(voiles_signature_output_entry(&machine)) abort();
-    }
+        if(run_indexed_unit(voiles_signature_output_entry,machine,&f->index,&f->limit,f->sig->types.count,2048)) abort();
+    } else if(voiles_signature_output_entry(&machine)) abort();
 }
 static void emit_signature(SeedSignature *sig,int prototype) {
     SignatureOutput frame={.sig=sig,.prototype=prototype};
@@ -757,7 +747,7 @@ static int call_step(CallArguments *f,const char *key) {
 }
 
 #ifdef VOILES_CALL_ARGUMENTS
-#include "seed_runtime.h"
+#include "indexed_unit.h"
 extern int64_t voiles_call_arguments_entry(SeedMachine *);
 static int64_t call_arguments_host(void *context,const char *op,const char *key) {
     CallArguments *f=context;
@@ -783,18 +773,11 @@ static int64_t call_arguments_host(void *context,const char *op,const char *key)
 /* 跨段保留同一呼叫的 given、借用表、來源游標與形參位置。 */
 static void call_arguments_phase(CallArguments *f,int phase) {
     f->phase=phase;
+    SeedMachine machine={.context=f,.host=call_arguments_host};
     if(phase==1) {
-        SeedMachine machine={.context=f,.host=call_arguments_host};
         if(voiles_call_arguments_entry(&machine)) abort();
-        return;
-    }
-    size_t count=f->order.signature->names.count;
-    while(f->index<count) {
-        size_t remaining=count-f->index;
-        f->limit=f->index+(remaining>2048 ? 2048 : remaining);
-        SeedMachine machine={.context=f,.host=call_arguments_host};
-        if(voiles_call_arguments_entry(&machine) || f->index!=f->limit) abort();
-    }
+    } else if(run_indexed_unit(voiles_call_arguments_entry,machine,&f->index,&f->limit,
+                               f->order.signature->names.count,2048)) abort();
 }
 #endif
 

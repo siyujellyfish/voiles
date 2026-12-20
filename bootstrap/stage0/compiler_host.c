@@ -39,7 +39,6 @@ static int64_t dispatch(void *context,const char *op,const char *arg) {
             return parser_dispatch(&pending->phase,action,NULL);
         }
         if(!strcmp(op,"native_term")) { term_chain(arg); return 0; }
-        if(!strcmp(op,"native_add")) { additive_term(arg); return 0; }
         return parser_dispatch(&pending->phase,op,arg);
     }
     if(!strcmp(op,"open_negations")) {

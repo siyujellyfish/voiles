@@ -643,22 +643,6 @@ static void merge_aliases(BranchFrame *b) {
 #endif
 
 static int flow_if(void);
-#if defined(VOILES_BRANCHES) || defined(VOILES_LOOPS)
-#include "seed_runtime.h"
-/* 每段只重設步數，不重設完整狀態表。提前命中時保留首筆錯誤的游標。 */
-typedef int64_t (*StateUnit)(SeedMachine *);
-static int64_t state_pass(StateUnit unit,SeedMachine initial,size_t *next,size_t *limit,size_t end) {
-    while(*next<end) {
-        size_t remaining=end-*next;
-        *limit=*next+(remaining>8192 ? 8192 : remaining);
-        SeedMachine machine=initial;
-        int64_t result=unit(&machine);
-        if(result) return result;
-        if(*next!=*limit) abort();
-    }
-    return 0;
-}
-#endif
 #ifdef VOILES_BRANCHES
 enum { SAVE_ALIASES=1, APPLY_ALIASES, JOIN_LEFT, JOIN_RIGHT };
 static void branch_pass(BranchFrame *b,int mode,size_t start,size_t end);
@@ -737,7 +721,7 @@ static int branch_action(BranchFrame *b,const char *key) {
 }
 
 #ifdef VOILES_BRANCHES
-#include "seed_runtime.h"
+#include "indexed_unit.h"
 extern int64_t voiles_branches_entry(SeedMachine *);
 static int64_t branch_host(void *context,const char *op,const char *key) {
     if(!strcmp(op,"at")) return at(key);
@@ -749,7 +733,7 @@ static void branch_pass(BranchFrame *b,int mode,size_t start,size_t end) {
     b->next=start;
     b->pass=mode;
     SeedMachine machine={.context=b,.host=branch_host};
-    if(state_pass(voiles_branches_entry,machine,&b->next,&b->limit,end)) abort();
+    if(run_indexed_unit(voiles_branches_entry,machine,&b->next,&b->limit,end,8192)) abort();
     b->pass=0;
 }
 static int parse_branches(BranchFrame *b) {
@@ -923,7 +907,7 @@ static int loop_action(LoopFrame *frame,const char *key) {
 }
 
 #ifdef VOILES_LOOPS
-#include "seed_runtime.h"
+#include "indexed_unit.h"
 extern int64_t voiles_loops_entry(SeedMachine *);
 static int64_t loop_host(void *context,const char *op,const char *key) {
     if(!strcmp(op,"at")) return at(key);
@@ -935,7 +919,7 @@ static int parse_loop(LoopFrame *frame) {
     int64_t result=voiles_loops_entry(&machine);
     if(result!=1) return (int)result;
     frame->scan=1;
-    return (int)state_pass(voiles_loops_entry,machine,&frame->expired,&frame->limit,invalid_aliases.count);
+    return (int)run_indexed_unit(voiles_loops_entry,machine,&frame->expired,&frame->limit,invalid_aliases.count,8192);
 }
 #else
 static int parse_loop(LoopFrame *frame) {

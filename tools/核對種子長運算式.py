@@ -6,7 +6,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-first, rebuilt, lexer, logic_parser = sys.argv[1:]
+first, rebuilt, lexer, logic_parser, *operators = sys.argv[1:]
 env = dict(os.environ, VOILES_PUBLIC_CLI='1')
 
 
@@ -31,10 +31,11 @@ def check(body, *, valid=True, compact=True, execute=False, mode='emit-c'):
     ref = emit(first, expected, mode)
     if ref[0] != int(not valid) or bool(expected.stat().st_size) != valid or bool(ref[1]) == valid:
         raise AssertionError((body[-100:], ref))
-    inputs = [(rebuilt, ())]
+    binaries = [first, rebuilt, *operators] if mode == 'emit-rust' else [first, rebuilt]
+    inputs = [(binary, ()) for binary in binaries[1:]]
     if compact:
         scan()
-        inputs.extend((binary, ('--tokens', rows)) for binary in (first, rebuilt))
+        inputs.extend((binary, ('--tokens', rows)) for binary in binaries)
     for binary, args in inputs:
         result = emit(binary, actual, mode, *args)
         filecmp.clear_cache()
@@ -92,6 +93,16 @@ with TemporaryDirectory() as directory:
         check('if(' + condition + '){return 42}else{return 1}', mode='emit-rust')
         check('if((true' + ' and true' * n + ')){return 42}else{return 1}')
         single('(40' + '+0' * n + '+2)')
+
+    # 具名槽位尾項與一般加減共用運算分派，分段後要保留左右次序和短路。
+    tail = ' + 1 - 1' * 1024 + ' + 0'
+    body = ('const n:int=42' + tail + '\nif(n' + tail + '==42' + tail +
+            ' and true or false){return n' + tail + '}else{return 1}')
+    check(body)
+    check(body, mode='emit-rust')
+    check('return 42' + tail + ' - ', valid=False, mode='emit-rust')
+    check('if(false and 1/0==1 or 1+2*3==7){return 42}else{return 0}', execute=True)
+    check('return 0 + (2 ** 3 ** 2 - 470) * 2 / 2', execute=True)
 
     for expr in ['42' + '+0' * 2048 + '+', '42' + '*1' * 2048 + '*', '(1' + '+0' * 2048]:
         check('return ' + expr, valid=False)

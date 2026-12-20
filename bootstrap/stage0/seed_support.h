@@ -1331,12 +1331,8 @@ static int64_t global_load_host(void *context,const char *op,const char *key) {
 }
 static void load_global_slots(const Names *input,int shared) {
     GlobalLoad q={.input=input,.shared=shared};
-    while(q.index<input->count) {
-        size_t remaining=input->count-q.index;
-        q.limit=q.index+(remaining>2048 ? 2048 : remaining);
-        SeedMachine machine={.context=&q,.host=global_load_host};
-        if(voiles_local_rules_entry(&machine) || q.index!=q.limit) abort();
-    }
+    SeedMachine machine={.context=&q,.host=global_load_host};
+    if(run_indexed_unit(voiles_local_rules_entry,machine,&q.index,&q.limit,input->count,2048)) abort();
 }
 #endif
 static void load_single_globals(void) {
@@ -1573,6 +1569,7 @@ static inline void term(const char *local) {
     fprintf(out,"%s = operand_0; }\n",local);
 }
 #endif
+#ifndef VOILES_OPERATORS
 static inline void additive_term(const char *local) {
     check_slot(local);
     space(); const char *position=cursor;
@@ -1589,6 +1586,7 @@ static inline void additive_term(const char *local) {
         fprintf(out,"%s = seed_%s(%s,operand_0); }\n",local,subtract?"sub":"add",local);
     }
 }
+#endif
 /* 保持各加減項的深度及錯誤位置。同層長鏈不消耗語法遞迴深度。 */
 static inline void term_chain(const char *local) {
     term(local);

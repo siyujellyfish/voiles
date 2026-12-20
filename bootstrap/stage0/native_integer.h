@@ -106,20 +106,15 @@ static void native_factor(unsigned depth) {
 #include "seed_runtime.h"
 extern int64_t voiles_operators_entry(SeedMachine *);
 static inline void condition_operand(void);
-static inline void additive_term(const char *local);
 static void native_product(unsigned depth);
 typedef struct { const char *mode, *position, *operation, *local; unsigned depth; int resume; } OperatorFrame;
 
 static int64_t operator_host(void *context,const char *op,const char *arg) {
     OperatorFrame *frame=context;
     unsigned depth=frame->depth;
-    if(!strcmp(op,"at")) return at(arg);
-    if(!strcmp(op,"operator_add")) {
-        if(!frame->local) abort();
-        additive_term(frame->local);
-        return 0;
-    }
+    if(!strcmp(op,"emit")) { fputs(arg,out); return 0; }
     if(!strcmp(op,"operator_mode")) {
+        if(!strcmp(arg,"rust")) return rust;
         if(!strcmp(arg,"resume")) return frame->resume;
         return !strcmp(frame->mode,arg);
     }
@@ -149,31 +144,26 @@ static int64_t operator_host(void *context,const char *op,const char *arg) {
         return 0;
     }
     if(!strcmp(op,"operator_operand")) {
-        unsigned slot=depth+(frame->operation!=NULL);
+        /* 具名暫存的右項自 operand_0 起算，巢狀運算保留左項的槽位。 */
+        unsigned slot=depth+(frame->operation && !frame->local);
         if(!strcmp(arg,"factor")) native_factor(slot);
         else if(!strcmp(arg,"product")) native_product(slot);
         else if(!strcmp(arg,"condition")) condition_operand();
+        else if(!strcmp(arg,"atom")) atom();
         else abort();
         return 0;
     }
-    int condition=!strcmp(frame->mode,"condition");
     if(!strcmp(op,"operator_open")) {
         if(frame->operation) abort();
         frame->operation=arg;
-        if(!condition) fputs("{\n",out);
-        else {
-            int conjunction=!strcmp(arg,"and");
-            if(rust) fputs(conjunction ? " && " : " || ",out);
-            else fputs(conjunction ? "if (!done && part) {\n" :
-                       "done = done || part; if (!done) {\n",out);
-        }
+        fputs("{\n",out);
         return 1;
     }
     if(strcmp(op,"operator_close") || !frame->operation) abort();
-    if(condition) {
-        if(!rust) fputs("}\n",out);
+    emit_arithmetic_site(frame->position);
+    if(frame->local) {
+        fprintf(out,"%s = seed_%s(%s,operand_0); }\n",frame->local,frame->operation,frame->local);
     } else {
-        emit_arithmetic_site(frame->position);
         fprintf(out,"operand_%u = seed_%s(operand_%u,operand_%u); }\n",
                 depth,frame->operation,depth,depth+1);
     }

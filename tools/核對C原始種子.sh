@@ -753,7 +753,13 @@ env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror -I"$src" \
     -Dvoiles_seed_entry=voiles_boolean_logic_entry -c "$work/logic.c" -o "$work/logic.o"
 env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror -I"$src" \
     -DVOILES_BOOLEAN_LOGIC "$work/logic-parser.c" "$src/stage.c" "$work/logic.o" -o "$work/logic-parser"
-env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子長運算式.py" "$work/standalone-parser" "$work/seed/compiler" "$work/seed/lexer" "$work/logic-parser"
+# 後代的 emit-rust 走 compiler.voil，另將運算單元接回小型解析器驗證其 Rust 路徑。
+"$work/seed/compiler" emit-c "$src/operators.voil" > "$work/operators.c"
+env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror -I"$src" \
+    -Dvoiles_seed_entry=voiles_operators_entry -c "$work/operators.c" -o "$work/operators.o"
+env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror -I"$src" \
+    -DVOILES_OPERATORS "$work/logic-parser.c" "$src/stage.c" "$work/operators.o" -o "$work/operators-parser"
+env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子長運算式.py" "$work/standalone-parser" "$work/seed/compiler" "$work/seed/lexer" "$work/logic-parser" "$work/operators-parser"
 env -i PATH="$work/bin" VOILES_PUBLIC_CLI=1 PYTHONUTF8=1 "$python" "$root/tools/核對種子呼叫圖.py" "$cli"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對M7十進位.py" "$cli"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對M7格式化.py" "$cli"

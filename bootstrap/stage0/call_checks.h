@@ -82,7 +82,7 @@ static void link_callee(CallGraph *g) {
 }
 
 #ifdef VOILES_CALL_CHECKS
-#include "seed_runtime.h"
+#include "indexed_unit.h"
 extern int64_t voiles_call_checks_entry(SeedMachine *);
 static int64_t call_host(void *context,const char *op,const char *fact) {
     CallGraph *g=context;
@@ -134,23 +134,15 @@ static void advance_alias_reads(CallGraph *g,size_t end) {
     int saved_mode=g->mode;
     size_t saved_limit=g->limit;
     g->mode=2;
-    while(g->aliases_seen<end) {
-        size_t remaining=end-g->aliases_seen;
-        g->limit=g->aliases_seen+(remaining>8192 ? 8192 : remaining);
-        SeedMachine machine={.context=g,.host=call_host};
-        if(voiles_call_checks_entry(&machine) || g->aliases_seen!=g->limit) abort();
-    }
+    SeedMachine machine={.context=g,.host=call_host};
+    if(run_indexed_unit(voiles_call_checks_entry,machine,&g->aliases_seen,&g->limit,end,8192)) abort();
     g->mode=saved_mode;
     g->limit=saved_limit;
 }
 static void build_call_edges(CallGraph *g) {
     g->mode=1;
-    while(g->cursor<call_checks.count) {
-        size_t remaining=call_checks.count-g->cursor;
-        g->limit=g->cursor+(remaining>8192 ? 8192 : remaining);
-        SeedMachine machine={.context=g,.host=call_host};
-        if(voiles_call_checks_entry(&machine) || g->cursor!=g->limit) abort();
-    }
+    SeedMachine machine={.context=g,.host=call_host};
+    if(run_indexed_unit(voiles_call_checks_entry,machine,&g->cursor,&g->limit,call_checks.count,8192)) abort();
     g->mode=0;
     g->cursor=0;
 }
@@ -158,14 +150,9 @@ static void build_call_edges(CallGraph *g) {
    每次最多 2048 個呼叫或佇列事件，內層別名巡覽另有預算。 */
 static int call_pass(CallGraph *g,int mode) {
     g->mode=mode;
-    while(g->cursor<call_checks.count) {
-        size_t remaining=call_checks.count-g->cursor;
-        g->limit=g->cursor+(remaining>2048 ? 2048 : remaining);
-        SeedMachine machine={.context=g,.host=call_host};
-        int64_t result=voiles_call_checks_entry(&machine);
-        if(result) return (int)result;
-        if(g->cursor!=g->limit) abort();
-    }
+    SeedMachine machine={.context=g,.host=call_host};
+    int64_t result=run_indexed_unit(voiles_call_checks_entry,machine,&g->cursor,&g->limit,call_checks.count,2048);
+    if(result) return (int)result;
     g->cursor=g->aliases_seen=g->last_read=0;
     return 0;
 }
