@@ -11,7 +11,8 @@ fn main()->int{
     if(host.c_fact("text") == 0){
         return host.c_line("int main(void) { SeedMachine s={0}; return seed_result(v_main(&s,0)); }")
     }
-    var status:int = host.c_line("int main(int argc,char **argv) { arg_count=argc-1; arg_values=argv+1; SeedMachine s={0};")
+    # 讓輸出管線斷開時的寫入錯誤由 print_text 在來源位置回報。
+    var status:int = host.c_line("int main(int argc,char **argv) { signal(SIGPIPE,SIG_IGN); arg_count=argc-1; arg_values=argv+1; SeedMachine s={0};")
     while(host.c_fact("more") != 0){
         status = status + host.c_runtime("init")
     }

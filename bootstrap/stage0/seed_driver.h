@@ -294,7 +294,7 @@ static void write_startup(int digits,int entry,int module) {
     if(host_imported) puts("int64_t voiles_seed_entry(SeedMachine *s) { return v_main(s,0); }");
     else if(digits) puts("int64_t voiles_digits_main(SeedMachine *s) { return v_main(s,0); }");
     else if(!entry && !module && uses_text) {
-        puts("int main(int argc,char **argv) { arg_count=argc-1; arg_values=argv+1; SeedMachine s={0};");
+        puts("int main(int argc,char **argv) { signal(SIGPIPE,SIG_IGN); arg_count=argc-1; arg_values=argv+1; SeedMachine s={0};");
         for(size_t i=0;i<shared_text.count;i++) printf("init_%zu();\n",i);
         puts("int64_t value=v_main(&s,0);");
         for(size_t i=shared_text.count;i>0;i--) printf("release(&local_%zu);\n",i-1);

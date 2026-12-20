@@ -30,6 +30,7 @@ const status:int = process_run("/bin/sh","-c","exit 38")
 return status + argc() + file_len(path)
 }""", encoding="utf-8")
     data = root / "甲.txt"
+    pipe_error = None
     for mode in ("check", "run", "build", "pack"):
         exe = root / mode
         args = [cli, mode, src]
@@ -48,6 +49,22 @@ return status + argc() + file_len(path)
         assert (result.returncode,result.stdout,result.stderr)==((0,"甲42\n","乙") if mode=="run" else (42,"甲","乙")), result
         assert data.read_text(encoding="utf-8")=="甲"
         data.unlink()
+
+        # 在啟動程式前關閉讀端，確定小量輸出在 fflush 時也會失敗。
+        command = args if mode == "run" else [exe, root]
+        reader, writer = os.pipe()
+        os.close(reader)
+        try:
+            broken = subprocess.run(command, cwd=root, stdout=writer, stderr=subprocess.PIPE,
+                                    encoding="utf-8", timeout=60)
+        finally:
+            os.close(writer)
+        assert broken.returncode == 1 and f"{src}:6:" in broken.stderr, broken
+        if pipe_error is None:
+            pipe_error = broken.stderr
+        assert broken.stderr == pipe_error, broken
+        data.unlink()
+
     raw = root / "raw.bin"
     raw.write_bytes(bytes([255, 42]))
     verify(cli, [
