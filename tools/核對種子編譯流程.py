@@ -5,12 +5,12 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-seed, compiler = (Path(p).resolve(strict=True) for p in sys.argv[1:])
+seed, compiler, lexer, reduced = (Path(p).resolve(strict=True) for p in sys.argv[1:])
 env = dict(os.environ, VOILES_PUBLIC_CLI='1')
 
 
-def run(binary, *args):
-    p = subprocess.run([binary, *args], capture_output=True, timeout=30, env=env, cwd=directory)
+def run(binary, *args, settings=env):
+    p = subprocess.run([binary, *args], capture_output=True, timeout=30, env=settings, cwd=directory)
     return p.returncode, p.stdout, p.stderr
 
 
@@ -26,7 +26,8 @@ with TemporaryDirectory() as directory:
     source.write_text('fn main()->int{return 42}\n', encoding='utf-8')
     for args in [[], ['--bad'], ['check', 'bad.txt'], ['check', source, '--tokens', 'none'],
                  ['build', source, '--', 'out'], ['pack', source, '-o'],
-                 ['run', source, 'extra'], ['emit-c', source, '-o', 'out'],
+                 ['check-single', source, '--tokens', 'none'], ['run', source, 'extra'],
+                 ['emit-c', source, '-o', 'out'],
                  ['emit-rust', source, '--tokens'], ['test', directory, 'extra']]:
         compare(args, 2)
     for args in [[source], ['check', source], ['check-single', source]]:
@@ -35,6 +36,63 @@ with TemporaryDirectory() as directory:
     for args in [['--version'], ['--help'], ['emit-c', source]]:
         if not compare(args, 0):
             raise AssertionError(args)
+
+    # 僅掛入命令與編譯單元時，不能選擇未連結的原生動作。
+    for args in [['--help'], ['--version'], ['test', directory], ['run', source],
+                 ['build', source, '-o', 'a'], ['pack', source, '-o', 'a']]:
+        if run(reduced, *args) != run(seed, '--bad'):
+            raise AssertionError(args)
+    if run(reduced, 'test') != run(seed, 'bad.txt') or run(reduced, 'check', source) != (0, b'', b''):
+        raise AssertionError('缺少原生建置能力時的入口判定錯誤')
+
+    # 空值與非空值都算已設定。一般程式診斷只額外影響 emit-c。
+    source.write_text('fn main()->int{\nreturn 1 + true\n}', encoding='utf-8')
+    raw = f'{source}:2:16: 關鍵字不能作為名稱\n'
+    public = f'{source}:2:1: 靜態錯誤: 需要已驗證的 int 返回值\n'
+    for cli in (None, '', '1'):
+        for program in (None, '', '1'):
+            settings = os.environ.copy()
+            for key, value in [('VOILES_PUBLIC_CLI', cli), ('VOILES_PROGRAM_DIAGNOSTICS', program)]:
+                if value is None:
+                    settings.pop(key, None)
+                else:
+                    settings[key] = value
+            for args, diagnostic in [
+                ([source], public if cli is not None else raw),
+                (['check', source], public),
+                (['emit-c', source], public if cli is not None or program is not None else raw),
+                (['emit-rust', source], raw),
+            ]:
+                for binary in (seed, compiler, reduced):
+                    result = run(binary, *args, settings=settings)
+                    if result != (1, b'', diagnostic.encode('utf-8')):
+                        raise AssertionError((binary, args, cli, program, result))
+
+    source.write_text('}\r\n{\n', encoding='utf-8')
+    compare(['check-single', source], 1)
+    expected = (f'{source}:1:1: 語法錯誤: 不成對的區塊右大括號\n'
+                f'{source}:2:1: 語法錯誤: 區塊左大括號缺少右大括號\n')
+    if run(compiler, 'check-single', source)[2] != expected.encode('utf-8'):
+        raise AssertionError('單檔括號診斷順序錯誤')
+
+    rows = Path(directory) / 'entry.tokens'
+    for module in ['host', 'demo']:
+        source.write_text(f'import {module}\nfn main()->int{{return 42}}\n', encoding='utf-8')
+        code, data, err = run(lexer, source, '--compact')
+        if code or err or not data:
+            raise AssertionError((module, code, err))
+        rows.write_text(data.decode('utf-8'), encoding='utf-8')
+        for mode in ['emit-c', 'emit-rust', 'emit-digits-c']:
+            args = [mode, source, '--tokens', rows]
+            if module == 'host':
+                code = int(mode == 'emit-digits-c')
+                compare(args, code)
+                if run(compiler, *args) != run(compiler, mode, source):
+                    raise AssertionError(('匯入探測後未還原游標', mode))
+            else:
+                compare(args, 1)
+                if run(compiler, *args)[2] != f'{source}:1:7: 記號輸入限單一來源\n'.encode('utf-8'):
+                    raise AssertionError(('記號匯入錯誤位置', mode))
 
     for body in [
         'return argc()', 'return stdout(arg(0))', 'return stderr("x")',
@@ -60,6 +118,8 @@ with TemporaryDirectory() as directory:
 
     for program, args in [
         ('fn main()->int{return argc()+40}', ['--', 'a', 'b']),
+        ('fn main()->int{return argc()+41}', ['--', '--tokens']),
+        ('fn main()->int{return argc()+40}', ['--', '', '-o']),
         ('fn main()->int{return process_run("/bin/sh","-c","exit 42")}', []),
         ('fn main()->int{return argc()}\nfn argc()->int{return 42}', []),
         ('fn main()->int{\nwrite_bytes("a",40,42)\nreturn file_byte("a",1)\n}', []),

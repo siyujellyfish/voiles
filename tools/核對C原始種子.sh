@@ -586,7 +586,16 @@ python=$(command -v python3)
 PYTHONUTF8=1 "$python" "$root/tools/盤點種子宿主.py" --root "$root" --check-boundaries
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子延後簽章.py" "$work/standalone-parser" "$work/seed/compiler" "$work/seed/lexer"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子原生輸出.py" "$work/standalone-parser" "$work/seed/compiler"
-env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子編譯流程.py" "$work/standalone-parser" "$work/seed/compiler"
+# 最小 C 種子只接入兩個流程單元，確認缺少原生建置能力時的命令判定。
+for unit in seed_options compile_driver; do
+    "$work/seed/compiler" emit-c "$src/$unit.voil" > "$work/$unit-driver.c"
+    env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror \
+        -Dvoiles_seed_entry=voiles_"$unit"_entry -I"$src" -c "$work/$unit-driver.c" -o "$work/$unit-driver.o"
+done
+env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror -I"$src" \
+    -DVOILES_SEED_OPTIONS -DVOILES_COMPILE_DRIVER "$src/seed.c" \
+    "$work/seed_options-driver.o" "$work/compile_driver-driver.o" -o "$work/reduced-driver"
+env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子編譯流程.py" "$work/standalone-parser" "$work/seed/compiler" "$work/seed/lexer" "$work/reduced-driver"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子區域規則.py" "$work/standalone-parser" "$work/seed/compiler"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子持有權.py" "$work/standalone-parser" "$work/seed/compiler"
 
