@@ -27,13 +27,12 @@ fn pending_read()->int{
     return 0
 }
 
-# 每次讀取一個來源事件，括號配對與恢復規則由語言單元決定。
+# 0～255 是略過空白後的首位元組。-1 到達檔尾，-2 未閉合註解，-3 跨段。
 fn scan_delimiters()->int{
     var status:int = 0
-    while(host.diagnostic_fact("scan_next") != 0){
-        if(host.diagnostic_fact("trivia_error") != 0){
-            status = status + host.diagnostic_fact("add_error")
-        }else if(host.diagnostic_fact("quote") != 0){
+    var byte:int = host.diagnostic_fact("scan_next")
+    while(byte >= 0){
+        if(byte == 34){
             if(host.diagnostic_fact("scan_quote") == 0){
                 status = status + host.diagnostic_fact("add_error")
             }
@@ -47,8 +46,11 @@ fn scan_delimiters()->int{
                 }else{status = status + host.diagnostic_fact("add_error")}
             }
         }
+        byte = host.diagnostic_fact("scan_next")
     }
-    return status
+    if(byte == -1){return status}
+    if(byte == -2){return status + host.diagnostic_fact("add_comment")}
+    return byte
 }
 
 # 兩份跨度各自有序；相同位置保留原本右側優先的規則。
@@ -222,21 +224,25 @@ fn token_shape()->int{
     return 0
 }
 
+# 檢查位置後再判斷記號類別。EOF 必須是最後一列，且恰好落在來源末端。
 fn token_load()->int{
     var status:int = 0
-    while(host.diagnostic_fact("row_next") != 0){
+    var step:int = host.diagnostic_fact("row_next")
+    while(step == 1){
         if(host.diagnostic_fact("row_position") == 0){return 1}
-        if(host.diagnostic_fact("row_eof") != 0){
-            if(host.diagnostic_fact("row_eof_valid") == 0){return 2}
+        const kind:int = host.diagnostic_fact("row_kind")
+        if(kind == 9){
+            if(host.diagnostic_fact("row_at_end") == 0 or host.diagnostic_fact("row_empty") == 0 or host.diagnostic_fact("row_last") == 0){return 2}
             status = status + host.diagnostic_fact("row_append")
             return status + host.diagnostic_fact("row_finish")
         }
-        if(host.diagnostic_fact("row_kind_valid") == 0){return 3}
+        if(kind < 1 or kind > 6 or host.diagnostic_fact("row_empty") != 0){return 3}
         status = status + host.diagnostic_fact("row_validate")
         status = status + host.diagnostic_fact("row_append")
         status = status + host.diagnostic_fact("row_advance")
+        step = host.diagnostic_fact("row_next")
     }
-    return status
+    return step
 }
 
 # 雙向修整共用空白規則。-1 到達下界，-2 在下一段繼續。

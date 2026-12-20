@@ -1563,6 +1563,24 @@ static void check_delimiter_boundaries(void) {
     assert(!fflush(stream) && ftell(stream)==0);
     assert(!fclose(stream));
 
+    /* 事件恰好填滿整段後，下一段可只有註解錯誤或檔尾。 */
+    char boundary[4104];
+    for(size_t n=2047;n<=2049;n++) {
+        memset(boundary,'+',n);
+        strcpy(boundary+n,"\r\n\"\"\"");
+        source=cursor=boundary;
+        stream=tmpfile();
+        assert(stream && collect_single_delimiters(stream)==1);
+        rewind(stream);
+        check_delimiter_line(stream,2,"多行註解缺少結束標記");
+        assert(fgetc(stream)==EOF && !ferror(stream) && !fclose(stream));
+        boundary[n]=0;
+        cursor=source;
+        stream=tmpfile();
+        assert(stream && !collect_single_delimiters(stream) && cursor==source+n);
+        assert(!fclose(stream));
+    }
+
     const char prefix[]="}\r\n\"{}\"\r\n# { }\r\n";
     const char pair[]="{\r\n\"broken\r\n";
     size_t capacity=sizeof prefix+count*(sizeof pair-1)+4;
@@ -2120,6 +2138,25 @@ static void check_token_load(void) {
     assert(tokens[LARGE].kind==9 && tokens[LARGE].start==end && tokens[LARGE].end==end);
     free(tokens); tokens=NULL; token_count=0;
 
+    /* EOF 也占一筆。讓 EOF 分別落在段末前、段末及次段第一筆。 */
+    for(size_t count=2046;count<=2048;count++) {
+        used=0;
+        for(size_t i=0;i<count;i++) {
+            input[i]='+';
+            int length=snprintf(rows+used,64,"5 %zu %zu\n",i,i+1);
+            assert(length>0 && length<64);
+            used+=(size_t)length;
+        }
+        strcpy(input+count,"\r\n#x");
+        int length=snprintf(rows+used,64,"9 %zu %zu\n",count+4,count+4);
+        assert(length>0 && length<64);
+        cursor=source=input;
+        read_tokens(rows);
+        assert(cursor==source && token_count==count+1 && tokens[count].kind==9);
+        assert(tokens[count].start==count+4 && tokens[count].end==count+4);
+        free(tokens); tokens=NULL; token_count=0;
+    }
+
     memset(input,'a',LARGE); input[LARGE]=0;
     validate_span((SeedToken){0,LARGE,2});
     memset(input,'7',LARGE);
@@ -2177,6 +2214,14 @@ static int token_span_rejection(const char *kind) {
         source=cursor="ab cd"; read_tokens("2 0 2\n2 2 5\n9 5 5\n");
     } else if(!strcmp(kind,"span-row-kind")) {
         source=cursor="ab"; read_tokens("7 0 2\n9 2 2\n");
+    } else if(!strcmp(kind,"span-row-wide")) {
+        source=cursor="ab"; read_tokens("4294967298 0 2\n9 2 2\n");
+    } else if(!strcmp(kind,"span-row-wide-eof")) {
+        source=cursor=""; read_tokens("4294967305 0 0\n");
+    } else if(!strcmp(kind,"span-row-early")) {
+        source=cursor="ab"; read_tokens("9 0 2\n");
+    } else if(!strcmp(kind,"span-row-order")) {
+        source=cursor="ab"; read_tokens("7 1 2\n");
     } else if(!strcmp(kind,"span-row-eof")) {
         source=cursor="ab"; read_tokens("2 0 2\n9 2 2\n9 2 2\n");
     } else if(!strcmp(kind,"span-row-zero")) {

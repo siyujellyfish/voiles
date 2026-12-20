@@ -1,4 +1,4 @@
-#include "seed_runtime.h"
+#include "scan_unit.h"
 extern int64_t voiles_flow_scan_entry(SeedMachine *);
 static int delayed_declaration(void);
 
@@ -7,7 +7,8 @@ typedef struct {
     ScanMode mode;
     Span n;
     int64_t depth;
-    int budget, resume, final_block;
+    size_t budget;
+    int resume, final_block;
 } ScanFrame;
 
 static int64_t look_host(void *context,const char *op,const char *key) {
@@ -53,21 +54,22 @@ static int64_t look_host(void *context,const char *op,const char *key) {
     abort();
 }
 
+/* 深度零也能續讀。保留區塊深度與末尾 except 狀態，再交回共用游標檢查。 */
+static int64_t flow_segment(SeedMachine *machine) {
+    ScanFrame *f=machine->context;
+    int64_t result=voiles_flow_scan_entry(machine);
+    if(result<2) return result;
+    f->depth=result-2;
+    f->resume=1;
+    return 2;
+}
+
 static int scan_flow(ScanMode mode) {
     const char *saved=cursor;
     ScanFrame frame={.mode=mode};
     if(mode==SCAN_STATEMENT) frame.n=peek_word();
-    int64_t result;
-    do {
-        const char *start=cursor;
-        frame.budget=2048;
-        SeedMachine machine={.context=&frame,.host=look_host};
-        result=voiles_flow_scan_entry(&machine);
-        if(result<2) break;
-        if(frame.budget || cursor<=start) abort();
-        frame.depth=result-2;
-        frame.resume=1;
-    } while(1);
+    SeedMachine machine={.context=&frame,.host=look_host};
+    int64_t result=run_scan_unit(flow_segment,machine,&frame.budget,&cursor,2,0);
     /* Failed block scans report the offending symbol. Only a committed
        signature scan consumes input on success. */
     if(result==-1) error("缺少區塊結尾");

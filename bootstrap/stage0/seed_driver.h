@@ -449,8 +449,8 @@ typedef struct {
     const char *previous, *site;
     Span item;
     FILE *stream;
-    size_t line, column, i, j, budget;
-    int mode, done, trivia_error;
+    size_t line, column, i, j, budget, merged, limit;
+    int mode;
 } DelimiterScan;
 
 static void delimiter_report(DelimiterScan *q,const char *reason) {
@@ -472,16 +472,13 @@ static int64_t delimiter_host(void *context,const char *op,const char *key) {
     if(!strcmp(key,"delimiter_mode")) return q->mode;
     if(q->mode==1) {
         if(!strcmp(key,"scan_next")) {
-            if(q->done || !q->budget) return 0;
+            if(!q->budget) return SCAN_MORE;
             --q->budget;
-            q->trivia_error=scan_source_trivia()<0;
+            int trivia=scan_source_trivia();
             q->site=cursor;
-            if(q->trivia_error) { q->done=1; return 1; }
-            if(!*cursor) { q->done=1; return 0; }
-            return 1;
+            if(trivia<0) return -2;
+            return *cursor ? (unsigned char)*cursor : -1;
         }
-        if(!strcmp(key,"trivia_error")) return q->trivia_error;
-        if(!strcmp(key,"quote")) return *q->site=='"';
         if(!strcmp(key,"scan_quote")) { ++cursor; return scan_quoted_end(1); }
         if(!strcmp(key,"scan_symbol")) return scan_seed_symbol(NULL);
         if(!strcmp(key,"has_open")) return q->open.count!=0;
@@ -490,16 +487,16 @@ static int64_t delimiter_host(void *context,const char *op,const char *key) {
             if(!q->open.count) abort();
             --q->open.count;
         } else if(!strcmp(key,"add_error")) {
-            size_t length=q->trivia_error ? strlen(q->site) : (size_t)(cursor-q->site);
-            append(&q->errors,(Span){q->site,length});
+            append(&q->errors,(Span){q->site,(size_t)(cursor-q->site)});
+        } else if(!strcmp(key,"add_comment")) {
+            append(&q->errors,(Span){q->site,strlen(q->site)});
         } else abort();
         return 0;
     }
     if(q->mode!=2) abort();
     if(!strcmp(key,"merge_next")) {
-        if(!q->budget || (q->i==q->open.count && q->j==q->errors.count)) return 0;
-        --q->budget;
-        return 1;
+        q->merged=q->i+q->j;
+        return q->merged<q->limit;
     }
     if(!strcmp(key,"has_error")) return q->j<q->errors.count;
     if(!strcmp(key,"has_left")) return q->i<q->open.count;
@@ -523,21 +520,15 @@ static int64_t delimiter_host(void *context,const char *op,const char *key) {
     return 0;
 }
 static void scan_delimiter_events(DelimiterScan *q) {
+    SeedMachine machine={.context=q,.host=delimiter_host};
     q->mode=1;
-    while(!q->done) {
-        const char *before=cursor;
-        q->budget=2048;
-        SeedMachine machine={.context=q,.host=delimiter_host};
-        if(voiles_diagnostic_entry(&machine) || (!q->done && (q->budget || cursor<=before))) abort();
-    }
+    if(run_scan_unit(voiles_diagnostic_entry,machine,&q->budget,&cursor,SCAN_MORE,0)) abort();
+    /* 兩張表已固定，按已選取的總數續讀，兩個索引分別保留原順序。 */
+    if(q->open.count>SIZE_MAX-q->errors.count) abort();
     q->mode=2;
-    while(q->i<q->open.count || q->j<q->errors.count) {
-        size_t i=q->i,j=q->j;
-        q->budget=2048;
-        SeedMachine machine={.context=q,.host=delimiter_host};
-        if(voiles_diagnostic_entry(&machine) || (i==q->i && j==q->j)) abort();
-        if((q->i<q->open.count || q->j<q->errors.count) && q->budget) abort();
-    }
+    size_t count=q->open.count+q->errors.count;
+    if(run_indexed_unit(voiles_diagnostic_entry,machine,&q->merged,&q->limit,count,2048)) abort();
+    if(q->i!=q->open.count || q->j!=q->errors.count) abort();
 }
 #else
 static void scan_delimiter_events(DelimiterScan *q) {
