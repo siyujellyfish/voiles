@@ -119,28 +119,32 @@ fn atom()->int{
 # 種子溢位診斷使用已消耗數字後的游標，公開模式則由宿主復原起點。
 fn public_magnitude()->int{
     var status:int = 0
-    while(host.int_fact("literal_next") != 0){
+    var step:int = host.int_fact("literal_next")
+    while(step == 1){
         if(host.int_fact("literal_separator") != 0){
             status = status + host.int_fact("literal_consume")
         }else if(host.int_fact("literal_valid") == 0){
             if(host.int_fact("literal_found") == 0){return -2}
-            return status + host.int_fact("literal_stop")
+            return status
         }else{
             if(host.int_fact("literal_overflow") != 0){return -1}
             status = status + host.int_fact("literal_commit") + host.int_fact("literal_consume")
         }
+        step = host.int_fact("literal_next")
     }
-    return status
+    return status + step
 }
 
 fn seed_magnitude()->int{
     var status:int = 0
-    while(host.int_fact("literal_next") != 0){
+    var step:int = host.int_fact("literal_next")
+    while(step == 1){
         status = status + host.int_fact("literal_consume")
         if(host.int_fact("literal_overflow") != 0){return -1}
         status = status + host.int_fact("literal_commit")
+        step = host.int_fact("literal_next")
     }
-    return status
+    return status + step
 }
 
 fn main()->int{

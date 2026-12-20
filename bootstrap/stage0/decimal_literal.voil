@@ -1,23 +1,30 @@
 import host
 
 # 模式 1/2 掃描整數及小數部分，3 查詢捨入尾端是否含非零位。
+# -1 代表輸入結束，-3 要求續讀。整數最多讀取 17 位有效數字及 385 位指數空間。
 fn scan_digits(mode:int)->int{
     var status:int = 0
-    while(host.decimal_fact("scan_next") != 0){
-        if(host.decimal_fact("has_first") == 0 and host.decimal_fact("nonzero") != 0){
+    var digit:int = host.decimal_fact("scan_next")
+    while(digit >= 0){
+        if(digit != 0 and host.decimal_fact("has_first") == 0){
             status = status + host.decimal_fact("first")
         }
         status = status + host.decimal_fact("advance")
-        if(mode == 1 and host.decimal_fact("integer_overflow") != 0){return -1}
+        if(mode == 1 and host.decimal_fact("integer_length") > 17 + 385){return -1}
+        digit = host.decimal_fact("scan_next")
     }
-    return status
+    if(digit == -1){return status}
+    return digit
 }
 
 fn scan_sticky()->int{
-    while(host.decimal_fact("tail_next") != 0){
-        if(host.decimal_fact("tail_nonzero") != 0){return 1}
+    var byte:int = host.decimal_fact("tail_next")
+    while(byte >= 0){
+        if(byte != 48 and byte != 46){return 1}
+        byte = host.decimal_fact("tail_next")
     }
-    return 0
+    if(byte == -1){return 0}
+    return byte
 }
 
 fn main()->int{

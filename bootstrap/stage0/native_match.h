@@ -6,8 +6,8 @@ static int64_t case_scan_host(void *context,const char *op,const char *key) {
     if(strcmp(op,"diagnostic_fact")) abort();
     if(!strcmp(key,"delimiter_mode")) return 17;
     if(!strcmp(key,"case_next")) {
-        if(!q->budget || !word(*cursor)) return 0;
-        --q->budget;
+        int step=scan_step(&q->budget,word(*cursor));
+        if(step!=1) return step;
         char c=*cursor++;
         q->value=digit(c)?(unsigned)(c-'0'):c>='a' && c<='f'?(unsigned)(c-'a'+10):
                  c>='A' && c<='F'?(unsigned)(c-'A'+10):16;
@@ -20,17 +20,13 @@ static int64_t case_scan_host(void *context,const char *op,const char *key) {
 }
 static uint64_t scan_case_magnitude(unsigned base,uint64_t limit,int initializer,const char *literal) {
     CaseScan q={.base=base,.limit=limit};
-    while(word(*cursor)) {
-        const char *before=cursor;
-        q.budget=2048;
-        SeedMachine machine={.context=&q,.host=case_scan_host};
-        int64_t result=voiles_diagnostic_entry(&machine);
-        if(result==2 && initializer && program_diagnostics && !single_source_io) {
-            cursor=literal; error("語法錯誤: 整數初值超出範圍");
-        }
-        if(result==1 || result==2) value_failure("無效整數模式");
-        if(result || cursor<=before || (word(*cursor) && q.budget)) abort();
+    SeedMachine machine={.context=&q,.host=case_scan_host};
+    int64_t result=run_scan_unit(voiles_diagnostic_entry,machine,&q.budget,&cursor,SCAN_MORE,0);
+    if(result==2 && initializer && program_diagnostics && !single_source_io) {
+        cursor=literal; error("語法錯誤: 整數初值超出範圍");
     }
+    if(result==1 || result==2) value_failure("無效整數模式");
+    if(result || word(*cursor)) abort();
     return q.magnitude;
 }
 #endif

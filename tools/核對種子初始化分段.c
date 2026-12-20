@@ -1928,6 +1928,25 @@ static void check_trivia_boundaries(void) {
     puts("空白及註解跨段通過");
 }
 
+#ifdef VOILES_DIAGNOSTIC
+/* 把每一種位元組放在次段開頭，逐一比對首代的名稱及數字規則。 */
+static void check_token_byte_classes(void) {
+    char input[2049];
+    memset(input,'0',2048);
+    for(int mode=10;mode<=11;mode++) {
+        for(int c=0;c<=255;c++) {
+            input[2048]=(char)c;
+            int accepted=mode==10 ? word(input[2048]) : digit(input[2048]);
+            TokenSpan q={.next=input,.end=input+sizeof input,.mode=mode};
+            SeedMachine machine={.context=&q,.host=token_span_host};
+            int64_t result=run_scan_unit(voiles_diagnostic_entry,machine,&q.budget,&q.next,SCAN_MORE,0);
+            assert(result==(accepted ? 0 : mode==10 ? 1 : 2));
+            assert(q.next==input+2048+accepted && q.budget==2047);
+        }
+    }
+}
+#endif
+
 /* 精簡記號查詢可倒退，空白間隙與檔尾仍遵循原 lower_bound。
    數字欄位可包含任意長度的前導零，不截斷無號最大值。 */
 static void check_token_lookup(void) {
@@ -2189,6 +2208,13 @@ static void check_source_boundaries(void) {
     source=cursor=input; tokens=table; token_count=LARGE+1;
     assert(scan_symbol_chain(table,LARGE)==table+LARGE-1);
     assert(take(input) && cursor==input+LARGE);
+    for(size_t span=2047;span<=2049;span++) {
+        assert(scan_symbol_chain(table+2,2+span)==table+1+span);
+        table[2+span].start++;
+        assert(scan_symbol_chain(table+2,LARGE)==table+1+span);
+        table[2+span].start--;
+    }
+    assert(scan_symbol_chain(table+LARGE,LARGE+1)==table+LARGE);
     cursor=input;
     table[2048].kind=2;
     assert(!take(input) && cursor==input);
@@ -2214,6 +2240,52 @@ static void check_source_boundaries(void) {
     puts("來源游標、符號鏈及宣告重掃通過");
 }
 
+/* 末位恰為 5 時，跨段尾數中的最後一個非零位決定是否進位。 */
+static void check_numeric_boundaries(void) {
+    const char *saved_source=source,*saved_cursor=cursor,*saved_start=decimal_start;
+    const int64_t one=383*DEC_RADIX+DEC_RADIX/10;
+    const char halfway[]="1.0000000000000005";
+    char input[BOUNDARY+64];
+    assert(!tokens);
+    const size_t lengths[]={0,2047,2048,2049,4096,BOUNDARY};
+    for(size_t i=0;i<sizeof lengths/sizeof *lengths;i++) {
+        size_t count=lengths[i],start=sizeof halfway-1;
+        memcpy(input,halfway,start);
+        memset(input+start,'0',count);
+        strcpy(input+start+count,";");
+        source=cursor=input;
+        assert(decimal_literal_value()==one && cursor==input+start+count);
+        strcpy(input+start+count,"1;");
+        cursor=input;
+        assert(decimal_literal_value()==one+1 && cursor==input+start+count+1);
+        strcpy(input,"-0x");
+        memset(input+3,'0',count);
+        strcpy(input+3+count,"8000000000000000;");
+        cursor=input;
+        assert(case_integer(0)==INT64_MIN && *cursor==';');
+#ifdef VOILES_INTEGER_VALUES
+        /* 公開常值可跨段消耗分隔符，不可吞掉尾端符號。 */
+        memset(input,'_',count);
+        strcpy(input+count,"9223372036854775807;");
+        cursor=input;
+        MagnitudeScan q={.limit=INT64_MAX,.base=10,.mode=1};
+#ifdef VOILES_SEED_DIGITS
+        q.advance=seed_digit_decimal;
+#endif
+        assert(scan_magnitude(&q)==0 && q.value==INT64_MAX && *cursor==';');
+        cursor=input;
+        input[count+18]='8';
+        q.value=0; q.found=0;
+        assert(scan_magnitude(&q)==-1 && cursor==input+count+18);
+        cursor=input;
+        input[count]=';';
+        q.value=0; q.found=0;
+        assert(scan_magnitude(&q)==-2 && cursor==input+count);
+#endif
+    }
+    decimal_start=saved_start;
+    source=saved_source; cursor=saved_cursor;
+}
 static void check_final_source_scans(void) {
     const char *saved_source=source,*saved_cursor=cursor;
     assert(!tokens);
@@ -2445,10 +2517,14 @@ int main(int argc,char **argv) {
     check_read_diagnostics();
     check_source_spans();
     check_trivia_boundaries();
+#ifdef VOILES_DIAGNOSTIC
+    check_token_byte_classes();
+#endif
     check_token_lookup();
     check_token_hint();
     check_token_load();
     check_source_boundaries();
+    check_numeric_boundaries();
     check_final_source_scans();
     check_scope();
     check_join();

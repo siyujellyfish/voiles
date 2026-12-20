@@ -20,7 +20,7 @@ static int decimal_name(Span n) {
 }
 
 #ifdef VOILES_DECIMAL_LITERAL
-#include "seed_runtime.h"
+#include "scan_unit.h"
 extern int64_t voiles_decimal_literal_entry(SeedMachine *);
 /* point 是第一個非零位相對小數點的位置。尾端不足一位時以 0 補齊。 */
 typedef struct { const char *next, *end; int64_t point; } DecimalInput;
@@ -35,15 +35,13 @@ static int64_t decimal_scan_fact(void *context,const char *op,const char *key) {
     if(strcmp(op,"decimal_fact")) abort();
     if(!strcmp(key,"mode")) return q->mode;
     if(!strcmp(key,"scan_next")) {
-        if(!q->budget || !digit(*cursor)) return 0;
-        --q->budget;
-        return 1;
+        int step=scan_step(&q->budget,digit(*cursor));
+        return step==1 ? *cursor-'0' : step ? step : -1;
     }
     if(!strcmp(key,"has_first")) return q->first!=NULL;
-    if(!strcmp(key,"nonzero")) return *cursor!='0';
     if(!strcmp(key,"first")) q->first=cursor;
     else if(!strcmp(key,"advance")) ++cursor;
-    else if(!strcmp(key,"integer_overflow")) return cursor-decimal_start>17+385;
+    else if(!strcmp(key,"integer_length")) return cursor-decimal_start;
     else abort();
     return 0;
 }
@@ -51,40 +49,31 @@ static int64_t decimal_scan_fact(void *context,const char *op,const char *key) {
 /* 不限制小數長度；每段保持首個非零位，整數溢位仍在原始位置拒絕。 */
 static void decimal_scan_digits(DecimalScan *q,int mode) {
     q->mode=mode;
-    while(digit(*cursor)) {
-        const char *before=cursor;
-        q->budget=2048;
-        SeedMachine machine={.context=q,.host=decimal_scan_fact};
-        int64_t result=voiles_decimal_literal_entry(&machine);
-        if(result==-1) decimal_overflow();
-        if(result || cursor<=before || (digit(*cursor) && q->budget)) abort();
-    }
+    SeedMachine machine={.context=q,.host=decimal_scan_fact};
+    int64_t result=run_scan_unit(voiles_decimal_literal_entry,machine,&q->budget,&cursor,SCAN_MORE,0);
+    if(result==-1) decimal_overflow();
+    if(result) abort();
 }
 
-typedef struct { const char *next, *end; size_t budget; char current; } DecimalTail;
+typedef struct { const char *next, *end; size_t budget; } DecimalTail;
 static int64_t decimal_tail_fact(void *context,const char *op,const char *key) {
     DecimalTail *q=context;
     if(strcmp(op,"decimal_fact")) abort();
     if(!strcmp(key,"mode")) return 3;
     if(!strcmp(key,"tail_next")) {
-        if(q->next==q->end || !q->budget) return 0;
-        --q->budget;
-        q->current=*q->next++;
-        return 1;
+        int byte=scan_byte(&q->budget,q->next,q->end);
+        if(byte>=0) ++q->next;
+        return byte;
     }
-    if(!strcmp(key,"tail_nonzero")) return q->current!='0' && q->current!='.';
     abort();
 }
 static int decimal_sticky(const DecimalInput *input) {
+    if(input->next==input->end) return 0;
     DecimalTail q={.next=input->next,.end=input->end};
-    while(q.next<q.end) {
-        const char *before=q.next;
-        q.budget=2048;
-        SeedMachine machine={.context=&q,.host=decimal_tail_fact};
-        int64_t result=voiles_decimal_literal_entry(&machine);
-        if(result==1) return 1;
-        if(result || q.next<=before || (q.next<q.end && q.budget)) abort();
-    }
+    SeedMachine machine={.context=&q,.host=decimal_tail_fact};
+    int64_t result=run_scan_unit(voiles_decimal_literal_entry,machine,&q.budget,&q.next,SCAN_MORE,0);
+    if(result==1) return 1;
+    if(result || q.next!=q.end) abort();
     return 0;
 }
 static int64_t decimal_fact(void *context,const char *op,const char *key) {

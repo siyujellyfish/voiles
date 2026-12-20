@@ -5,6 +5,7 @@ static SeedToken *tokens;
 static size_t token_count;
 
 #ifdef VOILES_DIAGNOSTIC
+#include "scan_unit.h"
 /* 僅保存索引，不保留記號指標。每次按當前表重驗 lower_bound 的兩側，
    因此來源倒退、表被替換或重配後，舊提示也不會跳過邊界診斷。 */
 static size_t token_hint;
@@ -62,8 +63,8 @@ static int64_t token_number_host(void *context,const char *op,const char *key) {
     if(strcmp(op,"diagnostic_fact")) abort();
     if(!strcmp(key,"delimiter_mode")) return 9;
     if(!strcmp(key,"number_next")) {
-        if(!q->budget || !digit(*q->next)) return 0;
-        --q->budget;
+        int step=scan_step(&q->budget,digit(*q->next));
+        if(step!=1) return step;
         q->digit=(unsigned)(*q->next++-'0');
         return 1;
     }
@@ -77,14 +78,10 @@ static size_t token_number(const char **row,char separator) {
     if(!digit(*p)) error("記號欄位需要十進位數字");
 #ifdef VOILES_DIAGNOSTIC
     TokenNumber q={.next=p};
-    while(digit(*q.next)) {
-        const char *before=q.next;
-        q.budget=2048;
-        SeedMachine machine={.context=&q,.host=token_number_host};
-        int64_t result=voiles_diagnostic_entry(&machine);
-        if(result==-1) error("記號數值溢位");
-        if(result || q.next<=before || (digit(*q.next) && q.budget)) abort();
-    }
+    SeedMachine machine={.context=&q,.host=token_number_host};
+    int64_t result=run_scan_unit(voiles_diagnostic_entry,machine,&q.budget,&q.next,SCAN_MORE,0);
+    if(result==-1) error("記號數值溢位");
+    if(result || digit(*q.next)) abort();
     p=q.next;
     size_t value=q.value;
 #else
@@ -107,31 +104,21 @@ static int64_t token_span_host(void *context,const char *op,const char *key) {
     TokenSpan *q=context;
     if(strcmp(op,"diagnostic_fact")) abort();
     if(!strcmp(key,"delimiter_mode")) return q->mode;
-    if(!strcmp(key,"validate_next")) {
-        if(q->next==q->end || !q->budget) return 0;
-        --q->budget;
-        return 1;
-    }
-    if(!strcmp(key,"validate_word")) return word(*q->next);
-    if(!strcmp(key,"validate_digit")) return digit(*q->next);
-    if(!strcmp(key,"validate_byte")) return (unsigned char)*q->next;
+    if(!strcmp(key,"validate_next")) return scan_byte(&q->budget,q->next,q->end);
     if(!strcmp(key,"validate_end")) return q->next==q->end;
     if(!strcmp(key,"validate_advance")) { ++q->next; return 0; }
     abort();
 }
 static void validate_token_body(const char *p,const char *end,int mode) {
     TokenSpan q={.next=p,.end=end,.mode=mode};
-    while(q.next<q.end) {
-        const char *before=q.next;
-        q.budget=2048;
-        SeedMachine machine={.context=&q,.host=token_span_host};
-        int64_t result=voiles_diagnostic_entry(&machine);
-        if(result==1) error("無效名稱跨度");
-        if(result==2) error("整數跨度錯誤");
-        if(result==3) error("字串跨度錯誤");
-        if(result==4) error("字串跳脫未完成");
-        if(result || q.next<=before || q.next>q.end || (q.next<q.end && q.budget)) abort();
-    }
+    if(p==end) return;
+    SeedMachine machine={.context=&q,.host=token_span_host};
+    int64_t result=run_scan_unit(voiles_diagnostic_entry,machine,&q.budget,&q.next,SCAN_MORE,0);
+    if(result==1) error("無效名稱跨度");
+    if(result==2) error("整數跨度錯誤");
+    if(result==3) error("字串跨度錯誤");
+    if(result==4) error("字串跳脫未完成");
+    if(result || q.next!=end) abort();
 }
 /* 記號表已保證非空且位於來源內。次位可讀到結尾 NUL，箭頭判斷
    不能因為輸入記號被錯誤切成一位就改用一般符號規則。 */
@@ -196,7 +183,6 @@ static void validate_span(SeedToken t) {
 
 /* 註解內部的換行不分隔語句。 */
 #ifdef VOILES_DIAGNOSTIC
-#include "scan_unit.h"
 typedef struct { size_t budget; int newline; } TriviaScan;
 static int64_t trivia_host(void *context,const char *op,const char *key) {
     TriviaScan *q=context;
