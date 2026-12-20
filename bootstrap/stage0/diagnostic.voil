@@ -124,19 +124,23 @@ fn trivia()->int{
     return 2
 }
 
+# 讀取原始位元組時，-1 代表結束，-3 代表還有資料。輸出 C 字串須跳脫問號。
 fn quoted_output(path:int)->int{
     var status:int = 0
-    while(host.diagnostic_fact("output_next") != 0){
+    var byte:int = host.diagnostic_fact("output_next")
+    while(byte >= 0){
         if(path != 0){
             status = status + host.diagnostic_fact("output_octal")
         }else{
-            if(host.diagnostic_fact("output_question") != 0){
+            if(byte == 63){
                 status = status + host.diagnostic_fact("output_escape")
             }
             status = status + host.diagnostic_fact("output_byte")
         }
+        byte = host.diagnostic_fact("output_next")
     }
-    return status
+    if(byte == -1){return status}
+    return byte
 }
 
 # 優先檢查原位置及前後一筆。跳躍、回溯或換表時仍可對全表二分搜尋。
@@ -156,23 +160,25 @@ fn token_search()->int{
 
 fn token_number()->int{
     var status:int = 0
-    while(host.diagnostic_fact("number_next") != 0){
+    var step:int = host.diagnostic_fact("number_next")
+    while(step == 1){
         if(host.diagnostic_fact("number_overflow") != 0){return -1}
         status = status + host.diagnostic_fact("number_commit")
+        step = host.diagnostic_fact("number_next")
     }
-    return status
+    return status + step
 }
 
 # 名稱／整數逐位驗證，字串的跳脫可跨段但不可吞掉結尾引號。
 fn token_span(mode:int)->int{
     var status:int = 0
-    while(host.diagnostic_fact("validate_next") != 0){
+    var byte:int = host.diagnostic_fact("validate_next")
+    while(byte >= 0){
         if(mode == 10){
-            if(host.diagnostic_fact("validate_word") == 0){return 1}
+            if(byte != 95 and (byte < 65 or byte > 90) and (byte < 97 or byte > 122) and (byte < 48 or byte > 57)){return 1}
         }else if(mode == 11){
-            if(host.diagnostic_fact("validate_digit") == 0){return 2}
+            if(byte < 48 or byte > 57){return 2}
         }else{
-            const byte:int = host.diagnostic_fact("validate_byte")
             if(byte == 34 or byte == 13 or byte == 10){return 3}
             if(byte == 92){
                 status = status + host.diagnostic_fact("validate_advance")
@@ -180,8 +186,10 @@ fn token_span(mode:int)->int{
             }
         }
         status = status + host.diagnostic_fact("validate_advance")
+        byte = host.diagnostic_fact("validate_next")
     }
-    return status
+    if(byte == -1){return status}
+    return byte
 }
 
 # 名稱先讀完整跨度才核對截斷與分類，數字則先拒絕種類錯誤或截斷。
@@ -254,21 +262,25 @@ fn symbol_chain()->int{
 }
 fn declaration_separator()->int{
     var status:int = 0
-    while(host.diagnostic_fact("declaration_next") != 0){
+    var step:int = host.diagnostic_fact("declaration_next")
+    while(step == 1){
         status = status + host.diagnostic_fact("declaration_symbol")
         status = status + host.diagnostic_fact("declaration_trivia")
+        step = host.diagnostic_fact("declaration_next")
     }
-    return status
+    return status + step
 }
 
 fn case_magnitude()->int{
     var status:int = 0
-    while(host.diagnostic_fact("case_next") != 0){
+    var step:int = host.diagnostic_fact("case_next")
+    while(step == 1){
         if(host.diagnostic_fact("case_valid") == 0){return 1}
         if(host.diagnostic_fact("case_overflow") != 0){return 2}
         status = status + host.diagnostic_fact("case_commit")
+        step = host.diagnostic_fact("case_next")
     }
-    return status
+    return status + step
 }
 fn precision_zeros()->int{
     var state:int = host.diagnostic_fact("zero_next")

@@ -230,17 +230,16 @@ static inline const char *trim_source(const char *p,const char *floor,int all,in
 }
 
 #ifdef VOILES_DIAGNOSTIC
-typedef struct { const SeedToken *next; size_t end,budget; } SymbolChain;
+#include "indexed_unit.h"
+typedef struct { size_t next,limit,end; } SymbolChain;
 static int64_t symbol_chain_host(void *context,const char *op,const char *key) {
     SymbolChain *q=context;
     if(strcmp(op,"diagnostic_fact")) abort();
     if(!strcmp(key,"delimiter_mode")) return 15;
     if(!strcmp(key,"chain_next")) {
-        if(!q->budget) return 2;
-        const SeedToken *t=q->next;
-        if(t->end>=q->end || t->kind!=5 || t+1>=tokens+token_count ||
-           t[1].kind!=5 || t->end!=t[1].start) return 0;
-        --q->budget;
+        if(q->next==q->limit) return 0;
+        const SeedToken *t=&tokens[q->next];
+        if(t->end>=q->end || t->kind!=5 || t[1].kind!=5 || t->end!=t[1].start) return 2;
         ++q->next;
         return 1;
     }
@@ -249,17 +248,13 @@ static int64_t symbol_chain_host(void *context,const char *op,const char *key) {
 #endif
 static const SeedToken *scan_symbol_chain(const SeedToken *t,size_t end) {
 #ifdef VOILES_DIAGNOSTIC
-    SymbolChain q={.next=t,.end=end};
-    /* 單一記號是最常見情形，無需額外執行機器。 */
-    if(t->end>=end || t->kind!=5) return t;
-    for(;;) {
-        const SeedToken *before=q.next;
-        q.budget=2048;
-        SeedMachine machine={.context=&q,.host=symbol_chain_host};
-        int64_t result=voiles_diagnostic_entry(&machine);
-        if(!result) return q.next;
-        if(result!=2 || q.budget || q.next<=before) abort();
-    }
+    /* 最後一筆沒有後繼，不對它讀取 t[1]。 */
+    if(t->end>=end || t->kind!=5 || !token_count) return t;
+    SymbolChain q={.next=(size_t)(t-tokens),.end=end};
+    SeedMachine machine={.context=&q,.host=symbol_chain_host};
+    int64_t result=run_indexed_unit(voiles_diagnostic_entry,machine,&q.next,&q.limit,token_count-1,2048);
+    if(result && result!=2) abort();
+    return &tokens[q.next];
 #else
     while(t->end<end && t->kind==5 && t[1].kind==5 && t->end==t[1].start) ++t;
     return t;
@@ -344,11 +339,7 @@ static int64_t declaration_scan_host(void *context,const char *op,const char *ke
     DeclarationScan *q=context;
     if(strcmp(op,"diagnostic_fact")) abort();
     if(!strcmp(key,"delimiter_mode")) return 16;
-    if(!strcmp(key,"declaration_next")) {
-        if(cursor>=q->end || !q->budget) return 0;
-        --q->budget;
-        return 1;
-    }
+    if(!strcmp(key,"declaration_next")) return scan_step(&q->budget,cursor<q->end);
     if(!strcmp(key,"declaration_symbol")) { (void)scan_seed_symbol("字串未結束"); return 0; }
     if(!strcmp(key,"declaration_trivia")) { q->separated=skip_source_trivia(); return 0; }
     abort();
@@ -357,12 +348,9 @@ static int64_t declaration_scan_host(void *context,const char *op,const char *ke
 static int declaration_separator(const char *end) {
 #ifdef VOILES_DIAGNOSTIC
     DeclarationScan q={.end=end};
-    while(cursor<end) {
-        const char *before=cursor;
-        q.budget=2048;
-        SeedMachine machine={.context=&q,.host=declaration_scan_host};
-        if(voiles_diagnostic_entry(&machine) || cursor<=before || (cursor<end && q.budget)) abort();
-    }
+    if(cursor>=end) return 0;
+    SeedMachine machine={.context=&q,.host=declaration_scan_host};
+    if(run_scan_unit(voiles_diagnostic_entry,machine,&q.budget,&cursor,SCAN_MORE,0) || cursor<end) abort();
     return q.separated;
 #else
     int separated=0;
@@ -439,28 +427,20 @@ static int64_t quoted_output_host(void *context,const char *op,const char *key) 
     QuotedOutput *q=context;
     if(strcmp(op,"diagnostic_fact")) abort();
     if(!strcmp(key,"delimiter_mode")) return q->path ? 19 : 7;
-    if(!strcmp(key,"output_next")) {
-        if(q->next==q->end || !q->budget) return 0;
-        --q->budget;
-        return 1;
-    }
+    if(!strcmp(key,"output_next")) return scan_byte(&q->budget,q->next,q->end);
     if(!strcmp(key,"output_octal")) {
         fprintf(q->stream,"\\%03o",(unsigned)(unsigned char)*q->next++);
         return 0;
     }
-    if(!strcmp(key,"output_question")) return *q->next=='?';
     if(!strcmp(key,"output_escape")) { fputc('\\',q->stream); return 0; }
     if(!strcmp(key,"output_byte")) { fputc(*q->next++,q->stream); return 0; }
     abort();
 }
 static void emit_encoded_bytes(FILE *stream,const char *start,const char *end,int path) {
     QuotedOutput q={.next=start,.end=end,.stream=stream,.path=path};
-    while(q.next<q.end) {
-        const char *before=q.next;
-        q.budget=2048;
-        SeedMachine machine={.context=&q,.host=quoted_output_host};
-        if(voiles_diagnostic_entry(&machine) || q.next<=before || (q.next<q.end && q.budget)) abort();
-    }
+    if(start==end) return;
+    SeedMachine machine={.context=&q,.host=quoted_output_host};
+    if(run_scan_unit(voiles_diagnostic_entry,machine,&q.budget,&q.next,SCAN_MORE,0) || q.next!=end) abort();
 }
 static void emit_quoted_c(const char *start,const char *end) {
     emit_encoded_bytes(out,start,end,0);
@@ -732,14 +712,14 @@ extern int64_t seed_digit_hexadecimal(int64_t,int64_t);
 #endif
 
 #ifdef VOILES_INTEGER_VALUES
-#include "seed_runtime.h"
+#include "scan_unit.h"
 extern int64_t voiles_integer_values_entry(SeedMachine *);
 typedef struct {
     uint64_t value,limit;
     const char *end;
     unsigned base,digit;
     size_t budget;
-    int mode,done,found;
+    int mode,found;
 #ifdef VOILES_SEED_DIGITS
     int64_t (*advance)(int64_t,int64_t);
 #endif
@@ -752,12 +732,8 @@ static int64_t magnitude_host(void *context,const char *op,const char *key) {
     if(strcmp(op,"int_fact")) abort();
     if(!strcmp(key,"literal_mode")) return q->mode;
     if(!strcmp(key,"literal_next")) {
-        if(q->done || !q->budget) return 0;
-        if(q->mode==2 && !(q->end ? cursor<q->end : digit(*cursor))) {
-            q->done=1;
-            return 0;
-        }
-        --q->budget;
+        int step=scan_step(&q->budget,q->mode!=2 || (q->end ? cursor<q->end : digit(*cursor)));
+        if(step!=1) return step;
         unsigned char c=(unsigned char)*cursor;
         q->digit=q->mode==2 ? (unsigned)(c-'0') :
             digit(c) ? (unsigned)(c-'0') : c>='a' && c<='f' ? (unsigned)(c-'a'+10) :
@@ -769,7 +745,6 @@ static int64_t magnitude_host(void *context,const char *op,const char *key) {
     if(!strcmp(key,"literal_found")) return q->found;
     if(!strcmp(key,"literal_overflow")) return q->value>(q->limit-q->digit)/q->base;
     if(!strcmp(key,"literal_consume")) ++cursor;
-    else if(!strcmp(key,"literal_stop")) q->done=1;
     else if(!strcmp(key,"literal_commit")) {
 #ifdef VOILES_SEED_DIGITS
         if(q->value>((uint64_t)INT64_MAX-q->digit)/q->base) q->value=q->limit;
@@ -782,15 +757,8 @@ static int64_t magnitude_host(void *context,const char *op,const char *key) {
     return 0;
 }
 static int scan_magnitude(MagnitudeScan *q) {
-    while(!q->done) {
-        const char *before=cursor;
-        q->budget=2048;
-        SeedMachine machine={.context=q,.host=magnitude_host};
-        int64_t result=voiles_integer_values_entry(&machine);
-        if(result) return (int)result;
-        if(!q->done && (q->budget || cursor<=before)) abort();
-    }
-    return 0;
+    SeedMachine machine={.context=q,.host=magnitude_host};
+    return (int)run_scan_unit(voiles_integer_values_entry,machine,&q->budget,&cursor,SCAN_MORE,0);
 }
 #endif
 
