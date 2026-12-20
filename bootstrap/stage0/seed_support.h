@@ -1449,22 +1449,42 @@ static inline void check_slot(const char *local) {
     if(!local || (strcmp(local,"left") && strcmp(local,"right") && strcmp(local,"result") && strcmp(local,"init")))
         error("無效種子暫存名稱");
 }
+/* 同一份回傳型別供區塊、尾端及提前返回查詢，選路由各 voil 單元決定。 */
+static inline int result_fact(const char *key) {
+    if(!strcmp(key,"record")) return returned_record!=NULL;
+    if(!strcmp(key,"none")) return none_result;
+    if(!strcmp(key,"bool")) return seed_returns_bool;
+    if(!strcmp(key,"decimal")) return decimal_result;
+    if(!strcmp(key,"text")) return text_result;
+    if(!strcmp(key,"collection")) return collection_result;
+    if(!strcmp(key,"optional")) return optional_result;
+    abort();
+}
 static int at_none_call(void) {
     SeedSignature *sig=signature_of(peek_word());
     return sig && is(sig->result,"none");
 }
 static void emit_none_call(void) {
+#ifdef VOILES_SCALAR_CALLS
+    ScalarCall frame={.target=name(),.effect=1};
+    SeedMachine machine={.context=&frame,.host=invoke_host};
+    /* 只從已核對過 none 簽章的語句和返回式進入。 */
+    if(voiles_scalar_calls_entry(&machine)) abort();
+#else
     Span target=name();
     expect("("); fputs("SEED_CHECK(",out);
     multi_call(signature_of(target));
     remember_call(target,0); fputs(")",out);
+#endif
 }
+#ifndef VOILES_FLOW
 static void none_value(void) {
     if(take("none")) fputs("0",out);
     else if(at_none_call()) emit_none_call();
     else value_failure("需要 none 返回值");
     if(!at("}")) error("none 返回後需要結束區塊");
 }
+#endif
 #include "native_integer.h"
 #include "standard_calls.h"
 #ifdef VOILES_FLOW

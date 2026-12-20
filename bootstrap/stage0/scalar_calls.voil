@@ -45,7 +45,16 @@ fn simple(target:int)->int{
     return status
 }
 
+# 無值呼叫只登記呼叫圖，不可把它當成需要 int 結果的運算式。
+fn effect()->int{
+    var status:int = host.expect("(")
+    if(host.invoke_fact("signature") == 0 or host.invoke_fact("none") == 0){return -2}
+    status = status + host.invoke_write("SEED_CHECK(") + host.invoke_step("multi")
+    return status + host.invoke_step("remember") + host.invoke_write(")")
+}
+
 fn main()->int{
+    if(host.invoke_fact("effect") != 0){return effect()}
     if(host.invoke_fact("imports") != 0 and host.invoke_fact("qualified") == 0){
         if(host.invoke_fact("alias") == 0 and host.invoke_fact("hidden") != 0){return -1}
     }

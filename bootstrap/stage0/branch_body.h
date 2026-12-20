@@ -14,11 +14,8 @@ static int branch_body_fact(const BranchBody *f,const char *key) {
     if(!strcmp(key,"if")) return f->conditional;
     if(!strcmp(key,"proof")) return f->proof.n!=0;
     if(!strcmp(key,"type")) return f->type;
-    if(!strcmp(key,"integer"))
-        return !returned_record && !none_result && !seed_returns_bool && !decimal_result &&
-               !text_result && !collection_result && !optional_result;
     if(!strcmp(key,"restricted_move")) return restricted_moves!=scope_base[nesting-1].moves;
-    abort();
+    return result_fact(key);
 }
 
 static int64_t branch_body_host(void *context,const char *op,const char *key) {

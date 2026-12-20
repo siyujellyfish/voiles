@@ -13,11 +13,6 @@ static int scope_fact(ScopeMode mode,const char *key) {
     if(!strcmp(key,"finish")) return mode==SCOPE_FINISH;
     if(!strcmp(key,"condition")) return mode==SCOPE_CONDITION;
     if(!strcmp(key,"branch")) return mode==SCOPE_BRANCH;
-    if(!strcmp(key,"bool")) return seed_returns_bool;
-    if(!strcmp(key,"decimal")) return decimal_result;
-    if(!strcmp(key,"none")) return none_result;
-    if(!strcmp(key,"optional")) return optional_result;
-    if(!strcmp(key,"collection")) return collection_result;
     if(!strcmp(key,"flags")) return bool_consts.count || bool_vars.count;
     if(!strcmp(key,"limit")) return nesting>=sizeof scope_base/sizeof scope_base[0];
     if(!strcmp(key,"depth")) return (int)nesting;
@@ -29,7 +24,7 @@ static int scope_fact(ScopeMode mode,const char *key) {
     if(!strcmp(key,"loop")) return loop_depth!=0;
     if(!strcmp(key,"implicit")) return implicit_body[nesting];
     if(!strcmp(key,"returned")) return single_outer_return;
-    abort();
+    return result_fact(key);
 }
 
 static int64_t scope_host(void *context,const char *op,const char *key) {
