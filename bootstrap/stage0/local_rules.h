@@ -24,7 +24,7 @@ static int64_t local_fact(void *context,const char *op,const char *key) {
     if(!strcmp(key,"scope")) return q->kind==LEAVE_SCOPE;
     if(!strcmp(key,"member")) return declaration_in(q->lookup,n);
     if(!strcmp(key,"other_exits")) return q->other_exits;
-    if(!strcmp(key,"current_exits")) return q->current_exits;
+    if(!strcmp(key,"current_exits")) return q->current_exits && !q->index;
     if(!strcmp(key,"pending")) return q->kind==PENDING_READ;
     if(!strcmp(key,"write_bool")) return q->kind==WRITE_BOOL;
     if(!strcmp(key,"mutable_bool")) return contains(&bool_vars,n);
@@ -47,23 +47,15 @@ static int64_t local_fact(void *context,const char *op,const char *key) {
     abort();
 }
 static int local_rule(LocalQuery q) {
+    SeedMachine machine={.host=local_fact,.context=&q};
     if(q.kind==COMPLETE_INIT || q.kind==COPY_PENDING || q.kind==JOIN_PATHS || q.kind==LEAVE_SCOPE) {
-        /* 即使入口為空也執行一次，讓已退出的目前路徑清除義務。
-           後續區段不能再次清除，也不能重新開始已退出的另一臂。 */
-        do {
-            size_t remaining=q.input->count-q.index;
-            q.limit=q.index+(remaining>8192 ? 8192 : remaining);
-            SeedMachine machine={.host=local_fact,.context=&q};
-            int64_t result=voiles_local_rules_entry(&machine);
-            if(q.kind==COMPLETE_INIT && result==1) return 0;
-            if(result!=0) abort();
-            if(q.other_exits) return 0;
-            if(q.index!=q.limit) abort();
-            q.current_exits=0;
-        } while(q.index<q.input->count);
+        /* 空表和已退出的另一臂仍執行一次，讓 voil 清除目前路徑的義務。 */
+        int64_t result=(!q.input->count || q.other_exits)
+            ? voiles_local_rules_entry(&machine)
+            : run_indexed_unit(voiles_local_rules_entry,machine,&q.index,&q.limit,q.input->count,8192);
+        if(result && !(q.kind==COMPLETE_INIT && result==1)) abort();
         return 0;
     }
-    SeedMachine machine={.host=local_fact,.context=&q};
     return (int)voiles_local_rules_entry(&machine);
 }
 #else

@@ -126,6 +126,9 @@ static void check_name_search(void) {
     assert(first_name_prefix(&table,target,BOUNDARY)==SIZE_MAX);
     assert(first_name_prefix(&table,target,BOUNDARY+1)==BOUNDARY);
     assert(binding_index(&table,target,table.count,BY_NAME)==LARGE-1);
+    assert(binding_index(&table,target,LARGE-1,BY_NAME)==BOUNDARY);
+    assert(binding_index(&table,target,BOUNDARY,BY_NAME)==SIZE_MAX);
+    assert(binding_index(&table,target,0,BY_NAME)==SIZE_MAX);
     assert(declaration_index(&table,target)==LARGE-1);
     assert(declaration_index(&table,entries[BOUNDARY])==BOUNDARY);
     entries[LARGE-1]=saved;
@@ -809,6 +812,36 @@ static void check_graph_passes(void) {
         if(scenario==2) assert(graph.current==LARGE-1);
         if(!result) assert(nodes[0].waits && graph.front==graph.back);
     }
+    free(call_checks.items);
+    memset(&call_checks,0,sizeof call_checks);
+    release_names(&async_functions);
+    release_names(&functions);
+}
+/* 只有最後一個呼叫者直接等待。逐筆傳回開頭後，回邊不得重複入列。
+   每筆反向邊與每次出列各算一個事件。 */
+static void check_growing_queue(size_t count) {
+    fill(&functions,count+1);
+    append(&async_functions,entries[count]);
+    CallGraph graph={.nodes=calloc(count+1,sizeof(CallNode)),.node_count=count+1};
+    call_checks.items=calloc(count+1,sizeof *call_checks.items);
+    assert(graph.nodes && call_checks.items);
+    call_checks.count=call_checks.capacity=count+1;
+    for(size_t i=0;i<count;i++) {
+        call_checks.items[i]=(CallCheck){.caller=i,.target=entries[i+1],.awaited=i+1==count};
+    }
+    call_checks.items[count]=(CallCheck){.caller=count-1,.target=entries[0],.active_view=1};
+    build_call_edges(&graph);
+    assert(check_graph(&graph)==3 && graph.current==count);
+    assert(graph.front==count && graph.back==count);
+    for(size_t i=0;i<count;i++) {
+        assert(graph.nodes[i].waits && !graph.nodes[i].incoming);
+        assert(graph.nodes[i].queued==count-1-i);
+    }
+    assert(!graph.nodes[count].waits);
+#ifdef VOILES_CALL_CHECKS
+    assert(!graph.queue.paused && graph.queue.remaining==2047-(2*count-1)%2048);
+#endif
+    free(graph.nodes);
     free(call_checks.items);
     memset(&call_checks,0,sizeof call_checks);
     release_names(&async_functions);
@@ -1752,6 +1785,22 @@ static void check_quote_fraction(void) {
     assert(!scan_quoted_end(0) && !*cursor);
     source=cursor="abc\nnext\"";
     assert(!scan_quoted_body(1) && *cursor=='\n');
+#ifdef VOILES_DIAGNOSTIC
+    /* 段末前後逐一核對跳脫位元組。無效跳脫須停在該位元組，包括 NUL。 */
+    for(size_t prefix=2047;prefix<=2049;prefix++) {
+        memset(input,'a',prefix);
+        input[prefix]='\\';
+        input[prefix+2]='"';
+        input[prefix+3]=0;
+        for(int c=0;c<=255;c++) {
+            input[prefix+1]=(char)c;
+            source=cursor=input;
+            int valid=c && strchr("nrt\\\"",c)!=NULL;
+            assert(scan_quoted_mode(0,1)==(valid ? 1 : 4));
+            assert(cursor==input+prefix+1+valid);
+        }
+    }
+#endif
     memset(input,'1',LARGE);
     strcpy(input+LARGE,".2;");
     source=cursor=input;
@@ -2370,6 +2419,9 @@ int main(int argc,char **argv) {
     check_method_boundaries();
     check_flow_scans();
     check_graph_passes();
+    check_growing_queue(1024);
+    check_growing_queue(1025);
+    check_growing_queue(2049);
     check_signature_passes();
     check_signature_order();
     check_argument_labels();

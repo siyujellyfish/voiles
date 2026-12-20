@@ -1,11 +1,12 @@
 /* 各表按解析順序遍歷，完整走完一張表時自動重置。 */
 #ifdef VOILES_SIGNATURES
-#include "seed_runtime.h"
+#include "event_unit.h"
 extern int64_t voiles_signatures_entry(SeedMachine *);
 typedef struct {
-    size_t cursor, parameter, budget;
+    size_t cursor, parameter;
+    EventBudget budget;
     Span target;
-    int phase, paused, module;
+    int phase, module;
 } SignatureCursor;
 
 static int64_t signature_host(void *context,const char *op,const char *key) {
@@ -19,19 +20,18 @@ static int64_t signature_host(void *context,const char *op,const char *key) {
         else abort();
         if(s->cursor==table->count) return 0;
         if(s->cursor>table->count) abort();
-        if(!s->budget) { s->paused=1; return 0; }
-        --s->budget;
+        if(!take_event(&s->budget)) return 0;
         s->target=table->items[s->cursor++];
         return 1;
     }
     if(strcmp(op,"signature_fact")) abort();
     if(!strcmp(key,"argument")) return 0;
     if(!strcmp(key,"phase")) return s->phase;
-    if(!strcmp(key,"paused")) return s->paused;
+    if(!strcmp(key,"paused")) return s->budget.paused;
     if(!strcmp(key,"module")) return s->module;
     if(!strcmp(key,"mark_module")) { s->module=1; return 0; }
     if(!strcmp(key,"advance_phase")) {
-        if(s->paused) abort();
+        if(s->budget.paused) abort();
         s->cursor=0;
         s->parameter=SIZE_MAX;
         s->target=(Span){0};
@@ -63,17 +63,10 @@ static int64_t signature_host(void *context,const char *op,const char *key) {
 static int verify_signatures(void) {
     /* -2 僅表示仍有記錄待讀。整批共用預算，階段與模組狀態跨批保留。 */
     SignatureCursor state={.parameter=SIZE_MAX};
-    for(;;) {
-        state.budget=2048;
-        state.paused=0;
-        SeedMachine machine={.host=signature_host,.context=&state};
-        int64_t result=voiles_signatures_entry(&machine);
-        if(result!=-2) {
-            if(state.paused || result < -1 || result>9) abort();
-            return (int)result;
-        }
-        if(state.budget || !state.paused) abort();
-    }
+    SeedMachine machine={.host=signature_host,.context=&state};
+    int64_t result=run_event_unit(voiles_signatures_entry,machine,&state.budget);
+    if(result < -1 || result>9) abort();
+    return (int)result;
 }
 #else
 static int verify_signatures(void) {

@@ -34,15 +34,15 @@ fn main()->int{
         if(host.borrow_fact("moved") != 0){return host.borrow_step("restore")}
         return 0
     }
-    var affected:int = 0
+    var status:int = 0
     while(host.next_alias() != 0){
         if((mode == 3 or host.borrow_fact("same_owner") != 0) and host.borrow_fact("in_scope") != 0 and host.borrow_fact("expired") == 0){
             if(mode == 0 or mode == 3){
-                affected = affected + host.expire_alias()
+                status = status + host.expire_alias()
             }else{
                 if(mode == 2 or host.borrow_fact("mutable") != 0){return -1}
             }
         }
     }
-    return affected
+    return status
 }

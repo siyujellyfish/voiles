@@ -50,7 +50,7 @@ static void invalidate_borrows(size_t id);
 static size_t imported_text_slot(Span alias);
 enum BorrowMode { INVALIDATE, SHARED_BORROW, MUTABLE_BORROW, AWAIT_BORROW, TRANSFER_TEXT, BORROW_SOURCE, READ_TEXT, RESTORE_TEXT };
 #ifdef VOILES_BORROWS
-#include "seed_runtime.h"
+#include "indexed_unit.h"
 extern int64_t voiles_borrow_entry(SeedMachine *);
 typedef struct {
     size_t owner, next, limit, current;
@@ -107,7 +107,7 @@ static int64_t borrow_operation(void *context,const char *op,const char *fact) {
     Span alias=aliases.items[visit->current];
     if(!strcmp(op,"expire_alias")) {
         expire_text_alias(alias,visit->mode==AWAIT_BORROW ? DIRECT_AWAIT : OWNER_EDIT);
-        return 1;
+        return 0;
     }
     if(strcmp(op,"borrow_fact")) abort();
     if(!strcmp(fact,"same_owner")) return owners.items[visit->current].p==locals.items[visit->owner].p;
@@ -120,12 +120,10 @@ static int64_t borrow_operation(void *context,const char *op,const char *fact) {
 static int visit_borrows(size_t owner,enum BorrowMode mode) {
 #ifdef VOILES_BORROWS
     BorrowVisit visit={.owner=owner,.mode=mode};
-    while(visit.next<aliases.count) {
-        visit.limit=visit.next+(aliases.count-visit.next>8192 ? 8192 : aliases.count-visit.next);
-        SeedMachine machine={.context=&visit,.host=borrow_operation};
-        if(voiles_borrow_entry(&machine)<0) return 1;
-        if(visit.next!=visit.limit) abort();
-    }
+    SeedMachine machine={.context=&visit,.host=borrow_operation};
+    int64_t result=run_indexed_unit(voiles_borrow_entry,machine,&visit.next,&visit.limit,aliases.count,8192);
+    if(result==-1) return 1;
+    if(result) abort();
 #else
     for(size_t i=0;i<aliases.count;i++) {
         Span alias=aliases.items[i];

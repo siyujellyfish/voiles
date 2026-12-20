@@ -30,12 +30,16 @@ fn check_calls()->int{
     return 0
 }
 
+# 每個反向呼叫與每次出列各算一筆。-1 表示佇列已空，-2 保留目前節點續讀。
 fn propagate()->int{
     var marked:int = 0
-    while(host.call_fact("queue_next") != 0){
-        if(host.next_incoming() != 0){marked = marked + host.mark_caller()}
+    var edge:int = host.next_incoming()
+    while(edge >= 0){
+        if(edge != 0){marked = marked + host.mark_caller()}
+        edge = host.next_incoming()
     }
-    return 0
+    if(edge == -1){return 0}
+    return edge
 }
 
 fn check_borrows()->int{
