@@ -824,15 +824,6 @@ static void multi_call(SeedSignature *sig) {
 
 
 /* 容器結果不能經純量入口隱含轉型。 */
-static int at_collection_call(void) {
-    Span n=peek_word();
-    const char *saved=cursor;
-    cursor=n.p+n.n;
-    if(qualified_module.n && same(n,qualified_module) && take(".")) (void)name();
-    int found=n.n && at("(");
-    cursor=saved;
-    return found;
-}
 #ifdef VOILES_BORROWS
 /* 呼叫結果尚無區域槽位，只提供簽章與模組事實。 */
 typedef struct { int mode,result,target,imported,qualified; } NodeCall;
@@ -864,6 +855,91 @@ static int optional_call_allowed(int result,int mask,int imported) {
 #else
     return result && !(result&~mask) && !imported;
 #endif
+}
+
+#ifdef VOILES_NODE_CALLS
+#include "seed_runtime.h"
+extern int64_t voiles_node_calls_entry(SeedMachine *);
+typedef struct {
+    int probe,optional,target,qualified;
+    Span name;
+    SeedSignature *sig;
+} NodeInvocation;
+
+static int64_t node_invoke_host(void *context,const char *op,const char *key) {
+    NodeInvocation *f=context;
+    if(!strcmp(op,"at")) return at(key);
+    if(!strcmp(op,"invoke_take")) return take(key);
+    if(!strcmp(op,"expect")) { expect(key); return 0; }
+    if(!strcmp(op,"invoke_write")) { fputs(key,out); return 0; }
+    if(!strcmp(op,"invoke_step")) {
+        if(!strcmp(key,"peek")) {
+            f->name=peek_word();
+            cursor=f->name.p+f->name.n;
+            return f->name.n!=0;
+        }
+        if(!strcmp(key,"name")) f->name=name();
+        else if(!strcmp(key,"member")) { f->name=name(); f->qualified=1; }
+        else if(!strcmp(key,"multi")) multi_call(f->sig);
+        else if(!strcmp(key,"remember")) remember_call(f->name,0);
+        else abort();
+        return 0;
+    }
+    if(strcmp(op,"invoke_fact")) abort();
+    if(!strcmp(key,"probe")) return f->probe;
+    if(!strcmp(key,"optional")) return f->optional;
+    if(!strcmp(key,"module")) return qualified_module.n && same(f->name,qualified_module);
+    if(!strcmp(key,"qualified")) return f->qualified;
+    if(!strcmp(key,"private")) return f->name.p[0]=='_';
+    if(!strcmp(key,"exported")) return first_name_prefix(&functions,f->name,imported_count)!=SIZE_MAX;
+    f->sig=signature_of(f->name);
+    if(!strcmp(key,"optional_result")) return f->sig && optional_signature_mask(f->sig->result);
+    if(!strcmp(key,"optional_allowed")) {
+        int mask=f->sig ? optional_signature_mask(f->sig->result) : 0;
+        return optional_call_allowed(mask,f->target,imported_count!=0);
+    }
+    if(!strcmp(key,"collection_allowed")) {
+        int kind=f->sig ? collection_type_kind(f->sig->result) : 0;
+        return collection_call_allowed(kind,f->target,imported_count!=0,f->qualified);
+    }
+    abort();
+}
+static int node_invocation(NodeInvocation frame) {
+    const char *saved=cursor;
+    SeedMachine machine={.context=&frame,.host=node_invoke_host};
+    int result=(int)voiles_node_calls_entry(&machine);
+    if(frame.probe) {
+        cursor=saved;
+        if(result!=0 && result!=1) abort();
+        return result;
+    }
+    if(result==-1) error("未知或私有清單函式");
+    if(result==-2) error("需要同型容器結果函式");
+    if(result==-3) error("Optional 返回候選不符");
+    if(result) abort();
+    return 0;
+}
+static int at_collection_call(void) {
+    return node_invocation((NodeInvocation){.probe=1});
+}
+static int at_optional_call(void) {
+    return node_invocation((NodeInvocation){.probe=1,.optional=1});
+}
+static void collection_call(int kind) {
+    node_invocation((NodeInvocation){.target=kind});
+}
+static void optional_call(int mask) {
+    node_invocation((NodeInvocation){.optional=1,.target=mask});
+}
+#else
+static int at_collection_call(void) {
+    Span n=peek_word();
+    const char *saved=cursor;
+    cursor=n.p+n.n;
+    if(qualified_module.n && same(n,qualified_module) && take(".")) (void)name();
+    int found=n.n && at("(");
+    cursor=saved;
+    return found;
 }
 static void collection_call(int kind) {
     Span target=name();
@@ -897,3 +973,4 @@ static void optional_call(int mask) {
     expect("(");
     fputs("SEED_CHECK(",out); multi_call(sig); remember_call(target,0); fputs(")",out);
 }
+#endif

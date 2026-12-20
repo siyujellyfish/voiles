@@ -112,6 +112,12 @@ with tempfile.TemporaryDirectory() as directory:
          'var xs:list[int]=[1,2]\nreturn f(true,xs.move(),40)'),
         ('fn f(a:Optional[int])->int{if(a!=none){return a}\nreturn 0}', 'return f(42)'),
         ('fn f(a:int)->Optional[int]{return a}', 'var x:Optional[int]=f(42)\nif(x!=none){return x}\nreturn 0'),
+        ('fn f(a:int,b:int)->list[int]{var xs:list[int]=[a+b]\nreturn xs.move()}',
+         'var xs:list[int]=f(b=2,a=40)\nreturn xs.pop()'),
+        ('fn f()->list[int]{var xs:list[int]=[42]\nreturn xs.move()}\n'
+         'fn wrap()->list[int]{return f()}', 'var xs:list[int]=wrap()\nreturn xs.pop()'),
+        ('fn f()->Optional[int]{return 42}\nfn wrap()->Optional[int,bool]{return f()}',
+         'var x:Optional[int,bool]=wrap()\nif(x!=none){return 42}\nreturn 0'),
         ('fn f()->list[int]{var x:list[int]=[42]\nreturn x.move()}', 'var xs:list[int]=f()\nreturn xs.pop()'),
         ('fn f(a:dict{str,int})->int{with a["x"] as n {return n}}',
          'var d:dict{str,int}={"x":42}\nreturn f(d.move())'),
@@ -120,7 +126,7 @@ with tempfile.TemporaryDirectory() as directory:
     ]:
         main = 'fn main()->int{\n' + body + '\n}'
         for lines in ((main, fn), (fn, main)):
-            verify_signature(lines, True)
+            verify_signature(lines, True, compact=True)
 
     # 兩個擁有資源的引數與布林、整數混合，依來源順序求值再按簽章傳入。
     fn = 'fn f(x:int,y:bool,z:list[int],v:Optional[int])->int{if(y){return x+len(z)}else{return 0}}'
