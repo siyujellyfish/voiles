@@ -7,15 +7,69 @@ static SingleCall *single_calls;
 static size_t single_call_count, single_call_capacity;
 /* 型別檢查使用整個運算元起點，常值溢位仍指向原先的數字。 */
 typedef struct { int64_t value; const char *site, *literal_site; int known, type; size_t call; } ConstantTerm;
-typedef struct { const char *mode; ConstantTerm terms[192]; size_t count; unsigned parens; int unsupported; } SingleExpression;
+/* 整檔預讀有獨立的名稱表，不得改寫產碼所用的區域槽位或函式表。 */
+typedef struct { unsigned char type, immutable; } SingleBinding;
+typedef struct { Names names; SingleBinding *bindings; size_t capacity; } SingleTable;
+enum SinglePhase { SINGLE_START, SINGLE_SYNTAX, SINGLE_NAMES, SINGLE_TYPES, SINGLE_FLOW };
+typedef struct {
+    SingleTable values, functions;
+    enum SinglePhase phase;
+    int result, exited;
+    Names pending;
+    const char *global, *failure, *reason;
+} SingleSymbols;
+
+/* 全域初始化一律先於函式流程。函式的第一筆錯誤須等後方全域宣告檢查完畢。 */
+static void single_flow_error(SingleSymbols *s,const char *site,const char *reason) {
+    if(s->global) { cursor=site; error(reason); }
+    if(!s->failure) { s->failure=site; s->reason=reason; }
+}
+
+static int single_reference(SingleSymbols *s,Span name,int call) {
+    SingleTable *table=call ? &s->functions : &s->values;
+    size_t i=binding_index(&table->names,name,table->names.count,BY_NAME);
+    if(i==SIZE_MAX) {
+        cursor=name.p;
+        error(call ? "靜態錯誤: 找不到合法的無參數函式宣告" :
+                     "靜態錯誤: 找不到已宣告且可讀取的具名變數");
+    }
+    if(s->phase==SINGLE_FLOW && !call && !s->exited) {
+        Span declaration=table->names.items[i];
+        if(s->global==declaration.p)
+            single_flow_error(s,name.p,"靜態錯誤: 具名來源不存在可見宣告");
+        if(declaration_in(&s->pending,declaration))
+            single_flow_error(s,name.p,"靜態錯誤: 變數在所有可達路徑完成初始化前不可讀取");
+    }
+    return table->bindings[i].type;
+}
+typedef struct {
+    const char *mode;
+    ConstantTerm terms[192];
+    size_t count;
+    unsigned parens;
+    int unsupported;
+    SingleSymbols *symbols;
+} SingleExpression;
 typedef struct { SingleExpression *expression; unsigned groups; int resume; Span name; const char *site; } SingleFrame;
 static int single_chain(SingleExpression *e,unsigned groups);
+
+/* 與 Source::eof_range 一致。非空檔案的 End 記號使用最後一個 UTF-8 字元或 CRLF。 */
+static void single_syntax_site(void) {
+    if(*cursor || cursor==source) return;
+    --cursor;
+    if(*cursor=='\n' && cursor>source && cursor[-1]=='\r') { --cursor; return; }
+    if(cursor>source && ((unsigned char)*cursor&0xc0)==0x80) --cursor;
+    if(cursor>source && ((unsigned char)*cursor&0xc0)==0x80) --cursor;
+    if(cursor>source && ((unsigned char)*cursor&0xc0)==0x80) --cursor;
+}
 
 static int64_t single_operation(void *context,const char *op,const char *arg) {
     SingleFrame *frame=context;
     SingleExpression *e=frame->expression;
     if(!strcmp(op,"single_mode")) {
         if(!strcmp(arg,"resume")) return frame->resume;
+        if(!strcmp(arg,"file")) return e->symbols!=NULL;
+        if(!strcmp(arg,"scan")) return e->symbols && e->symbols->phase!=SINGLE_TYPES;
         if(!strcmp(arg,"group")) return frame->groups!=0;
         if(!strcmp(arg,"parens")) return e->parens!=0;
         return !strcmp(e->mode,arg);
@@ -78,8 +132,12 @@ static int64_t single_operation(void *context,const char *op,const char *arg) {
         if(!strcmp(arg,"literal")) { term.value=(int64_t)unsigned_literal(); term.known=1; term.type=1; }
         else if(!strcmp(arg,"bool")) term.type=2;
         else if(!strcmp(arg,"int")) term.type=1;
-        else if(!strcmp(arg,"call")) {
-            if(!strcmp(e->mode,"return")) {
+        else if(!strcmp(arg,"reference") || !strcmp(arg,"call")) {
+            if(e->symbols) {
+                term.call=!strcmp(arg,"call") && strcmp(e->mode,"return");
+                if(e->symbols->phase!=SINGLE_SYNTAX)
+                    term.type=single_reference(e->symbols,frame->name,!strcmp(arg,"call"));
+            } else if(!strcmp(e->mode,"return")) {
                 single_calls=seed_reserve(single_calls,&single_call_capacity,single_call_count,sizeof *single_calls);
                 single_calls[single_call_count]=(SingleCall){frame->name,frame->site,seed_returns_bool ? 2 : 1};
                 term.call=++single_call_count;
@@ -108,13 +166,14 @@ static int64_t single_operation(void *context,const char *op,const char *arg) {
     if(!strcmp(op,"single_type")) {
         if(!strcmp(arg,"unsupported")) return e->unsupported;
         if(!strcmp(arg,"call") && e->count) return e->terms[e->count-1].call!=0;
-        if(!strcmp(arg,"result")) return seed_returns_bool ? 2 : 1;
+        if(!strcmp(arg,"result")) return e->symbols ? e->symbols->result : (seed_returns_bool ? 2 : 1);
         if(!strcmp(arg,"top")) return e->count ? e->terms[e->count-1].type : 0;
         if(!strcmp(arg,"known") && e->count>=2) return e->terms[e->count-2].known && e->terms[e->count-1].known;
         if(!strcmp(arg,"left") && e->count>=2) return e->terms[e->count-2].type;
         abort();
     }
     if(!strcmp(op,"single_error")) {
+        if(e->symbols && e->symbols->phase==SINGLE_SYNTAX) single_syntax_site();
         if(!strcmp(arg,"separator")) error("語法錯誤: 語句之間必須以換行分隔");
         if(!strcmp(arg,"missing") || !strcmp(arg,"initial_type") || !strcmp(arg,"assign_type")) {
             if(!e->count) abort();

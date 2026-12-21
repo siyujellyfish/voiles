@@ -29,6 +29,8 @@ fn parse_source()->int{
 fn main()->int{
     var status:int = prepare_source()
     if(status != 0){return status}
+    # 已完成單檔所有檢查時，不再套用一般模組的產碼規則。
+    if(host.driver_fact("single_checked") != 0){return host.driver_step("finish")}
     status = parse_source()
     if(status != 0){return status}
     status = status + host.driver_step("verify")

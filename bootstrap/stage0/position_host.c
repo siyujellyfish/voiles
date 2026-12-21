@@ -43,11 +43,17 @@ typedef struct {
     const char *path,*next,*end,*last;
     size_t budget,line,column;
     int valid,mode;
+    void (*collect)(const char *,int);
 } EncodingScan;
 
 extern int64_t voiles_utf8_entry(SeedMachine *);
 
 static void encoding_report(EncodingScan *q,int width) {
+    if(q->collect) {
+        q->collect(q->next,width);
+        q->valid=0;
+        return;
+    }
     size_t rows,bytes;
     voiles_position(q->last,q->next,&rows,&bytes);
     q->column=rows==1 ? q->column+bytes-1 : bytes;
@@ -79,9 +85,9 @@ static int64_t unit_byte(void *context,const char *op,const char *arg) {
     abort();
 }
 
-int voiles_check_encoding(const char *path,const char *data,size_t length) {
+int voiles_scan_encoding(const char *path,const char *data,size_t length,void (*collect)(const char *,int)) {
     if(!length) return 1;
-    EncodingScan q={.path=path,.next=data,.end=data+length,.last=data,.line=1,.column=1,.valid=1};
+    EncodingScan q={.path=path,.next=data,.end=data+length,.last=data,.line=1,.column=1,.valid=1,.collect=collect};
 #ifdef VOILES_UTF8_REFERENCE
     /* 舊宿主逐碼點迴圈僅供同核心獨立比較，不進入正式編譯組態。 */
     while(q.next<q.end) {
@@ -98,4 +104,8 @@ int voiles_check_encoding(const char *path,const char *data,size_t length) {
     if(run_scan_unit(voiles_utf8_entry,machine,&q.budget,&q.next,SCAN_MORE,0) || q.next!=q.end) abort();
 #endif
     return q.valid;
+}
+
+int voiles_check_encoding(const char *path,const char *data,size_t length) {
+    return voiles_scan_encoding(path,data,length,NULL);
 }

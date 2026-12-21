@@ -84,38 +84,50 @@ with tempfile.TemporaryDirectory() as directory:
         path.write_text('fn main()->int{\n' + body + '\n}\n', encoding='utf-8')
         verify(path, body, valid)
 
-    for declarations, valid in [
-        ('var a:int=42\nconst b:int=a', True),
-        ('const a:bool=true\nvar b:bool=a', True),
-        ('var a:int\nconst b:int=a', False),
-        ('var a:int=1\nconst a:bool=false', False),
-        ('var a:int=false', False),
-        ('const b:bool=42', False),
-        ('var b:int=missing', False),
-        ('const a:int', False),
-        ('var a:float=1.0', False),
-        ('var a:int=1 var b:int=2', False),
-        ('var a:int=1 # comment\nvar b:int=a', True),
-    ]:
-        path.write_text(declarations + '\nfn main()->int{\nreturn 42\n}\n', encoding='utf-8')
-        verify(path, declarations, valid, 'check-single')
+    # 初代保留原生解析器的診斷，完整後代以 P01 的階段及來源位置為準。
+    def single(text, seed_error='', public_error=None):
+        path.write_text(text, encoding='utf-8')
+        for compiler, error in zip(sys.argv[1:], (seed_error, seed_error if public_error is None else public_error), strict=True):
+            run = subprocess.run([compiler, 'check-single', path], capture_output=True,
+                                 encoding='utf-8', timeout=10)
+            expected = f'{path}:{error}\n' if error else ''
+            if (run.returncode, run.stdout, run.stderr) != (int(bool(error)), '', expected):
+                raise AssertionError((compiler, text, run, expected))
 
-    # 全域待初始化、參照型別及區域預讀須在相同來源位置拒絕。
+    unbound = '靜態錯誤: 找不到已宣告且可讀取的具名變數'
+    pending = '靜態錯誤: 變數在所有可達路徑完成初始化前不可讀取'
+    seed_type = '靜態錯誤: 宣告初值與標註型別不一致'
+    public_type = '靜態錯誤: 宣告初始化型別與明確型別不符'
+    need_value = '語法錯誤: const 宣告時必須立即初始化'
+    for declarations, old, new in [
+        ('var a:int=42\nconst b:int=a', '', None),
+        ('const a:bool=true\nvar b:bool=a', '', None),
+        ('var a:int\nconst b:int=a', f'2:13: {unbound}', f'2:13: {pending}'),
+        ('var a:int=1\nconst a:bool=false', '2:8: 重複頂層名稱', '2:1: 靜態錯誤: 頂層作用域重複宣告變數'),
+        ('var a:int=false', f'1:11: {seed_type}', f'1:11: {public_type}'),
+        ('const b:bool=42', f'1:14: {seed_type}', f'1:14: {public_type}'),
+        ('var b:int=missing', f'1:11: {unbound}', None),
+        ('const a:int', f'2:1: {need_value}', f'1:12: {need_value}'),
+        ('var a:float=1.0', '1:7: 語法錯誤: 首版僅接受明確的 int 或 bool 型別', None),
+        ('var a:int=1 var b:int=2', '1:13: 語法錯誤: 頂層宣告必須以換行分隔', None),
+        ('var a:int=1 # comment\nvar b:int=a', '', None),
+    ]:
+        single(declarations + '\nfn main()->int{\nreturn 42\n}\n', old, new)
+
     for newline in ('\r', '\n', '\r\n'):
-        for text, reason in [
-            ('var a:int\nfn main()->int{\na=42\nreturn a\n}', None),
-            ('const g:bool=true\nvar a:bool=g\nfn main()->int{return 42}', None),
+        for text, old, new in [
+            ('var a:int\nfn main()->int{\na=42\nreturn a\n}', '', None),
+            ('const g:bool=true\nvar a:bool=g\nfn main()->int{return 42}', '', None),
             ('var a:bool #註解\nconst b:bool=a\nfn main()->int{return 42}',
-             '2:14: 靜態錯誤: 找不到已宣告且可讀取的具名變數'),
+             f'2:14: {unbound}', f'2:14: {pending}'),
             ('var a:int=42\nconst b:bool=a\nfn main()->int{return 42}',
-             '2:14: 靜態錯誤: 宣告初值與標註型別不一致'),
+             f'2:14: {seed_type}', f'2:14: {public_type}'),
             ('var a:int=42 """註解""" const b:int=a\nfn main()->int{return 42}',
-             '1:27: 語法錯誤: 頂層宣告必須以換行分隔'),
+             '1:27: 語法錯誤: 頂層宣告必須以換行分隔', None),
             ('fn main()->int{\nconst x:int \t # end\nreturn 42\n}',
-             '2:15: 語法錯誤: const 宣告時必須立即初始化'),
+             f'2:15: {need_value}', f'2:20: {need_value}'),
             ('fn main()->int{\nconst x  =42\nreturn x\n}',
-             '2:10: 語法錯誤: 一般變數宣告必須標註型別'),
-            ('fn main()->int{return 42}\nvar main:int=1', '2:9: 重複頂層名稱'),
+             '2:10: 語法錯誤: 一般變數宣告必須標註型別', None),
+            ('fn main()->int{return 42}\nvar main:int=1', '2:9: 重複頂層名稱', None),
         ]:
-            path.write_text(text.replace('\n', newline), encoding='utf-8')
-            verify(path, text, reason is None, 'check-single', error=reason)
+            single(text.replace('\n', newline), old, new)
