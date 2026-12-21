@@ -9,6 +9,12 @@ static const char *io_kind(int cause) {
         default: return NULL;
     }
 }
+#if defined(VOILES_SOURCE_POSITION) && defined(VOILES_DIAGNOSTIC) && defined(VOILES_SINGLE_FILE)
+static Names encoding_errors;
+static void collect_encoding(const char *site,int width) {
+    append(&encoding_errors,(Span){site,(size_t)-width});
+}
+#endif
 static char *load(const char *path) {
     FILE *f=fopen(path,"rb");
     if(!f) {
@@ -29,8 +35,13 @@ static char *load(const char *path) {
     char *data=malloc((size_t)size+1);
     if(!data || fread(data,1,(size_t)size,f)!=(size_t)size || fclose(f)) {perror(path); exit(1);}
 #ifdef VOILES_SOURCE_POSITION
+#if defined(VOILES_DIAGNOSTIC) && defined(VOILES_SINGLE_FILE)
+    extern int voiles_scan_encoding(const char *,const char *,size_t,void (*)(const char *,int));
+    if(single_source_io) voiles_scan_encoding(path,data,(size_t)size,collect_encoding);
+#else
     extern int voiles_check_encoding(const char *,const char *,size_t);
     if(single_source_io && !voiles_check_encoding(path,data,(size_t)size)) exit(1);
+#endif
 #endif
     if(memchr(data,0,(size_t)size)) {fprintf(stderr,"%s: 來源含 NUL\n",path); exit(1);}
     data[size]=0; return data;
@@ -347,6 +358,11 @@ static int64_t driver_host(void *context,const char *op,const char *key) {
         if(!strcmp(key,"compact")) return c->options->rows!=NULL;
         if(!strcmp(key,"check")) return c->options->check;
         if(!strcmp(key,"single")) return single_source_io;
+#ifdef VOILES_SINGLE_FILE
+        if(!strcmp(key,"single_checked")) return single_source_io;
+#else
+        if(!strcmp(key,"single_checked")) return 0;
+#endif
         if(!strcmp(key,"rust")) return rust;
         if(!strcmp(key,"digits")) return c->options->digits;
         if(!strcmp(key,"module")) return c->module;
@@ -523,7 +539,11 @@ static enum SeedMode seed_mode(SeedOptions *o) {
 /* 字串錯誤在換行處恢復；開括號到檔尾才可判定缺少配對。
    兩份跨度各自有序，合併時只往前計算行列，避免每筆從檔首重掃。 */
 typedef struct {
-    Names open, errors;
+    Names open, errors, encoding;
+#ifdef VOILES_DIAGNOSTIC
+    struct EscapeIssue { const char *site, *message; int lexical; } *escapes;
+    size_t issue_count, issue_capacity, k, l;
+#endif
     const char *previous, *site;
     Span item;
     FILE *stream;
@@ -531,19 +551,23 @@ typedef struct {
     int mode;
 } DelimiterScan;
 
-static void delimiter_report(DelimiterScan *q,const char *reason) {
+static void delimiter_message(DelimiterScan *q,const char *reason,int lexical) {
     size_t rows,bytes;
     voiles_position(q->previous,q->item.p,&rows,&bytes);
     q->column=rows==1 ? q->column+bytes-1 : bytes;
     q->line+=rows-1;
     q->previous=q->item.p;
-    fprintf(q->stream,"%s:%zu:%zu: 語法錯誤: %s\n",file,q->line,q->column,reason);
+    fprintf(q->stream,"%s:%zu:%zu: %s: %s\n",file,q->line,q->column,lexical ? "詞彙錯誤" : "語法錯誤",reason);
+}
+static void delimiter_report(DelimiterScan *q,const char *reason) {
+    delimiter_message(q,reason,0);
 }
 static int delimiter_comment(Span item) {
     return item.n>=3 && !memcmp(item.p,"\"\"\"",3);
 }
 
 #ifdef VOILES_DIAGNOSTIC
+#include "single_quote.h"
 static int64_t delimiter_host(void *context,const char *op,const char *key) {
     DelimiterScan *q=context;
     if(strcmp(op,"diagnostic_fact")) abort();
@@ -557,7 +581,7 @@ static int64_t delimiter_host(void *context,const char *op,const char *key) {
             if(trivia<0) return -2;
             return *cursor ? (unsigned char)*cursor : -1;
         }
-        if(!strcmp(key,"scan_quote")) { ++cursor; return scan_quoted_end(1); }
+        if(!strcmp(key,"scan_quote")) return scan_public_quote(q);
         if(!strcmp(key,"scan_symbol")) return scan_seed_symbol(NULL);
         if(!strcmp(key,"has_open")) return q->open.count!=0;
         if(!strcmp(key,"add_open")) append(&q->open,(Span){q->site,1});
@@ -573,9 +597,11 @@ static int64_t delimiter_host(void *context,const char *op,const char *key) {
     }
     if(q->mode!=2) abort();
     if(!strcmp(key,"merge_next")) {
-        q->merged=q->i+q->j;
+        q->merged=q->i+q->j+q->k+q->l;
         return q->merged<q->limit;
     }
+    if(!strcmp(key,"special_first")) return special_first(q);
+    if(!strcmp(key,"report_special")) { report_special(q); return 0; }
     if(!strcmp(key,"has_error")) return q->j<q->errors.count;
     if(!strcmp(key,"has_left")) return q->i<q->open.count;
     if(!strcmp(key,"left_first")) {
@@ -601,12 +627,15 @@ static void scan_delimiter_events(DelimiterScan *q) {
     SeedMachine machine={.context=q,.host=delimiter_host};
     q->mode=1;
     if(run_scan_unit(voiles_diagnostic_entry,machine,&q->budget,&cursor,SCAN_MORE,0)) abort();
-    /* 兩張表已固定，按已選取的總數續讀，兩個索引分別保留原順序。 */
-    if(q->open.count>SIZE_MAX-q->errors.count) abort();
+    /* 每張表內依位元組位置遞增。以全部已選取的筆數續讀，不重掃來源。 */
+    size_t count;
+    if(__builtin_add_overflow(q->open.count,q->errors.count,&count) ||
+       __builtin_add_overflow(count,q->encoding.count,&count) ||
+       __builtin_add_overflow(count,q->issue_count,&count)) abort();
     q->mode=2;
-    size_t count=q->open.count+q->errors.count;
     if(run_indexed_unit(voiles_diagnostic_entry,machine,&q->merged,&q->limit,count,2048)) abort();
-    if(q->i!=q->open.count || q->j!=q->errors.count) abort();
+    if(q->i!=q->open.count || q->j!=q->errors.count ||
+       q->k!=q->encoding.count || q->l!=q->issue_count) abort();
 }
 #else
 static void scan_delimiter_events(DelimiterScan *q) {
@@ -640,14 +669,31 @@ static void scan_delimiter_events(DelimiterScan *q) {
 #endif
 static size_t collect_single_delimiters(FILE *stream) {
     DelimiterScan q={.previous=source,.stream=stream,.line=1,.column=1};
+#if defined(VOILES_SOURCE_POSITION) && defined(VOILES_DIAGNOSTIC) && defined(VOILES_SINGLE_FILE)
+    q.encoding=encoding_errors;
+    encoding_errors=(Names){0};
+#endif
     scan_delimiter_events(&q);
     free(q.open.items);
     free(q.errors.items);
+#ifdef VOILES_DIAGNOSTIC
+    free(q.escapes);
+    free(q.encoding.items);
+    return q.i+q.j+q.k+q.l;
+#else
     return q.i+q.j;
+#endif
 }
+#ifdef VOILES_SINGLE_FILE
+#include "single_file.h"
+#endif
 static void check_single_delimiters(void) {
     if(collect_single_delimiters(stderr)) exit(1);
     cursor=source;
+#ifdef VOILES_SINGLE_FILE
+    check_single_file();
+    cursor=source;
+#endif
 }
 
 int main(int argc,char **argv) {

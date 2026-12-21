@@ -81,6 +81,7 @@ def condition_cases():
 
 
 def single_cases():
+    yield from phase_cases()
     yield from return_cases()
     yield from call_cases()
     yield from binding_cases()
@@ -189,3 +190,115 @@ def return_cases():
     yield 'return-no-eol.voil', start + 'return 42}', ''
     yield 'return-early.voil', start + 'if(true){return 1}\nreturn 0' + end, ''
     yield 'return-no-brace.voil', start + 'return 1', '1:15: 語法錯誤: 區塊左大括號缺少右大括號'
+
+
+def phase_cases():
+    """以同檔交錯的錯誤核對 check_file 順序。無位置的入口診斷保留冒號後空格。"""
+    missing = '靜態錯誤: 找不到已宣告且可讀取的具名變數'
+    call = '靜態錯誤: 找不到合法的無參數函式宣告'
+    value = '靜態錯誤: 回傳值型別與函式標註不一致'
+    overflow = '靜態錯誤: 已確定的整數運算超出有號 64 位元範圍'
+    pending = '靜態錯誤: 變數在所有可達路徑完成初始化前不可讀取'
+    immutable = '靜態錯誤: const 宣告不可再次賦值'
+    operand = '語法錯誤: 缺少合法運算元或首版未支援此運算式'
+    last = '語法錯誤: 函式最外層最後一條語句必須為明確 return'
+    duplicate = '靜態錯誤: 頂層作用域重複宣告變數'
+    entry = ' 靜態錯誤: 首版單檔來源缺少合法的 fn main()'
+    definition = '靜態錯誤: 首版函式名稱不能有歧義或重複無參數簽章'
+    signature = '靜態錯誤: 首版入口 fn main() 必須標註 -> int'
+    main = 'fn main()->int{return 42}'
+    bad = 'fn main()->bool{return true}'
+    # 完整檔案先核對括號、字串與編碼。每一筆都須保持原始順序。
+    files = [
+        ('', '1:1: 語法錯誤: 來源檔案至少需要合法頂層宣告'),
+        ('#註解', '1:5: 語法錯誤: 來源檔案至少需要合法頂層宣告'),
+        ('#註解\n', '1:8: 語法錯誤: 來源檔案至少需要合法頂層宣告'),
+        ('const a:int', '1:11: 語法錯誤: const 宣告時必須立即初始化'),
+        ('fn main()->int{var n:int}', f'1:25: {last}'),
+        ('fn main()->int{var n:int}\n', f'1:26: {last}'),
+        ('fn main()->int{\nvar n:int=1\nif(true){\n    var t:int=1\n    const t:int=2\n'
+         '    return t\n}else{return n}\n}', f'8:1: {last}'),
+        ('fn main()->int{\nreturn missing()\n}\nfn late()->int{return 1+\n}', f'4:25: {operand}'),
+        ('fn f()->int{return unknown}\nfn f()->int{}', '2:13: 語法錯誤: 語句區塊至少必須有一條語句'),
+        ('fn a()->int{return missing()}', entry),
+        ('var x:int=true', entry),
+        ('var x:int=missing\nvar x:int=0', f'2:1: {duplicate}'),
+        ('fn a()->int{return missing()}\n  fn a()->bool{return true}', f'2:3: {definition}'),
+        (main + '\n' + bad, f'2:1: {definition}'),
+        ('var n:int=true\n' + main + '\nvar n:bool=true', f'3:1: {duplicate}'),
+        ('var a:int=false\n' + main, f'1:11: {INITIAL_TYPE}'),
+        ('var a:int=42\nconst b:bool=a\n' + main, f'2:14: {INITIAL_TYPE}'),
+        ('var a:bool #註解\nconst b:bool=a\n' + main, f'2:14: {pending}'),
+        ('var a:int=1\nconst a:bool=false\n' + main, f'2:1: {duplicate}'),
+        ('const a:int\n' + main, '1:12: 語法錯誤: const 宣告時必須立即初始化'),
+        ('var a:int=true\nfn main()->int{return missing()}', f'2:23: {call}'),
+        ('fn main()->int{return n}\nvar n:int=1', f'1:23: {missing}'),
+        ('var n:int=1\nfn main()->int{return n}', ''),
+        ('fn main()->int{return f()}\nfn f()->int{return 42}', ''),
+        ('fn f()->int{return g()}\nfn g()->int{return f()}\n' + main, ''),
+        ('fn main()->int{return f()}\nfn f()->bool{return true}', f'1:23: {value}'),
+        ('fn main()->int{return f()}\nfn f()->bool{return missing}', f'2:21: {missing}'),
+        ('fn main()->int{return f()}\nfn f()->bool{return 42}', f'1:23: {value}'),
+        ('fn main()->bool{return 42}', f'1:24: {value}'),
+        (bad, f'1:1: {signature}'),
+        ('  ' + bad + '\nfn f()->int{return missing}', f'2:20: {missing}'),
+        (bad + '\nfn f()->int{return true}', f'2:20: {value}'),
+        (bad + '\nfn f()->int{\nvar n:int\nreturn n}', f'4:8: {pending}'),
+        ('var n:int\nfn f()->int{\nn=1\nreturn n}\nfn main()->int{return n}', f'5:23: {pending}'),
+        ('fn main()->int{\nvar n:int\nreturn n}\nvar t:bool\nconst b:bool=t', f'5:14: {pending}'),
+        ('fn main()->int{\nvar n:int\nreturn n}\nvar t:bool=1', f'4:12: {INITIAL_TYPE}'),
+        ('var a:int\nvar b:int=a\nfn main()->int{return missing()}', f'3:23: {call}'),
+        ('fn main()->int{var x:int=true\nreturn missing()}\n}', '3:1: 語法錯誤: 不成對的區塊右大括號'),
+        ('} \nfn main()->int{\n"未閉合\\q\n  """ }',
+         '1:1: 語法錯誤: 不成對的區塊右大括號\n2:15: 語法錯誤: 區塊左大括號缺少右大括號\n'
+         '3:1: 語法錯誤: 字串缺少結束雙引號\n3:11: 詞彙錯誤: 字串含未知跳脫序列\n'
+         '4:3: 語法錯誤: 多行註解缺少結束標記'),
+        ('{\n"\\u{_}\\q"\n#�\n"\\u{1 2}"\n}',
+         '2:7: 詞彙錯誤: 字串含未知跳脫序列\n3:2: 詞彙錯誤: 來源包含首版不接受的 U+FFFD 字元\n'
+         '4:2: 語法錯誤: Unicode 跳脫內不允許空白'),
+        ('#�\n} \n{\n#�',
+         '1:2: 詞彙錯誤: 來源包含首版不接受的 U+FFFD 字元\n2:1: 語法錯誤: 不成對的區塊右大括號\n'
+         '3:1: 語法錯誤: 區塊左大括號缺少右大括號\n4:2: 詞彙錯誤: 來源包含首版不接受的 U+FFFD 字元'),
+        ('fn main()->int{\nvar n:int=true\nreturn "\\u{1234567} \\q"\n}',
+         '3:9: 語法錯誤: Unicode 跳脫最多六位十六進位數字\n3:21: 詞彙錯誤: 字串含未知跳脫序列'),
+        ('"\\uA\\u{　}"', '1:2: 語法錯誤: Unicode 跳脫缺少左大括號\n1:5: 語法錯誤: Unicode 跳脫內不允許空白'),
+        ('"\\u{aa\n' + main, '1:1: 語法錯誤: 字串缺少結束雙引號\n1:2: 語法錯誤: Unicode 跳脫缺少右大括號'),
+        ('"abc\\', '1:1: 語法錯誤: 字串缺少結束雙引號\n1:5: 語法錯誤: 字串跳脫不完整'),
+    ]
+    bodies = [
+        ('const x:int \t # end\nreturn 42', '2:20: 語法錯誤: const 宣告時必須立即初始化'),
+        ('var n:int=true\nreturn 1+', f'3:10: {operand}'),
+        ('var n:int=true\nreturn missing()', f'3:8: {call}'),
+        ('return true + missing()', f'2:15: {call}'),
+        ('return missing() + (9223372036854775807+1)', f'2:8: {call}'),
+        ('return (9223372036854775807+1) + missing', f'2:34: {missing}'),
+        ('return 9223372036854775808 + missing', f'2:30: {missing}'),
+        ('return true + (9223372036854775807+1)', f'2:16: {overflow}'),
+        ('return a + missing()', f'2:8: {missing}'),
+        ('var n:int=0\nvar n:int=missing\nreturn n', f'3:1: {DUPLICATE}'),
+        ('var n:int=n\nreturn n', f'2:11: {missing}'),
+        ('var n:int=1\nif(true){var n:int=n\nreturn n}\nreturn n', ''),
+        ('if(true){var t:int=0}\nreturn t', f'3:8: {missing}'),
+        ('var n:int\nconst v:int=n\nreturn true', f'4:8: {value}'),
+        ('var n:int\nn=n\nreturn n', f'3:3: {pending}'),
+        ('const n:int=1\nvar other:int\nn=other\nreturn n', f'4:3: {pending}'),
+        ('const n:int=1\nn=2\nreturn true', f'4:8: {value}'),
+        ('const n:int=1\nn=true\nreturn n', f'3:3: {ASSIGN_TYPE}'),
+        ('const n:int=1\nn=2\nreturn n', f'3:1: {immutable}'),
+        ('var n:int\nif(true){n=1}\nreturn n', f'4:8: {pending}'),
+        ('var n:int\nif(true){n=1}else{return 0}\nreturn n', ''),
+        ('var n:int\nif(true){return 0}else if(false){n=1}else{n=2}\nreturn n', ''),
+        ('var n:int\nif(true){var n:int=0}else{n=1}\nreturn n', f'4:8: {pending}'),
+        ('var n:int\nif(true){return 1}else{return 0}\nreturn n', ''),
+        ('var n:int\nif(true){if(false){return 0}else{n=1}}\nelse{n=2}\nreturn n', ''),
+        ('var n:int\nif(true){if(false){n=0}}else{n=2}\nreturn n', f'4:8: {pending}'),
+        ('var b:bool\nif(true){b=true}else if(b){return 1}else{b=false}\nreturn 0', f'3:25: {pending}'),
+        ('var n:int\nvar m:int\nif(true){n=1}else{m=1}\nreturn m+n', f'5:8: {pending}'),
+        ('var n:int\nif(true){n=1}else{n=0}\nif(false){var n:int\nreturn n}\nreturn n', f'5:8: {pending}'),
+        ('var n:int\nreturn 0\nreturn missing()', f'4:8: {call}'),
+        ('var n:int\nreturn n\nreturn true', f'4:8: {value}'),
+    ]
+    for index, (text, error) in enumerate(files):
+        yield f'phase-file-{index:02d}.voil', text, error
+    for index, (text, error) in enumerate(bodies):
+        yield f'phase-body-{index:02d}.voil', 'fn main()->int{\n' + text + '\n}\n', error

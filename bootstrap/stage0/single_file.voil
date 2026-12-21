@@ -1,0 +1,119 @@
+import host
+
+# 先走完整檔語法，再依序查找宣告與核對型別。每輪只保留該輪需要的表。
+fn scalar()->int{
+    if(host.single_take("int") != 0){return host.single_push("int")}
+    if(host.single_take("bool") != 0){return host.single_push("bool")}
+    return host.single_error("type")
+}
+
+fn open_block()->int{
+    if(host.single_take("{") == 0){return host.single_error("open")}
+    return host.single_push("block")
+}
+
+fn function_header()->int{
+    if(host.single_read("name") == 0){return host.single_error("name")}
+    if(host.single_take("(") == 0){return host.single_error("parameters")}
+    if(host.single_take(")") == 0){return host.single_error("nonempty")}
+    if(host.single_take("->") == 0){return host.single_error("arrow")}
+    const status:int = scalar() + host.single_push("function")
+    return status + open_block()
+}
+
+fn branch()->int{
+    if(host.single_take("(") == 0){return host.single_error("condition")}
+    const status:int = host.single_push("condition") + host.single_push("arm")
+    return status + open_block()
+}
+
+fn finish()->int{
+    if(host.single_read("newline") != 0){return 0}
+    if(host.single_read("top") != 0){
+        if(host.single_read("end") == 0){return host.single_error("top_separator")}
+    }else if(host.single_read("close") == 0){return host.single_error("separator")}
+    return 0
+}
+
+fn close_block()->int{
+    if(host.single_read("empty") != 0){return host.single_error("empty")}
+    if(host.single_read("function_body") != 0 and host.single_read("returned") == 0){
+        return host.single_error("last_return")
+    }
+    const status:int = host.single_push("pop")
+    if(host.single_read("arm") != 0){
+        if(host.single_take("else") != 0){
+            if(host.single_take("if") != 0){return status + branch()}
+            return status + host.single_push("otherwise") + open_block()
+        }
+        # 沒有 else，條件全部為假時仍保留入口的待初始化宣告。
+        return status + host.single_push("fallthrough") + finish()
+    }
+    if(host.single_read("otherwise") != 0){return status + host.single_push("join") + finish()}
+    return status + finish()
+}
+
+fn declaration()->int{
+    const mutable:int = host.single_take("var")
+    if(mutable == 0 and host.single_take("const") == 0){return host.single_error("top")}
+    if(host.single_read("name") == 0){return host.single_error("name")}
+    if(host.single_take(":") == 0){return host.single_error("colon")}
+    var status:int = scalar()
+    if(mutable == 0){status = status + host.single_push("constant")}
+    # 全域依宣告起點可見。區域初值仍查外層的同名來源。
+    if(host.single_read("top") != 0){
+        status = status + host.single_push("declare")
+    }else if(host.single_read("duplicate") != 0){return host.single_error("duplicate")}
+    if(host.single_take("=") != 0){
+        status = status + host.single_push("initial")
+    }else if(mutable == 0){return host.single_error("const")}
+    if(host.single_read("top") == 0){status = status + host.single_push("declare")}
+    status = status + host.single_push("bound")
+    return status + host.single_push("statement") + finish()
+}
+
+fn complete_assignment()->int{
+    if(host.single_read("reachable") == 0){return 0}
+    if(host.single_read("constant") != 0){return host.single_push("write_error")}
+    return host.single_push("assigned")
+}
+
+fn statement()->int{
+    if(host.single_read("top") != 0){
+        if(host.single_take("fn") != 0){return function_header()}
+        return declaration()
+    }
+    if(host.single_read("close") != 0){return close_block()}
+    if(host.single_read("declaration") != 0){return declaration()}
+    if(host.single_take("if") != 0){return branch()}
+    if(host.single_take("return") != 0){
+        return host.single_push("return") + host.single_push("returned") + finish()
+    }
+    if(host.single_read("name") == 0){return host.single_error("statement")}
+    if(host.single_take("=") == 0){return host.single_error("assign")}
+    if(host.single_read("target") == 0){return host.single_error("target")}
+    # 賦值先讀右值，再檢查 const 與完成目標初始化。
+    return host.single_push("assign") + complete_assignment() + host.single_push("statement") + finish()
+}
+
+fn main()->int{
+    if(host.single_mode("file") != 0){
+        const status:int = host.single_push("syntax")
+        if(host.single_read("no_items") != 0){return host.single_error("no_items")}
+        if(host.single_read("conflict") != 0){return host.single_error("conflict")}
+        if(host.single_read("collision") != 0){return host.single_error("collision")}
+        if(host.single_read("main") == 0){return host.single_error("main")}
+        const checked:int = host.single_push("names") + host.single_push("types") + host.single_push("flow")
+        if(host.single_read("failed") != 0){return host.single_error("flow")}
+        if(host.single_read("main_int") == 0){return host.single_error("signature")}
+        return status + checked
+    }
+    var remaining:int = 2048
+    while(remaining > 0){
+        if(host.single_read("start") == 0){return 0}
+        const result:int = statement()
+        if(result != 0){return result}
+        remaining = remaining - 1
+    }
+    return 2
+}

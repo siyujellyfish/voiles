@@ -106,6 +106,7 @@ units='
     diagnostic:DIAGNOSTIC
     bindings:BINDINGS
     single_expr:SINGLE_EXPR
+    single_file:SINGLE_FILE
 '
 for spec in $units; do
     unit=${spec%:*}

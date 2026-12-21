@@ -81,7 +81,7 @@ with TemporaryDirectory() as directory:
         ('\r\nconst n:int=1\r\n   const n:int=2\r\nreturn n\r\n', 3, 4, duplicate),
         ('\rvar n:int=1\r# 註解\r  const n:int=2\rreturn n\r', 4, 3, duplicate),
         ('\nvar n:int=1\nif(true){\n    var t:int=1\n    const t:int=2\n'
-         '    return t\n}else{return n}\n', 5, 5, duplicate),
+         '    return t\n}else{return n}\nreturn n\n', 5, 5, duplicate),
         ('\n    return absent\n', 2, 12, missing),
         ('\n    var n:int=absent\n    return n\n', 2, 15, missing),
     ]:
@@ -108,7 +108,7 @@ with TemporaryDirectory() as directory:
 
     for filename, code, error in single_cases():
         path = Path(directory) / filename
-        expected = f'{path}:{error}\n'.encode('utf-8') if error else b''
+        expected = ''.join(f'{path}:{line}\n' for line in error.splitlines()).encode('utf-8')
         for newline in ('\n', '\r', '\r\n'):
             path.write_text(code.replace('\n', newline), encoding='utf-8')
             for settings in (direct, env):
@@ -129,7 +129,23 @@ with TemporaryDirectory() as directory:
                 if result != (1, b'', expected):
                     raise AssertionError((tail, length, result, expected))
 
-    # 呼叫表擴容與簽章的分段邊界。檢查延後判定時仍使用最後一次呼叫的位置。
+    # 語句續讀恰逢區塊結束時，名稱、待初始化集合與前一臂的返回狀態不可遺失。
+    for count in (2047, 2048, 2049, 4097):
+        prefix = 'fn main()->int{\nvar n:int\nif(true){\n' + 'n=42\n' * (count - 3)
+        for tail, line, column, reason in (
+            ('}else{return 0}\nreturn n', 0, 0, ''),
+            ('}\nreturn n', count + 2, 8, '變數在所有可達路徑完成初始化前不可讀取'),
+            ('}else{n=0}\nvar x:int=false\nreturn missing()', count + 3, 8,
+             '找不到合法的無參數函式宣告'),
+        ):
+            source.write_text(prefix + tail + '\n}\n', encoding='utf-8')
+            expected = f'{source}:{line}:{column}: 靜態錯誤: {reason}\n'.encode('utf-8') if reason else b''
+            for settings in (direct, env):
+                result = run(compiler, 'check-single', source, settings=settings)
+                if result != (int(bool(reason)), b'', expected):
+                    raise AssertionError((count, tail, result, expected))
+
+    # 呼叫與簽章的分段邊界。診斷須使用最後一次呼叫的位置。
     for count in (7, 8, 9, 2047, 2048, 2049, 4097):
         prefix = 'return ' + 'x()+' * (count - 1)
         for tail, message in [('x()', ''), ('flag()', '整數加減右運算元必須為 int'),
@@ -188,6 +204,21 @@ with TemporaryDirectory() as directory:
                 f'{source}:2:1: 語法錯誤: 區塊左大括號缺少右大括號\n')
     if run(compiler, 'check-single', source)[2] != expected.encode('utf-8'):
         raise AssertionError('單檔括號診斷順序錯誤')
+
+    # 未閉合的引號早於其中的跳脫。讓四個有序來源及 Unicode 內容都越過續讀點。
+    for count in (2047, 2048, 2049, 4097):
+        text = '{\r\n"\\u{' + '_' * count + ' }\\q\r\n#�\r\n' + '"\\q"\n' * count
+        source.write_text(text, encoding='utf-8')
+        expected = (f'{source}:1:1: 語法錯誤: 區塊左大括號缺少右大括號\n'
+                    f'{source}:2:1: 語法錯誤: 字串缺少結束雙引號\n'
+                    f'{source}:2:2: 語法錯誤: Unicode 跳脫內不允許空白\n'
+                    f'{source}:2:{count + 7}: 詞彙錯誤: 字串含未知跳脫序列\n'
+                    f'{source}:3:2: 詞彙錯誤: 來源包含首版不接受的 U+FFFD 字元\n')
+        expected += ''.join(f'{source}:{i + 4}:2: 詞彙錯誤: 字串含未知跳脫序列\n' for i in range(count))
+        for settings in (direct, env):
+            result = run(compiler, 'check-single', source, settings=settings)
+            if result != (1, b'', expected.encode('utf-8')):
+                raise AssertionError((count, result[0], result[2][:512], len(result[2])))
 
     rows = Path(directory) / 'entry.tokens'
     for module in ['host', 'demo']:

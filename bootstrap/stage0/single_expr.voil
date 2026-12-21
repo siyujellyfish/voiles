@@ -16,6 +16,7 @@ fn read_value(start:int)->int{
         if(host.single_take(")") == 0){return host.single_error("arguments")}
         return host.single_push("call")
     }
+    if(host.single_mode("file") != 0){return host.single_push("reference")}
     if(host.single_mode("return_form") != 0){return 1}
     if(host.single_read("bool") != 0){return host.single_push("bool")}
     if(host.single_read("local") != 0){return host.single_push("int")}
@@ -75,7 +76,7 @@ fn expression()->int{
 # 只預讀拼字時以 1 表示整數、2 表示小數，避免範圍錯誤搶先於語法診斷。
 # 宣告與賦值中的整數仍由原有的有號範圍檢查讀取。
 fn number(start:int)->int{
-    const scan:int = host.single_mode("condition") + host.single_mode("return_form")
+    const scan:int = host.single_mode("condition") + host.single_mode("return_form") + host.single_mode("scan")
     if(start == 48){
         const prefix:int = host.single_read("next")
         if(prefix == 98 or prefix == 111 or prefix == 120){
@@ -111,11 +112,11 @@ fn primary()->int{
     if(start == 34 and host.single_read("symbol") != 0){return unsupported()}
     if(start >= 48 and start <= 57){
         const kind:int = number(start)
-        if(kind == 1 and host.single_mode("return_form") != 0){return 1}
+        if(kind == 1 and host.single_mode("condition") == 0){return 1}
         if(kind != 0){return unsupported()}
     }
     if(read_value(start) == 0){
-        if(host.single_mode("condition") != 0 or host.single_mode("return_form") != 0){return host.single_error("operand")}
+        if(host.single_mode("file") != 0 or host.single_mode("condition") != 0 or host.single_mode("return_form") != 0){return host.single_error("operand")}
         return 0
     }
     if(host.single_mode("return_form") != 0){return 1}
@@ -128,7 +129,7 @@ fn primary()->int{
 fn restricted()->int{
     var form:int = 3
     if(host.single_mode("resume") == 0){
-        if(host.single_mode("return_form") != 0 and boundary() != 0){return host.single_error("operand")}
+        if((host.single_mode("file") != 0 or host.single_mode("return_form") != 0) and boundary() != 0){return host.single_error("operand")}
         form = primary()
         if(form == 0){return 0}
     }
@@ -162,7 +163,8 @@ fn binding(form:int)->int{
         if(assigning != 0){return host.single_error("assign")}
         return host.single_error("initializer")
     }
-    if(host.single_read("newline") == 0 and host.single_read("end") == 0){
+    if(host.single_mode("scan") != 0){return 0}
+    if(host.single_mode("file") == 0 and host.single_read("newline") == 0 and host.single_read("end") == 0){
         return host.single_error("separator")
     }
     const actual:int = host.single_type("top")
@@ -177,6 +179,7 @@ fn binding(form:int)->int{
 # 僅裸檔使用這條路徑。遇到換行後不得交給一般模組的算術解析器接續取值。
 fn finish_return()->int{
     if(host.single_type("unsupported") != 0){return host.single_error("return_form")}
+    if(host.single_mode("file") != 0){return 0}
     if(host.single_read("end") != 0){return 0}
     if(host.single_read("newline") == 0){return host.single_error("separator")}
     if(host.single_read("end") != 0){return 0}
@@ -203,6 +206,7 @@ fn main()->int{
     if(host.single_mode("condition") != 0){
         if(form != 1){return host.single_error("condition_form")}
         if(host.single_take(")") == 0){return host.single_error("condition")}
+        if(host.single_mode("scan") != 0){return 0}
         return validate()
     }
     return binding(form)

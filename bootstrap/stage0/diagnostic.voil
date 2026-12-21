@@ -57,7 +57,9 @@ fn scan_delimiters()->int{
 fn merge_delimiters()->int{
     var status:int = 0
     while(host.diagnostic_fact("merge_next") != 0){
-        if(host.diagnostic_fact("has_error") == 0 or (host.diagnostic_fact("has_left") != 0 and host.diagnostic_fact("left_first") != 0)){
+        if(host.diagnostic_fact("special_first") != 0){
+            status = status + host.diagnostic_fact("report_special")
+        }else if(host.diagnostic_fact("has_error") == 0 or (host.diagnostic_fact("has_left") != 0 and host.diagnostic_fact("left_first") != 0)){
             status = status + host.diagnostic_fact("select_left")
             status = status + host.diagnostic_fact("report_open")
         }else{
@@ -67,6 +69,43 @@ fn merge_delimiters()->int{
             }else if(host.diagnostic_fact("comment") != 0){
                 status = status + host.diagnostic_fact("report_comment")
             }else{status = status + host.diagnostic_fact("report_quote")}
+        }
+    }
+    return status
+}
+
+# 公開裸檔先核對字串的跳脫。錯誤位置以反斜線為準，恢復時保留下一行。
+fn public_quote()->int{
+    var status:int = 0
+    while(host.diagnostic_fact("quote_next") != 0){
+        const byte:int = host.diagnostic_fact("quote_byte")
+        if(host.diagnostic_fact("unicode") != 0){
+            if(byte == 0 or byte == 10 or byte == 13){return 2 + host.diagnostic_fact("no_close")}
+            if(byte == 125){
+                if(host.diagnostic_fact("whitespace") != 0){
+                    status = status + host.diagnostic_fact("spaces")
+                }else if(host.diagnostic_fact("digits") > 6){status = status + host.diagnostic_fact("long")}
+                status = status + host.diagnostic_fact("end_unicode")
+            }else{status = status + host.diagnostic_fact("count_unicode")}
+        }else{
+            if(byte == 0 or byte == 10 or byte == 13){return 2}
+            if(byte == 34){return 1}
+            if(byte == 92){
+                status = status + host.diagnostic_fact("escape")
+                const escaped:int = host.diagnostic_fact("quote_byte")
+                if(escaped == 0){return 2 + host.diagnostic_fact("incomplete")}
+                if(escaped == 117){
+                    status = status + host.diagnostic_fact("advance")
+                    if(host.diagnostic_fact("quote_byte") == 123){
+                        status = status + host.diagnostic_fact("begin_unicode")
+                    }else{status = status + host.diagnostic_fact("no_open")}
+                }else{
+                    if(escaped != 110 and escaped != 114 and escaped != 116 and escaped != 92 and escaped != 34){
+                        status = status + host.diagnostic_fact("unknown")
+                    }
+                    status = status + host.diagnostic_fact("advance")
+                }
+            }else{status = status + host.diagnostic_fact("advance")}
         }
     }
     return status
@@ -316,6 +355,7 @@ fn main()->int{
     if(mode == 18){return precision_zeros()}
     if(mode == 19){return quoted_output(1)}
     if(mode == 20){return token_shape()}
+    if(mode == 21){return public_quote()}
     # 純流程查詢不需要來源。診斷以原語句位置為準，無有效來源時保留原錯誤。
     # 缺少必要符號時，只有這四種用途沿用外層值診斷。
     if(host.diagnostic_fact("query_expect") != 0){
