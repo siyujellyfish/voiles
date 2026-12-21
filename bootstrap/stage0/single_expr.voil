@@ -1,9 +1,9 @@
 import host
 
-# 頂層初值及賦值在第一個換行結束。括號中仍允許跨行讀取。
+# 初值、賦值與回傳式預讀在第一個換行結束。括號中仍允許跨行讀取。
 fn boundary()->int{
-    if(host.single_mode("return") != 0 or host.single_mode("condition") != 0){return 0}
-    if(host.single_mode("group") != 0){return 0}
+    if(host.single_mode("return") != 0){return 0}
+    if(host.single_mode("condition") != 0 or host.single_mode("parens") != 0){return host.single_read("space")}
     return host.single_read("boundary")
 }
 
@@ -16,6 +16,7 @@ fn read_value(start:int)->int{
         if(host.single_take(")") == 0){return host.single_error("arguments")}
         return host.single_push("call")
     }
+    if(host.single_mode("return_form") != 0){return 1}
     if(host.single_read("bool") != 0){return host.single_push("bool")}
     if(host.single_read("local") != 0){return host.single_push("int")}
     return host.single_push("unknown")
@@ -71,14 +72,14 @@ fn expression()->int{
     return valid
 }
 
-# 條件中的數值一律不合法。只掃描拼字，避免範圍或格式錯誤先於形式診斷。
+# 只預讀拼字時以 1 表示整數、2 表示小數，避免範圍錯誤搶先於語法診斷。
 # 宣告與賦值中的整數仍由原有的有號範圍檢查讀取。
 fn number(start:int)->int{
-    const condition:int = host.single_mode("condition")
+    const scan:int = host.single_mode("condition") + host.single_mode("return_form")
     if(start == 48){
         const prefix:int = host.single_read("next")
         if(prefix == 98 or prefix == 111 or prefix == 120){
-            if(condition == 0){return 0}
+            if(scan == 0){return 0}
             const skip:int = host.single_read("step") + host.single_read("step")
             if(prefix == 98){return skip + host.single_read("span:01_")}
             if(prefix == 111){return skip + host.single_read("span:01234567_")}
@@ -87,13 +88,19 @@ fn number(start:int)->int{
     }
     const digits:int = host.single_read("span:0123456789_")
     if(host.single_read("byte") == 46 and host.single_read("next") != 46){
-        return host.single_read("step") + host.single_read("span:0123456789_")
+        return 1 + host.single_read("step") + host.single_read("span:0123456789_")
     }
-    if(condition != 0){return digits}
+    if(scan != 0){return digits}
     return host.single_read("restore")
 }
 
-# 宣告、賦值與條件共用受限運算式。先讀完整個運算式，不執行加減或折疊常值。
+# 內層不合法的回傳來源要保留到整個運算式結束。語法本身有錯時先回報該錯誤。
+fn unsupported()->int{
+    if(host.single_mode("return_form") != 0){return host.single_push("unsupported")}
+    return 3
+}
+
+# 宣告、賦值、條件與回傳式共用預讀。回傳式允許分組、加減與無引數呼叫。
 fn primary()->int{
     if(host.single_take("(") != 0){
         if(host.single_group() == 0){return 0}
@@ -101,12 +108,17 @@ fn primary()->int{
         return 3
     }
     const start:int = host.single_read("start")
-    if(start == 34 and host.single_read("symbol") != 0){return 3}
-    if(start >= 48 and start <= 57 and number(start) != 0){return 3}
+    if(start == 34 and host.single_read("symbol") != 0){return unsupported()}
+    if(start >= 48 and start <= 57){
+        const kind:int = number(start)
+        if(kind == 1 and host.single_mode("return_form") != 0){return 1}
+        if(kind != 0){return unsupported()}
+    }
     if(read_value(start) == 0){
-        if(host.single_mode("condition") != 0){return host.single_error("operand")}
+        if(host.single_mode("condition") != 0 or host.single_mode("return_form") != 0){return host.single_error("operand")}
         return 0
     }
+    if(host.single_mode("return_form") != 0){return 1}
     if(host.single_type("call") != 0){return 3}
     return 1
 }
@@ -116,6 +128,7 @@ fn primary()->int{
 fn restricted()->int{
     var form:int = 3
     if(host.single_mode("resume") == 0){
+        if(host.single_mode("return_form") != 0 and boundary() != 0){return host.single_error("operand")}
         form = primary()
         if(form == 0){return 0}
     }
@@ -123,19 +136,22 @@ fn restricted()->int{
     while(left > 0){
         left = left - 1
         if(boundary() != 0){return form}
+        if(host.single_read("range") != 0){return form}
         if(host.single_take(".") != 0){
             if(host.single_read("name") == 0){
                 return host.single_error("method_name")
             }
-            if(host.single_take("(") == 0){return host.single_error("method_open")}
+            if(boundary() != 0 or host.single_take("(") == 0){return host.single_error("method_open")}
             if(host.single_take(")") == 0){return host.single_error("method_arguments")}
+            form = unsupported()
         }else if(host.single_take("[") != 0){
             if(host.single_group() == 0){return 0}
-            if(host.single_take("]") == 0){return host.single_error("index_close")}
+            if(boundary() != 0 or host.single_take("]") == 0){return host.single_error("index_close")}
+            form = unsupported()
         }else if(host.single_take("+") != 0 or host.single_take("-") != 0){
             if(boundary() != 0 or primary() == 0){return host.single_error("operand")}
+            form = 3
         }else{return form}
-        form = 3
     }
     return 2
 }
@@ -158,13 +174,24 @@ fn binding(form:int)->int{
     return host.single_error("initial_type")
 }
 
+# 僅裸檔使用這條路徑。遇到換行後不得交給一般模組的算術解析器接續取值。
+fn finish_return()->int{
+    if(host.single_type("unsupported") != 0){return host.single_error("return_form")}
+    if(host.single_read("end") != 0){return 0}
+    if(host.single_read("newline") == 0){return host.single_error("separator")}
+    if(host.single_read("end") != 0){return 0}
+    if(host.single_take("var") != 0 or host.single_take("const") != 0){return 0}
+    if(host.single_take("if") != 0 or host.single_take("return") != 0){return 0}
+    if(host.single_read("name") != 0){return 0}
+    return host.single_error("statement")
+}
+
 fn main()->int{
     if(host.single_mode("return") != 0){
         if(host.single_mode("group") != 0){return expression()}
         const valid:int = expression()
         if(valid == 2){return 2}
         if(valid != 0){
-            if(host.single_take("*") != 0 or host.single_take(";") != 0){return host.single_error("return")}
             return validate()
         }
         return 0
@@ -172,6 +199,7 @@ fn main()->int{
     const form:int = restricted()
     if(form == 0 or form == 2){return form}
     if(host.single_mode("group") != 0){return 1}
+    if(host.single_mode("return_form") != 0){return finish_return()}
     if(host.single_mode("condition") != 0){
         if(form != 1){return host.single_error("condition_form")}
         if(host.single_take(")") == 0){return host.single_error("condition")}

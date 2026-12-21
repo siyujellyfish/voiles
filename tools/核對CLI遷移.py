@@ -152,7 +152,7 @@ def main():
                                  ensure_ascii=False))
             else:
                 singles += 1
-        print(f"單檔宣告、賦值、條件及呼叫一致 {singles}")
+        print(f"單檔宣告、賦值、條件、呼叫及回傳一致 {singles}")
         fixtures = Path(__file__).resolve().parents[1] / "tests/fixtures/voiles"
         identical = 0
         total = 0

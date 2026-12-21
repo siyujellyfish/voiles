@@ -81,6 +81,7 @@ def condition_cases():
 
 
 def single_cases():
+    yield from return_cases()
     yield from call_cases()
     yield from binding_cases()
     yield from condition_cases()
@@ -137,3 +138,54 @@ def call_cases():
     )):
         source = 'fn self()->bool{\nreturn ' + expr + '\n}\n' + declarations + 'fn main()->int{return 0}\n'
         yield f'call-bool-{index:02d}.voil', source, f'2:8: {reason}' if reason else ''
+
+
+def return_cases():
+    """回傳預讀先完成語法，再由原有型別及常值檢查接手。"""
+    start = 'fn main()->int{\n'
+    end = '\n}\n'
+    separator = '語法錯誤: 語句之間必須以換行分隔'
+    form = '語法錯誤: 首版 return 不接受此運算式來源'
+    operand = '語法錯誤: 缺少合法運算元或首版未支援此運算式'
+    statement = '語法錯誤: 首版不接受的語句或未核准語法'
+    for index, expr in enumerate((
+        '1 + 2', '42 # 註解', '(1 +\n 2)', '(1\n + 2)', '(\n(0x2A)\n)',
+        '1 """中\n文""" + 2', '(1 # 略過\n + 2)', '0b1_0 + 0o50',
+        '0-9223372036854775807-1', '0x7FFF_FFFF_FFFF_FFFF', '(1+(2-3))',
+    )):
+        yield f'return-ok-{index:02d}.voil', start + 'return ' + expr + end, ''
+    for index, tail in enumerate((
+        '* 2', '/ 2', '// 2', '% 2', '** 2', '== 2', '< 2', '..2', ';', 'other', 'and true',
+    )):
+        yield f'return-separator-{index:02d}.voil', start + 'return 1 ' + tail + end, f'2:10: {separator}'
+    for index, expr in enumerate((
+        '1.25', '"中文字"', 'value[0]', 'value.move()', '(value).next()[1]', '1 + x.get()',
+        '((1.25))', '(1 + arr[0])', 'f().next()', '"x" + true', 'b.move() # 中文',
+        'true + "字"', 'missing() + a[0]', '1.0 + 9223372036854775808', 'b[0] + (1+2)',
+    )):
+        line = 'return ' + expr
+        yield (f'return-form-{index:02d}.voil', start + line + end,
+               f'2:{len(line.encode("utf-8")) + 1}: {form}')
+    for index, (line, location, reason) in enumerate((
+        ('return', '2:7', operand), ('return 1+', '2:10', operand),
+        ('return 1+\n2', '2:10', operand), ('return 1 + #字\n2', '2:16', operand),
+        ('return 1\n  + 2', '3:3', statement), ('return 1\n/2', '3:1', statement),
+        ('return 1\n(2)', '3:1', statement), ('return\n42', '2:7', operand),
+        ('return -1', '2:8', operand), ('return -0x8000000000000000', '2:8', operand),
+        ('return -0x8000000000000001', '2:8', operand), ('return 1 - -1', '2:12', operand),
+        ('return ()', '2:9', operand), ('return (1+)', '2:11', operand),
+        ('return (42', '3:1', '語法錯誤: 算術分組缺少右圓括號'),
+        ('return (1 / 2)', '2:11', '語法錯誤: 算術分組缺少右圓括號'),
+        ('return x[1', '2:11', '語法錯誤: 索引缺少右中括號'),
+        ('return f(1)', '2:10', '語法錯誤: 首版零引數函式呼叫必須為空引數列表'),
+        ('return b.test(1)', '2:15', '語法錯誤: 目前內部語法辨識只處理無引數方法形式'),
+        ('return b.test', '2:14', '語法錯誤: 方法呼叫缺少左圓括號'),
+        ('return true + 1 / 2', '2:17', separator),
+        ('return 9223372036854775808 / 2', '2:28', separator),
+        ('return 0b102', '2:12', separator),
+        ('return missing() / 2', '2:18', separator),
+    )):
+        yield f'return-error-{index:02d}.voil', start + line + end, f'{location}: {reason}'
+    yield 'return-no-eol.voil', start + 'return 42}', ''
+    yield 'return-early.voil', start + 'if(true){return 1}\nreturn 0' + end, ''
+    yield 'return-no-brace.voil', start + 'return 1', '1:15: 語法錯誤: 區塊左大括號缺少右大括號'

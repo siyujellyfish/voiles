@@ -7,7 +7,7 @@ static SingleCall *single_calls;
 static size_t single_call_count, single_call_capacity;
 /* 型別檢查使用整個運算元起點，常值溢位仍指向原先的數字。 */
 typedef struct { int64_t value; const char *site, *literal_site; int known, type; size_t call; } ConstantTerm;
-typedef struct { const char *mode; ConstantTerm terms[192]; size_t count; } SingleExpression;
+typedef struct { const char *mode; ConstantTerm terms[192]; size_t count; unsigned parens; int unsupported; } SingleExpression;
 typedef struct { SingleExpression *expression; unsigned groups; int resume; Span name; const char *site; } SingleFrame;
 static int single_chain(SingleExpression *e,unsigned groups);
 
@@ -17,11 +17,15 @@ static int64_t single_operation(void *context,const char *op,const char *arg) {
     if(!strcmp(op,"single_mode")) {
         if(!strcmp(arg,"resume")) return frame->resume;
         if(!strcmp(arg,"group")) return frame->groups!=0;
+        if(!strcmp(arg,"parens")) return e->parens!=0;
         return !strcmp(e->mode,arg);
     }
     if(!strcmp(op,"single_group")) {
         const char *open=cursor-1;
+        /* 詞法器只在圓括號內略過換行，索引本身不改變分行規則。 */
+        if(*open=='(') ++e->parens;
         int result=single_chain(e,frame->groups+1);
+        if(*open=='(') --e->parens;
         if(result && !strcmp(e->mode,"return") && e->count) {
             ConstantTerm *top=&e->terms[e->count-1];
             top->site=open;
@@ -36,11 +40,13 @@ static int64_t single_operation(void *context,const char *op,const char *arg) {
         return 0;
     }
     if(!strcmp(op,"single_read")) {
+        if(!strcmp(arg,"space")) { space(); return 0; }
         if(!strcmp(arg,"boundary")) {
             int result=scan_source_trivia_mode(1);
             if(result<0) error("語法錯誤: 多行註解缺少結束標記");
             return result;
         }
+        if(!strcmp(arg,"range")) return cursor[0]=='.' && cursor[1]=='.';
         if(!strcmp(arg,"newline")) return skip_source_trivia();
         if(!strcmp(arg,"end")) return !*cursor || *cursor=='}';
         if(!strcmp(arg,"start")) {
@@ -66,6 +72,7 @@ static int64_t single_operation(void *context,const char *op,const char *arg) {
         abort();
     }
     if(!strcmp(op,"single_push")) {
+        if(!strcmp(arg,"unsupported")) { e->unsupported=1; return 3; }
         if(!frame->site || e->count>=192) abort();
         ConstantTerm term={.site=frame->site,.literal_site=frame->site};
         if(!strcmp(arg,"literal")) { term.value=(int64_t)unsigned_literal(); term.known=1; term.type=1; }
@@ -99,6 +106,7 @@ static int64_t single_operation(void *context,const char *op,const char *arg) {
         abort();
     }
     if(!strcmp(op,"single_type")) {
+        if(!strcmp(arg,"unsupported")) return e->unsupported;
         if(!strcmp(arg,"call") && e->count) return e->terms[e->count-1].call!=0;
         if(!strcmp(arg,"result")) return seed_returns_bool ? 2 : 1;
         if(!strcmp(arg,"top")) return e->count ? e->terms[e->count-1].type : 0;
@@ -118,9 +126,9 @@ static int64_t single_operation(void *context,const char *op,const char *arg) {
         if(!strcmp(arg,"condition_form")) { space(); error("語法錯誤: 首版一般條件限 bool 常值或已綁定 bool 名稱"); }
         if(!strcmp(arg,"operand")) error("語法錯誤: 缺少合法運算元或首版未支援此運算式");
         if(!strcmp(arg,"group_close")) { space(); error("語法錯誤: 算術分組缺少右圓括號"); }
-        if(!strcmp(arg,"index_close")) { space(); error("語法錯誤: 索引缺少右中括號"); }
+        if(!strcmp(arg,"index_close")) { error("語法錯誤: 索引缺少右中括號"); }
         if(!strcmp(arg,"method_name")) { scan_seed_symbol(NULL); space(); error("語法錯誤: 方法呼叫缺少方法名稱"); }
-        if(!strcmp(arg,"method_open")) { space(); error("語法錯誤: 方法呼叫缺少左圓括號"); }
+        if(!strcmp(arg,"method_open")) { error("語法錯誤: 方法呼叫缺少左圓括號"); }
         if(!strcmp(arg,"method_arguments")) { space(); error("語法錯誤: 目前內部語法辨識只處理無引數方法形式"); }
         if(!strcmp(arg,"arguments")) {
             space();
@@ -143,7 +151,8 @@ static int64_t single_operation(void *context,const char *op,const char *arg) {
             error(!strcmp(arg,"condition_type") ? "靜態錯誤: if 條件必須具有 bool 型別" :
                                                   "靜態錯誤: 回傳值型別與函式標註不一致");
         }
-        if(!strcmp(arg,"return")) { --cursor; error("語法錯誤: 語句之間必須以換行分隔"); }
+        if(!strcmp(arg,"return_form")) error("語法錯誤: 首版 return 不接受此運算式來源");
+        if(!strcmp(arg,"statement")) error("語法錯誤: 首版不接受的語句或未核准語法");
         if(!strcmp(arg,"condition")) { space(); error("語法錯誤: if 與 else if 條件缺少右圓括號"); }
         if(!strcmp(arg,"assign")) error("語法錯誤: 首版 var 賦值只接受同型別常值或合法具名變數");
         if(!strcmp(arg,"initializer")) error("語法錯誤: 首版宣告初始化僅接受相符型別常值或合法具名變數");
@@ -167,6 +176,14 @@ static inline void single_expression(const char *mode) {
     if(single_source_io) {
         const char *saved=cursor;
         SingleExpression e={.mode=mode};
+        if(!strcmp(mode,"return")) {
+            /* 先核對完整語法，回到原始位置後才檢查型別及登記延後解析的呼叫。 */
+            e.mode="return_form";
+            (void)single_chain(&e,0);
+            e.mode=mode;
+            e.count=0;
+            cursor=saved;
+        }
         (void)single_chain(&e,0);
         cursor=saved;
     }
