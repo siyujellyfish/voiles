@@ -2005,12 +2005,18 @@ static void check_trivia_boundaries(void) {
         strcpy(input+used," \tvalue");
         source=cursor=input;
         assert(scan_source_trivia()==0 && cursor==input+used+2);
+        cursor=input;
+        assert(scan_source_trivia_mode(1)==0 && cursor==input+used+2);
         strcpy(input+used,"\r\n value");
         cursor=input;
         assert(scan_source_trivia()==1 && cursor==input+used+3);
+        cursor=input;
+        assert(scan_source_trivia_mode(1)==1 && cursor==input+used);
         strcpy(input+used," \t\"\"\"broken");
         cursor=input;
         assert(scan_source_trivia()==-1 && cursor==input+used+2);
+        cursor=input;
+        assert(scan_source_trivia_mode(1)==-1 && cursor==input+used+2);
         used=0;
         for(size_t i=0;i<n;i++) {
             memcpy(input+used,line,sizeof line-1);
@@ -2019,6 +2025,8 @@ static void check_trivia_boundaries(void) {
         strcpy(input+used,"# EOF");
         cursor=input;
         assert(scan_source_trivia()==(n!=0) && cursor==input+used+5);
+        cursor=input;
+        assert(scan_source_trivia_mode(1)==(n!=0) && cursor==input+(n ? sizeof line-3 : 5));
     }
     source=cursor="  \t";
     assert(!scan_source_trivia() && !*cursor);

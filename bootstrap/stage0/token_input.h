@@ -183,7 +183,7 @@ static void validate_span(SeedToken t) {
 
 /* 註解內部的換行不分隔語句。 */
 #ifdef VOILES_DIAGNOSTIC
-typedef struct { size_t budget; int newline; } TriviaScan;
+typedef struct { size_t budget; int newline, stop; } TriviaScan;
 static int64_t trivia_host(void *context,const char *op,const char *key) {
     TriviaScan *q=context;
     if(strcmp(op,"diagnostic_fact")) abort();
@@ -195,7 +195,12 @@ static int64_t trivia_host(void *context,const char *op,const char *key) {
         return (unsigned char)*cursor;
     }
     if(!strcmp(key,"trivia_triple")) return !strncmp(cursor,"\"\"\"",3);
-    if(!strcmp(key,"trivia_newline")) { q->newline=1; ++cursor; return 0; }
+    if(!strcmp(key,"trivia_newline")) {
+        if(q->stop) return 1;
+        q->newline=1;
+        ++cursor;
+        return 0;
+    }
     if(!strcmp(key,"trivia_line")) { cursor+=strcspn(cursor,"\r\n"); return 0; }
     if(!strcmp(key,"trivia_block")) {
         const char *end=strstr(cursor+3,"\"\"\"");
@@ -206,22 +211,23 @@ static int64_t trivia_host(void *context,const char *op,const char *key) {
     if(!strcmp(key,"trivia_separated")) return q->newline;
     abort();
 }
-static int scan_source_trivia(void) {
+static int scan_source_trivia_mode(int stop) {
     /* 普通記號及水平空白的快速路徑，不需要建立語意機器。 */
     cursor+=strspn(cursor," \t");
     if(*cursor!='\r' && *cursor!='\n' && *cursor!='#' && strncmp(cursor,"\"\"\"",3)) return 0;
-    TriviaScan q={0};
+    TriviaScan q={.stop=stop};
     SeedMachine machine={.context=&q,.host=trivia_host};
     int64_t result=run_scan_unit(voiles_diagnostic_entry,machine,&q.budget,&cursor,2,0);
     if(result < -1 || result>1) abort();
     return (int)result;
 }
 #else
-static int scan_source_trivia(void) {
+static int scan_source_trivia_mode(int stop) {
     int newline=0;
     for(;;) {
         cursor+=strspn(cursor," \t");
         if(*cursor=='\r' || *cursor=='\n') {
+            if(stop) return 1;
             newline=1;
             ++cursor;
             continue;
@@ -237,6 +243,9 @@ static int scan_source_trivia(void) {
 }
 #endif
 
+static int scan_source_trivia(void) {
+    return scan_source_trivia_mode(0);
+}
 static int skip_source_trivia(void) {
     int result=scan_source_trivia();
     if(result<0) error("語法錯誤: 多行註解缺少結束標記");

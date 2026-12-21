@@ -39,3 +39,67 @@ def binding_cases():
         if 'f()' in body:
             code += 'fn f()->int{return 3}\n'
         yield f'binding-{number:02d}.voil', code, error
+
+
+def condition_cases():
+    """以條件後的右括號作為不允許形式的錯誤位置，保留內層語法錯誤。"""
+    form = '語法錯誤: 首版一般條件限 bool 常值或已綁定 bool 名稱'
+    close = '語法錯誤: if 與 else if 條件缺少右圓括號'
+    operand = '語法錯誤: 缺少合法運算元或首版未支援此運算式'
+    routine = 'fn main()->int{\nvar n:int=1\nconst b:bool=true\n'
+    ending = '{\n    n=2\n}\nreturn n\n}\nfn flag()->bool{return true}\n'
+    for index, condition in enumerate(('true', 'false', 'b', ' b # 保留註解\n')):
+        yield f'condition-ok-{index:02d}.voil', routine + f'if({condition})' + ending, ''
+    for index, condition in enumerate((
+        '0', ' 42  ', '0b10', '1.25', '"文字"', '(true)', '((b))', 'flag()',
+        '9223372036854775808', '0o52', '0xFFFF_FFFF_FFFF_FFFF', '0x_',
+        '0b1_0', '2_3.0_4', 'b[1][0]', 'b.move().next()[n+flag()]',
+        'n+1', 'true + false', '1-(2+3)', 'b.move()', 'b. move().next()',
+        'b[n]', 'b[n + 1].value()', '(b[0]).get()[1]', 'missing()', 'n - flag()',
+    )):
+        prefix = 'if(' + condition
+        yield (f'condition-form-{index:02d}.voil', routine + prefix + ')' + ending,
+               f'4:{len(prefix.encode("utf-8")) + 1}: {form}')
+    for index, (head, expected) in enumerate((
+        ('if(n)', '4:4: 靜態錯誤: if 條件必須具有 bool 型別'),
+        ('if( missing )', '4:5: 靜態錯誤: 找不到已宣告且可讀取的具名變數'),
+        ('if(false){n=4}else if(flag())', f'4:29: {form}'),
+        ('if(true and false)', f'4:9: {close}'),
+        ('if(b == true)', f'4:6: {close}'),
+        ('if()', f'4:4: {operand}'),
+        ('if(-1)', f'4:4: {operand}'),
+        ('if(n + )', f'4:8: {operand}'),
+        ('if((b + 2 ] )', '4:11: 語法錯誤: 算術分組缺少右圓括號'),
+        ('if(b[n)', '4:7: 語法錯誤: 索引缺少右中括號'),
+        ('if(flag(1))', '4:9: 語法錯誤: 首版零引數函式呼叫必須為空引數列表'),
+        ('if(b.move(1))', '4:11: 語法錯誤: 目前內部語法辨識只處理無引數方法形式'),
+        ('if(b.())', '4:7: 語法錯誤: 方法呼叫缺少方法名稱'),
+        ('if(b.test)', '4:10: 語法錯誤: 方法呼叫缺少左圓括號'),
+        ('if((true) # 註解\n  )', f'5:3: {form}'),
+    )):
+        yield f'condition-detail-{index:02d}.voil', routine + head + ending, expected
+
+
+def restricted_cases():
+    yield from binding_cases()
+    yield from condition_cases()
+    for index, value in enumerate(('b[0]', 'b.move().next()', 'b. move()[n]', 'b[0]+1',
+                                   '(true + 1)', '"字"', '1.25', 'n+flag().next()')):
+        prefix = 'fn main()->int{\nvar n:int=1\nconst b:bool=true\n'
+        suffix = '\nreturn n\n}\nfn flag()->bool{return true}\n'
+        for label, head, reason in [('initial', 'var a:int=', INITIAL_FORM), ('assign', 'n=', ASSIGN_FORM)]:
+            line = head + value
+            yield (f'{label}-complex-{index:02d}.voil', prefix + line + suffix,
+                   f'4:{len(line.encode("utf-8")) + 1}: {reason}')
+
+    # 單檔的欄位從 1 起算，取 UTF-8 位元組。行尾註解後停在第一個換行。
+    for index, (line, reason) in enumerate((
+        ('var t:int=n + 2   ', INITIAL_FORM),
+        ('var t:int=n[0] # 中文', INITIAL_FORM),
+        ('n=flag()  # 回傳', ASSIGN_FORM),
+        ('n=1+2 """註解""" ', ASSIGN_FORM),
+        ('var t:int=1 + ', '語法錯誤: 缺少合法運算元或首版未支援此運算式'),
+        ('n=1- # 缺少運算元', '語法錯誤: 缺少合法運算元或首版未支援此運算式'),
+    )):
+        code = 'fn main()->int{\nvar n:int=1\n' + line + '\nreturn n\n}\n'
+        yield f'boundary-{index:02d}.voil', code, f'3:{len(line.encode("utf-8")) + 1}: {reason}'

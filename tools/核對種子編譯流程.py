@@ -5,7 +5,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from single_binding_cases import binding_cases
+from single_binding_cases import restricted_cases
 
 seed, compiler, lexer, reduced = (Path(p).resolve(strict=True) for p in sys.argv[1:])
 env = dict(os.environ, VOILES_PUBLIC_CLI='1')
@@ -106,7 +106,7 @@ with TemporaryDirectory() as directory:
             if actual != public or actual[0] != code or actual[1] or bool(actual[2]) != bool(code):
                 raise AssertionError((path, actual, public))
 
-    for filename, code, error in binding_cases():
+    for filename, code, error in restricted_cases():
         path = Path(directory) / filename
         expected = f'{path}:{error}\n'.encode('utf-8') if error else b''
         for newline in ('\n', '\r', '\r\n'):
@@ -115,6 +115,19 @@ with TemporaryDirectory() as directory:
                 result = run(compiler, 'check-single', path, settings=settings)
                 if result != (int(bool(error)), b'', expected):
                     raise AssertionError((filename, newline, result, expected))
+
+    # 前一段剛好停在運算元或後綴後時，下一段不得把條件重設為簡單名稱。
+    for length in (2047, 2048, 2049, 4097):
+        for tail in ('+1', '[0]', '.get()'):
+            prefix = 'if(b' + tail * length
+            source.write_text('fn main()->int{\nconst b:bool=true\n' + prefix +
+                              '){return 1}\nreturn 0\n}\n', encoding='utf-8')
+            expected = (f'{source}:3:{len(prefix) + 1}: 語法錯誤: '
+                        '首版一般條件限 bool 常值或已綁定 bool 名稱\n').encode('utf-8')
+            for settings in (direct, env):
+                result = run(compiler, 'check-single', source, settings=settings)
+                if result != (1, b'', expected):
+                    raise AssertionError((tail, length, result, expected))
 
     for literal, column, reason in [
         ('0b1_0', 0, ''), ('0o52', 0, ''), ('0x7FFFFFFFFFFFFFFF', 0, ''),
