@@ -144,11 +144,36 @@ with TemporaryDirectory() as directory:
                 if result != (int(bool(message)), b'', expected):
                     raise AssertionError((count, tail, result, expected))
 
+    # P01 拒絕一元負號。一般模組仍要檢查負數幅值下界以及乘除與取餘數。
+    for value in ('-1', '-0x8000000000000000', '-0x8000000000000001',
+                  '1 * 2', '1 / 2', '1 // 2', '1 % 2', '1 ** 2'):
+        source.write_text('fn main()->int{\n    return ' + value + '\n}\n', encoding='utf-8')
+        overflow = value == '-0x8000000000000001'
+        message = f'{source}:2:13: 語法錯誤: 整數字面值無效或超出有號 64 位元範圍\n'
+        result = run(compiler, 'check', source, settings=env)
+        if result != (int(overflow), b'', message.encode('utf-8') if overflow else b''):
+            raise AssertionError((value, result))
+
+    # 剛好在續讀前後停止，語句邊界與不合法來源狀態都不能遺失。
+    for count in (2047, 2048, 2049, 4096):
+        for atom, tail, reason in (
+            ('1', '', ''), ('1', ' / 2', '語句之間必須以換行分隔'),
+            ('a[0]', '', '首版 return 不接受此運算式來源'),
+            ('1', ' .get()', '首版 return 不接受此運算式來源'),
+        ):
+            expr = 'return ' + atom + '+1' * count
+            source.write_text('fn main()->int{\n' + expr + tail + '\n}\n', encoding='utf-8')
+            column = len(expr) + (2 if tail == ' / 2' else len(tail) + 1)
+            expected = f'{source}:2:{column}: 語法錯誤: {reason}\n'.encode('utf-8') if reason else b''
+            for settings in (direct, env):
+                result = run(compiler, 'check-single', source, settings=settings)
+                if result != (int(bool(reason)), b'', expected):
+                    raise AssertionError((count, atom, tail, result, expected))
+
     for literal, column, reason in [
         ('0b1_0', 0, ''), ('0o52', 0, ''), ('0x7FFFFFFFFFFFFFFF', 0, ''),
-        ('-0x8000000000000000', 0, ''), ('0x_', 12, '整數字面值格式不合法'),
+        ('0x_', 12, '整數字面值格式不合法'),
         ('0x8000000000000000', 12, '整數字面值超出有號 64 位元範圍'),
-        ('-0x8000000000000001', 13, '整數字面值超出有號 64 位元範圍'),
     ]:
         source.write_text('fn main()->int{\n    return ' + literal + '\n}\n', encoding='utf-8')
         error = f'{source}:2:{column}: 靜態錯誤: {reason}\n'.encode('utf-8') if reason else b''
