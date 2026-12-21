@@ -1013,6 +1013,46 @@ static void check_node_call_probe(void) {
     puts("容器與 Optional 呼叫預讀、模組限定及記號回退通過");
 }
 
+/* 標準名稱的結果分類不消耗來源。只有預讀呼叫時才要求左括號。 */
+static void check_standard_probe(void) {
+    assert(!tokens && !source_function_names.count && !imported_aliases.count);
+    const char *saved_source=source,*saved_cursor=cursor;
+    int visible=public_cli,single=single_source_io,host=host_imported;
+    Names defined=source_function_names,aliases=imported_aliases;
+    Span word={"arg",3};
+    source=cursor=" arg # 參數\r\n (0)";
+    for(unsigned bits=0;bits<32;bits++) {
+        public_cli=!!(bits&1);
+        single_source_io=!!(bits&2);
+        host_imported=!!(bits&4);
+        source_function_names=(Names){&word,!!(bits&8),1};
+        imported_aliases=(Names){&word,!!(bits&16),1};
+        enum StandardResult expected=bits==1 ? STANDARD_TEXT : NOT_STANDARD;
+        assert(standard_result(word)==expected && cursor==source);
+        assert(standard_call_ahead()==expected && cursor==source);
+    }
+    source_function_names=defined; imported_aliases=aliases;
+    public_cli=1; single_source_io=host_imported=0;
+    const struct { const char *input; enum StandardResult result; } cases[]={
+        {"",NOT_STANDARD},{"arg",NOT_STANDARD},{"arg.move()",NOT_STANDARD},
+        {"arg0(",NOT_STANDARD},{"arg (",STANDARD_TEXT},{"argc()",STANDARD_INT},
+        {"read_bytes # 檔名\n (",STANDARD_BYTES},{"process_run(",STANDARD_INT}
+    };
+    for(size_t i=0;i<sizeof cases/sizeof *cases;i++) {
+        source=cursor=cases[i].input;
+        assert(standard_call_ahead()==cases[i].result && cursor==source);
+    }
+    source=cursor=" arg(0)";
+    read_tokens("2 1 4\n5 4 5\n3 5 6\n5 6 7\n9 7 7\n");
+    assert(standard_call_ahead()==STANDARD_TEXT && cursor==source);
+    assert(standard_call_ahead()==STANDARD_TEXT && cursor==source);
+    assert(is(name(),"arg") && take("(") && take("0") && take(")"));
+    free(tokens); tokens=NULL; token_count=0;
+    public_cli=visible; single_source_io=single; host_imported=host;
+    source=saved_source; cursor=saved_cursor;
+    puts("標準名稱遮蔽、呼叫預讀與精簡記號回退通過");
+}
+
 static void check_argument_orders(void) {
     const char *saved_source=source,*saved_cursor=cursor;
     Span names[]={{"a",1},{"b",1},{"c",1}};
@@ -2587,6 +2627,7 @@ int main(int argc,char **argv) {
     check_signature_order();
     check_argument_labels();
     check_node_call_probe();
+    check_standard_probe();
     check_argument_orders();
     check_argument_mapping();
     check_membership_and_partials();

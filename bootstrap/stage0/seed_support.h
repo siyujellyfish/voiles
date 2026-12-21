@@ -883,7 +883,6 @@ enum StandardResult { NOT_STANDARD, STANDARD_INT, STANDARD_TEXT, STANDARD_BYTES 
 static enum StandardResult standard_result(Span);
 static enum StandardResult standard_call_ahead(void);
 static void emit_standard(Span);
-static void standard_text_argument(void);
 #include "text_input.h"
 #include "containers.h"
 #ifdef VOILES_METHOD_DISPATCH
