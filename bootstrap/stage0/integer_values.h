@@ -4,6 +4,7 @@ extern int64_t voiles_integer_values_entry(SeedMachine *);
 typedef enum { INT_DECLARE, INT_COMMIT, INT_READ, INT_ATOM } IntegerMode;
 typedef struct {
     IntegerMode mode;
+    const char *declaration;
     Span n;
     size_t slot;
     enum StandardResult standard;
@@ -69,7 +70,7 @@ static int64_t integer_host(void *context,const char *op,const char *key) {
     if(!strcmp(op,"expect")) { expect(key); return 0; }
     if(!strcmp(op,"int_write")) { fputs(key,out); return 0; }
     if(strcmp(op,"int_step")) abort();
-    if(!strcmp(key,"site")) statement_site();
+    if(!strcmp(key,"site")) f->declaration=integer_declaration_site();
     else if(!strcmp(key,"pending")) pending_local=name();
     else if(!strcmp(key,"mutable")) append(&mutable_slots,pending_local);
     else if(!strcmp(key,"space")) space();
@@ -108,17 +109,13 @@ static void integer_value(IntegerMode mode,Span n) {
     SeedMachine machine={.context=&frame,.host=integer_host};
     switch(voiles_integer_values_entry(&machine)) {
         case 0: return;
-        case -1:
-            if(single_source_io) { cursor=last_emitted_site; error("靜態錯誤: 同一作用域重複宣告變數"); }
-            error("重複區域名稱"); break;
+        case -1: error("重複區域名稱"); break;
         case -2: error("語法錯誤: 一般變數宣告必須標註型別"); break;
         case -3: cursor+=strspn(cursor," \t"); error("語法錯誤: const 宣告時必須立即初始化"); break;
         case -4: reject_condition_type(); reject_collection_return(); error("Optional 需要有效缺失比較縮限"); break;
         case -5: error("需要整數清單"); break;
         case -6: error("float 不可作為 int"); break;
-        case -7:
-            if(single_source_io) { cursor=frame.n.p; error("靜態錯誤: 找不到已宣告且可讀取的具名變數"); }
-            value_failure("未知或未初始化的區域名稱"); break;
+        case -7: value_failure("未知或未初始化的區域名稱"); break;
         case -8: error("私有模組成員"); break;
         case -9: error("需要模組整數函式"); break;
         case -10: error("未知模組字串"); break;
@@ -126,6 +123,8 @@ static void integer_value(IntegerMode mode,Span n) {
         case -12: error("缺少 import host"); break;
         case -13: error("一般整數運算需要 int 標準函式"); break;
         case -14: value_failure("結果不可當作整數"); break;
+        case -15: cursor=frame.declaration; error("靜態錯誤: 同一作用域重複宣告變數"); break;
+        case -16: cursor=frame.n.p; error("靜態錯誤: 找不到已宣告且可讀取的具名變數"); break;
         default: abort();
     }
 }
