@@ -10,7 +10,7 @@ Linux 上執行 `sh tools/bootstrap-stage0.sh target/seed-cc`，即可從原始�
 
 `target/seed-cc/compiler` 提供種子子集的 `check`、`run`、`test`、`build`、`pack`。例如 `target/seed-cc/compiler run examples/入門/多檔/main.voil` 會輸出 42。run 與 test 以系統 cc 在暫存目錄建置，保留完整整數回傳值。具名匯入可從同一個相鄰模組匯入多個整數、布林或字串函式，直接 await 支援無參數或單一整數參數與整數結果。
 
-種子建置會交付 `lexer`、`compiler`、`voiles`、執行期標頭、Unicode 區間表和十進位、文字執行期原始碼。搬移種子時請保留整個輸出目錄。重建編譯器時，`lexer` 產生精簡記號，`compiler` 以 `--tokens` 讀入記號並從原始檔取出詞值。此路徑限自舉使用的單檔子集，允許 `import host`，支援 # 行註解及三引號多行註解，不支援跨檔匯入。記號檔只含分類與位元組位置，需與對應來源一起使用。
+種子建置會交付 `lexer`、`compiler`、`voiles`、執行期標頭、Unicode 區間表和十進位、文字執行期原始碼。搬移種子時請保留整個輸出目錄。建置時，兩代編譯器各自重建 `bootstrap/stage0/text_tables.voil`，核對產碼、執行檔和由 `src/grapheme_data.rs` 轉出的 Unicode 區間表。此步驟只讀取資料，無須安裝 Rust。重建編譯器時，`lexer` 產生精簡記號，`compiler` 以 `--tokens` 讀入記號並從原始檔取出詞值。此路徑限自舉使用的單檔子集，允許 `import host`，支援 # 行註解及三引號多行註解，不支援跨檔匯入。記號檔只含分類與位元組位置，需與對應來源一起使用。
 
 種子也可執行 `target/seed-cc/compiler test examples/詞數統計` 或 `target/seed-cc/compiler run examples/詞數統計/main.voil -- examples/詞數統計/sample.txt`。
 

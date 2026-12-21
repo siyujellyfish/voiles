@@ -142,11 +142,15 @@ def build_flags(root, directory):
             flags.append('-DVOILES_' + feature)
     if len(set(flags)) != len(flags):
         raise AssertionError('重複建置開關')
+    # 表產生器也走兩代重建，但不連入 compiler。
+    tables = re.findall(r'(?m)^rebuild tables "\$src/(\w+)\.voil" emit-c$', script)
+    if len(tables) != 1 or tables[0] in names or not (directory / (tables[0] + '.voil')).is_file():
+        raise AssertionError('字素表必須是獨立重建單元')
     version = (root / 'VERSION').read_text(encoding='utf-8').strip()
     if not re.fullmatch(r'[A-Za-z0-9.+-]+', version):
         raise AssertionError('無效版本')
     common = ['-DVOILES_VERSION="' + version + '"']
-    return common, flags + ['-DVOILES_SEED_DIGITS'] + common, len(names)
+    return common, flags + ['-DVOILES_SEED_DIGITS'] + common, len(names), len(tables)
 
 
 def self_test(cc):
@@ -188,7 +192,7 @@ def self_test(cc):
 def inventory(root, cc, check=False):
     directory = (root / 'bootstrap/stage0').resolve()
     sources = source_map(directory)
-    common, rebuilt, units = build_flags(root, directory)
+    common, rebuilt, units, tables = build_flags(root, directory)
     modes = {
         'seed': [('seed.c', [])],
         'parser': [('stage.c', common)],
@@ -207,7 +211,7 @@ def inventory(root, cc, check=False):
         results[mode] = seen, active
 
     print(f'stage0_inventory,units={units},files={len(sources)},'
-          f'compiler_flags={len(rebuilt)}')
+          f'compiler_flags={len(rebuilt)},table_units={tables}')
     print('file,source_lines,raw_loop_lines,seed,parser,compiler,tables')
     totals = {mode: 0 for mode in modes}
     candidates = []
