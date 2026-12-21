@@ -80,7 +80,6 @@ static void buffer_step(BufferFrame *f,const char *key) {
     else if(!strcmp(key,"format")) {
         f->format=begin_string_token();
         expect("\"");
-        fputs("printf(\"%lld %lld %lld\\n\"",out);
     } else if(!strcmp(key,"read")) local_value(name());
     else if(!strcmp(key,"newline")) {
         expect("\\n\"");

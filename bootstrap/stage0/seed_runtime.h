@@ -113,6 +113,17 @@ static inline SeedInts seed_read_bytes(const char *path) {
     return bytes;
 }
 
+/* 詞法列在掃描時或完成後輸出。兩條路徑都必須檢查立即與延後的錯誤。 */
+static inline void seed_output_failure(void) {
+    fputs("無法寫入輸出\n",stderr);
+    exit(1);
+}
+
+static inline void seed_write_row(int64_t kind,int64_t start,int64_t end) {
+    if(printf("%lld %lld %lld\n",(long long)kind,(long long)start,(long long)end)<0)
+        seed_output_failure();
+}
+
 static inline int seed_result(int64_t value) {
 #ifdef VOILES_RUN
     /* 只回傳數值時也要在結束前確認緩衝輸出成功。 */

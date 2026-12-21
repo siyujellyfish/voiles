@@ -83,12 +83,14 @@ static void entry_reference(Span expected) {
     if(!same(name(),expected)) error("名稱或型別不符");
 }
 
+#ifndef VOILES_MODULE_ENTRY
 static Span entry_binding(void) {
     Span n=name();
     fresh_name(n);
     expect(":");
     return n;
 }
+#endif
 
 #ifdef VOILES_MODULE_ENTRY
 #include "seed_runtime.h"
@@ -105,15 +107,17 @@ static int entry_fact(ListEntry *e,const char *key) {
     if(!strcmp(key,"duplicate_list")) return same(e->binding,e->bytes);
     if(!strcmp(key,"record")) {
         e->record=record_type(name());
-        return e->record && e->record->name.p[0]!='_';
+        return e->record!=NULL;
     }
+    if(!strcmp(key,"private_record")) return e->record->name.p[0]=='_';
     if(!strcmp(key,"function")) {
         e->fn=name();
         /* list_call 僅執行一次；保留首筆命中與原未命中哨兵。 */
         size_t found=first_name_index(&list_functions,e->fn);
         e->function=found==SIZE_MAX ? list_functions.count : found;
-        return found!=SIZE_MAX && e->fn.p[0]!='_';
+        return found!=SIZE_MAX;
     }
+    if(!strcmp(key,"private_function")) return e->fn.p[0]=='_';
     if(!strcmp(key,"matches")) return same(list_results.items[e->function],e->record->name);
     if(!strcmp(key,"more")) return e->flag<list_flags[e->function];
     if(!strcmp(key,"duplicate_alias")) return same(e->binding,e->alias);
@@ -138,7 +142,8 @@ static int64_t entry_host(void *context,const char *op,const char *key) {
         return 0;
     }
     if(strcmp(op,"entry_step")) abort();
-    if(!strcmp(key,"binding")) e->binding=entry_binding();
+    if(!strcmp(key,"binding")) e->binding=name();
+    else if(!strcmp(key,"fresh")) fresh_name(e->binding);
     else if(!strcmp(key,"argument")) e->argument=unsigned_literal();
     else if(!strcmp(key,"path")) {
         fprintf(out,"if ((uint64_t)(argc-1)<=UINT64_C(%" PRIu64 ")) { fputs(\"缺少引數\\n\",stderr); return 1; }\n",e->argument);
@@ -273,7 +278,8 @@ static void entry_main(Span module) {
     expect("str"); expect("="); expect("arg"); expect("(");
     uint64_t argument=unsigned_literal();
     expect(")");
-    fputs("int main(int argc,char **argv) {\nSeedMachine machine={0};\n",out);
+    fputs("#include <signal.h>\nint main(int argc,char **argv) {\nSeedMachine machine={0};\n",out);
+    fputs("if(signal(SIGPIPE,SIG_IGN)==SIG_ERR) { perror(\"signal\"); return 1; }\n",out);
     fprintf(out,"if ((uint64_t)(argc-1)<=UINT64_C(%" PRIu64 ")) { fputs(\"缺少引數\\n\",stderr); return 1; }\n",argument);
     /* Reserve the path name while parsing the flags and byte buffer. */
     output_name=path;
@@ -290,7 +296,8 @@ static void entry_main(Span module) {
     output_name=result;
     entry_rows(record);
     expect("return");
-    fputs("free(items.data);\nreturn seed_result(",out);
+    fputs("free(items.data);\nif(fflush(stdout) || ferror(stdout)) seed_output_failure();\n",out);
+    fputs("return seed_result(",out);
     integer_literal();
     fputs(");\n}\n",out);
     expect("}");

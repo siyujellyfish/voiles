@@ -120,11 +120,11 @@ static void print_row(Span row) {
     expect("="); expect("f");
     StringToken frame=begin_string_token();
     expect("\"");
-    fputs("printf(\"%lld %lld %lld\\n\"",out);
+    fputs("seed_write_row(",out);
     for(int i=0;i<3;i++) {
         if(i && *cursor!=' ') error("需要空白分隔");
         if(i) ++cursor;
-        fputs(",(long long)",out);
+        if(i) fputc(',',out);
         if(take("{")) { local_value(name()); expect("}"); }
         else integer_literal();
     }

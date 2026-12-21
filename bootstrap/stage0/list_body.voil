@@ -82,10 +82,13 @@ fn append_record()->int{
 
 fn row()->int{
     var status:int = host.buffer_step("check") + host.expect("=") + host.expect("f") + host.buffer_step("format")
+    status = status + host.buffer_write("seed_write_row(")
     var i:int = 0
     while(i < 3){
-        if(i != 0 and host.buffer_fact("space") == 0){return -9}
-        status = status + host.buffer_write(",(long long)")
+        if(i != 0){
+            if(host.buffer_fact("space") == 0){return -9}
+            status = status + host.buffer_write(",")
+        }
         if(host.buffer_take("{") != 0){
             status = status + host.buffer_step("read") + host.expect("}")
         }else{

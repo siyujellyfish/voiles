@@ -7,15 +7,16 @@ from pathlib import Path
 
 def compare(path, source, valid, reason=''):
     path.write_text(source, encoding='utf-8')
-    mode = 'emit-c' if valid else 'check'
-    results = []
-    for compiler in (seed, rebuilt):
-        r = subprocess.run([compiler, mode, path], capture_output=True, encoding='utf-8', timeout=20)
-        results.append((r.returncode, r.stdout, r.stderr))
-    code, out, err = results[0]
-    if (results[0] != results[1] or code != int(not valid) or bool(out) != valid
-            or bool(err) == valid or reason not in err):
-        raise AssertionError((source, [(rc, stderr) for rc, _, stderr in results]))
+    # 命令列診斷可能改寫低階錯誤。分別核對兩代，且產碼失敗時不得留下部分 C。
+    for mode in (('emit-c',) if valid else ('check', 'emit-c')):
+        results = []
+        for compiler in (seed, rebuilt):
+            r = subprocess.run([compiler, mode, path], capture_output=True, encoding='utf-8', timeout=20)
+            results.append((r.returncode, r.stdout, r.stderr))
+        code, out, err = results[0]
+        if (results[0] != results[1] or code != int(not valid) or bool(out) != valid
+                or bool(err) == valid or (mode == 'check' and reason not in err)):
+            raise AssertionError((source, mode, [(rc, stderr) for rc, _, stderr in results]))
 
 
 seed, rebuilt = sys.argv[1:]
@@ -67,6 +68,15 @@ with tempfile.TemporaryDirectory() as directory:
     scanner = (lexer / 'scanner.voil').read_text(encoding='utf-8')
     entry = (lexer / 'main.voil').read_text(encoding='utf-8')
     module = path.with_name('scanner.voil')
+    # 名稱存在但不可見，和查無名稱分開驗收。
+    for private, ref, reason in [
+        (scanner.replace('Token', '_Token'), 'Token', '未知或私有結構'),
+        (scanner.replace('fn scan(', 'fn _scan('), 'scan', '未知或私有清單函式'),
+    ]:
+        if private == scanner:
+            raise AssertionError(ref)
+        module.write_text(private, encoding='utf-8')
+        compare(path, entry.replace('scanner.' + ref, 'scanner._' + ref), False, reason)
     module.write_text(scanner, encoding='utf-8')
     compare(path, entry, True)
     compare(path, entry.replace('arg(0)', 'arg(2)').replace('== 1', '>= 3'), True)
