@@ -6,21 +6,32 @@ fn delayed()->int{
     return 1 + host.expect("int")
 }
 
+fn unique()->int{
+    if(host.header_step("unique") != 0){return 0}
+    if(host.header_step("single") != 0){return -6}
+    return -3
+}
+
 fn main()->int{
     const mutable:int = host.decl_take("var")
     const boolean:int = host.header_step("bool")
     if(mutable == 0 and host.decl_take("const") == 0){
         if(boolean == 0){return -1}
-        if(host.header_step("write") == 0){return -2}
+        if(host.header_step("write") == 0){
+            if(host.header_step("single") != 0){return -5}
+            return -2
+        }
         return 0
     }
     var status:int = host.header_step("name")
     if(host.header_step("delayed") != 0){
         status = status + host.expect(":")
-        if(host.header_step("unique") == 0){return -3}
+        const check:int = unique()
+        if(check != 0){return check}
         return status + delayed()
     }
-    if(host.header_step("unique") == 0){return -3}
+    const check:int = unique()
+    if(check != 0){return check}
     status = status + host.expect(":")
     if(boolean != 0){return status + host.expect("bool") + 1 + mutable}
     if(host.header_step("optional") != 0){

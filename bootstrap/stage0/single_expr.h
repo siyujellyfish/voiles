@@ -1,7 +1,7 @@
 #ifdef VOILES_SINGLE_EXPR
 #include "seed_runtime.h"
 extern int64_t voiles_single_expr_entry(SeedMachine *);
-typedef struct { int64_t value; const char *site; int known, type; } ConstantTerm;
+typedef struct { int64_t value; const char *site; int known, type, call; } ConstantTerm;
 typedef struct { const char *mode; ConstantTerm terms[192]; size_t count; } SingleExpression;
 typedef struct { SingleExpression *expression; unsigned groups; int resume; Span name; const char *site; } SingleFrame;
 static int single_chain(SingleExpression *e,unsigned groups);
@@ -22,6 +22,8 @@ static int64_t single_operation(void *context,const char *op,const char *arg) {
         return 0;
     }
     if(!strcmp(op,"single_read")) {
+        if(!strcmp(arg,"newline")) return skip_source_trivia();
+        if(!strcmp(arg,"end")) return !*cursor || *cursor=='}';
         if(!strcmp(arg,"start")) {
             space();
             if(e->count>=192) error("運算式巢狀過深");
@@ -29,6 +31,7 @@ static int64_t single_operation(void *context,const char *op,const char *arg) {
             return (unsigned char)*cursor;
         }
         if(!strcmp(arg,"name")) {
+            space();
             if(!first(*cursor) || keyword(peek_word())) return 0;
             frame->name=name();
             return 1;
@@ -43,6 +46,7 @@ static int64_t single_operation(void *context,const char *op,const char *arg) {
         if(!strcmp(arg,"literal")) { term.value=(int64_t)unsigned_literal(); term.known=1; term.type=1; }
         else if(!strcmp(arg,"bool")) term.type=2;
         else if(!strcmp(arg,"int")) term.type=1;
+        else if(!strcmp(arg,"call")) term.call=1;
         else if(strcmp(arg,"unknown")) abort();
         e->terms[e->count++]=term;
         frame->site=NULL;
@@ -59,6 +63,7 @@ static int64_t single_operation(void *context,const char *op,const char *arg) {
         abort();
     }
     if(!strcmp(op,"single_type")) {
+        if(!strcmp(arg,"call") && e->count) return e->terms[e->count-1].call;
         if(!strcmp(arg,"result")) return seed_returns_bool ? 2 : 1;
         if(!strcmp(arg,"top")) return e->count ? e->terms[e->count-1].type : 0;
         if(!strcmp(arg,"known") && e->count>=2) return e->terms[e->count-2].known && e->terms[e->count-1].known;
@@ -66,6 +71,17 @@ static int64_t single_operation(void *context,const char *op,const char *arg) {
         abort();
     }
     if(!strcmp(op,"single_error")) {
+        if(!strcmp(arg,"separator")) error("語法錯誤: 語句之間必須以換行分隔");
+        if(!strcmp(arg,"missing") || !strcmp(arg,"initial_type") || !strcmp(arg,"assign_type")) {
+            if(!e->count) abort();
+            cursor=e->terms[e->count-1].site;
+            if(!strcmp(arg,"missing")) error("靜態錯誤: 找不到已宣告且可讀取的具名變數");
+            if(!strcmp(arg,"initial_type")) error("靜態錯誤: 宣告初始化型別與明確型別不符");
+            error("靜態錯誤: 賦值右值必須與宣告型別一致");
+        }
+        if(!strcmp(arg,"method_name")) { space(); error("語法錯誤: 方法呼叫缺少方法名稱"); }
+        if(!strcmp(arg,"method_open")) { space(); error("語法錯誤: 方法呼叫缺少左圓括號"); }
+        if(!strcmp(arg,"method_arguments")) { space(); error("語法錯誤: 目前內部語法辨識只處理無引數方法形式"); }
         if(!strcmp(arg,"arguments")) {
             space();
             error("語法錯誤: 首版零引數函式呼叫必須為空引數列表");

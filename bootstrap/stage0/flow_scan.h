@@ -49,6 +49,9 @@ static int64_t look_host(void *context,const char *op,const char *key) {
     if(!strcmp(key,"binding")) return at_collection_binding();
     if(!strcmp(key,"collection")) return collection_kind(f->n);
     if(!strcmp(key,"imported")) return imported_text_slot(f->n)!=SIZE_MAX;
+    if(!strcmp(key,"single")) return single_source_io;
+    if(!strcmp(key,"identifier")) return f->n.n && !keyword(f->n);
+    if(!strcmp(key,"boolean")) return bool_name(f->n);
     if(!strcmp(key,"local")) return contains(&locals,f->n);
     if(!strcmp(key,"record")) return local_record_type(locals.items[local_index(f->n)]).n!=0;
     abort();
@@ -76,6 +79,7 @@ static int scan_flow(ScanMode mode) {
     if(result==-2) error("缺少區塊");
     if(mode!=SCAN_BLOCK) cursor=saved;
     if(result==-3) { space(); error("靜態錯誤: 匯入的 share 不可寫入"); }
+    if(result==-4) { cursor=frame.n.p; error("靜態錯誤: 賦值目標尚未宣告"); }
     if(result!=0 && !(result==1 && mode==SCAN_STATEMENT)) abort();
     return (int)result;
 }

@@ -8,7 +8,7 @@ fn read_value()->int{
     if(host.single_read("name") == 0){return 0}
     if(host.single_take("(") != 0){
         if(host.single_take(")") == 0){return host.single_error("arguments")}
-        return host.single_push("unknown")
+        return host.single_push("call")
     }
     if(host.single_read("bool") != 0){return host.single_push("bool")}
     if(host.single_read("local") != 0){return host.single_push("int")}
@@ -64,6 +64,47 @@ fn expression()->int{
     return valid
 }
 
+# 單檔的宣告與賦值只接受純量常值或具名讀取。先判斷語法，再比對來源與目的型別。
+fn binding()->int{
+    const assigning:int = host.single_mode("assign") + host.single_mode("bool_assign")
+    var complex:int = host.single_mode("resume")
+    if(complex == 0){
+        if(host.single_take("(") != 0){
+            if(host.single_group() == 0 or host.single_take(")") == 0){return 0}
+            complex = 1
+        }else{
+            if(read_value() == 0){return 0}
+            complex = host.single_type("call")
+        }
+        # 方法後綴屬於同一個運算式。先讀完再拒絕，避免在句點誤報缺少換行。
+        if(host.single_take(".") != 0){
+            if(host.single_read("name") == 0){return host.single_error("method_name")}
+            if(host.single_take("(") == 0){return host.single_error("method_open")}
+            if(host.single_take(")") == 0){return host.single_error("method_arguments")}
+            complex = 1
+        }
+    }
+    if(host.single_mode("resume") != 0 or host.single_take("+") != 0 or host.single_take("-") != 0){
+        const result:int = expression()
+        if(result == 2){return 2}
+        complex = 1
+    }
+    if(complex != 0){
+        if(assigning != 0){return host.single_error("assign")}
+        return host.single_error("initializer")
+    }
+    if(host.single_read("newline") == 0 and host.single_read("end") == 0){
+        return host.single_error("separator")
+    }
+    const actual:int = host.single_type("top")
+    if(actual == 0){return host.single_error("missing")}
+    var expected:int = 1
+    if(host.single_mode("bool_initial") != 0 or host.single_mode("bool_assign") != 0){expected = 2}
+    if(actual == expected){return 0}
+    if(assigning != 0){return host.single_error("assign_type")}
+    return host.single_error("initial_type")
+}
+
 fn main()->int{
     if(host.single_mode("group") != 0){return expression()}
     if(host.single_mode("return") != 0){
@@ -75,16 +116,10 @@ fn main()->int{
         }
         return 0
     }
-    if(host.single_mode("resume") == 0 and read_value() == 0){return 0}
     if(host.single_mode("condition") != 0){
+        if(read_value() == 0){return 0}
         if(host.single_take(")") == 0){return host.single_error("condition")}
         return validate()
     }
-    if(host.single_mode("resume") != 0 or host.single_take("+") != 0 or host.single_take("-") != 0){
-        const result:int = expression()
-        if(result == 2){return 2}
-        if(host.single_mode("assign") != 0){return host.single_error("assign")}
-        return host.single_error("initializer")
-    }
-    return 0
+    return binding()
 }
