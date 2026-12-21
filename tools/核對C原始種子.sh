@@ -586,6 +586,7 @@ done
 python=$(command -v python3)
 # 種子宿主來源盤點在測試端執行，不將 Python 加入原生自舉建置依賴。
 PYTHONUTF8=1 "$python" "$root/tools/盤點種子宿主.py" --root "$root" --check-boundaries
+env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子字素表.py" "$work/seed/compiler"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子延後簽章.py" "$work/standalone-parser" "$work/seed/compiler" "$work/seed/lexer"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子原生輸出.py" "$work/standalone-parser" "$work/seed/compiler"
 # 最小 C 種子只接入兩個流程單元，確認缺少原生建置能力時的命令判定。

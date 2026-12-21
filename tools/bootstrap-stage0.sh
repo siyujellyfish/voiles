@@ -188,8 +188,17 @@ cmp "$work/scanner.tokens" "$work/rebuilt/scanner.tokens"
 "$work/rebuilt/compiler" emit-rust "$root/bootstrap/compiler.voil" --tokens "$work/compiler.tokens" > "$work/from-compiler.rs"
 "$previous" emit-rust "$root/bootstrap/compiler.voil" > "$work/from-seed.rs"
 cmp "$work/from-compiler.rs" "$work/from-seed.rs"
-cc -std=c11 -O2 -Wall -Wextra -Werror "$src/text_tables.c" -o "$work/text_tables"
-"$work/text_tables" < "$root/src/grapheme_data.rs" > "$out/seed_tables.h"
+# 字素資料表在兩代編譯完成後獨立產生，本身不依賴任何文字執行期或舊標頭。
+"$previous" emit-c "$src/text_tables.voil" > "$work/tables.c"
+rebuild tables "$src/text_tables.voil" emit-c
+cmp "$work/tables.c" "$work/rebuilt/tables.c"
+for dir in "$work" "$work/rebuilt"; do
+    (cd "$dir" && cc -std=c11 -O2 -Wall -Wextra -Werror -I"$src" tables.c "$src/text_tables.c" -o text_tables)
+    "$dir/text_tables" < "$root/src/grapheme_data.rs" > "$dir/seed_tables.h"
+done
+cmp "$work/text_tables" "$work/rebuilt/text_tables"
+cmp "$work/seed_tables.h" "$work/rebuilt/seed_tables.h"
+cp "$work/rebuilt/seed_tables.h" "$out/seed_tables.h"
 cp "$root/src/struct_stage/native_os.c" "$root/src/struct_stage/native_collection.c" "$root/src/struct_stage/native_scalar.c" "$root/src/struct_stage/native_decimal.c" "$root/src/struct_stage/native_text.c" "$out/"
 cp "$src/seed_runtime.h" "$out/seed_runtime.h"
 mv "$work/rebuilt/compiler" "$out/compiler" || { rm -f -- "$out/seed_runtime.h"; exit 1; }

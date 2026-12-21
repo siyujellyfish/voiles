@@ -1,0 +1,127 @@
+import host
+
+# 只讀取專案的三張 Unicode 範圍表。空行與整行註解不計入範圍。
+fn next_line()->int{
+    var state:int = host.scan_step("line")
+    while(state == 1){
+        if(host.at_end() == 0 and host.scan_take("//") == 0){return 1}
+        state = host.scan_step("line")
+    }
+    return state
+}
+
+# 讀取十六進位碼點，連同結尾逗號一起消耗。
+fn point()->int{
+    if(host.scan_take("0x") == 0 and host.scan_take("0X") == 0){return -1}
+    var value:int = 0
+    var count:int = 0
+    var byte:int = host.source_byte()
+    while(byte != 44){
+        value = value * 16
+        if(byte >= 48 and byte <= 57){value = value + byte - 48}
+        else if(byte >= 97 and byte <= 102){value = value + byte - 87}
+        else if(byte >= 65 and byte <= 70){value = value + byte - 55}
+        else{return -1}
+        if(value > 1114111){return -1}
+        count = count + 1
+        byte = host.source_byte()
+    }
+    if(count == 0){return -1}
+    return value
+}
+
+fn number(value:int)->int{
+    var status:int = 0
+    if(value >= 10){
+        const prefix:int = value // 10
+        status = number(prefix)
+    }
+    const last:int = value % 10
+    if(last == 0){return status + host.emit("0")}
+    if(last == 1){return status + host.emit("1")}
+    if(last == 2){return status + host.emit("2")}
+    if(last == 3){return status + host.emit("3")}
+    if(last == 4){return status + host.emit("4")}
+    if(last == 5){return status + host.emit("5")}
+    if(last == 6){return status + host.emit("6")}
+    if(last == 7){return status + host.emit("7")}
+    if(last == 8){return status + host.emit("8")}
+    return status + host.emit("9")
+}
+
+# 不直接把輸入拼入 C。Extend 可出現在 GCB 和 INCB 兩表。
+fn property(table:int)->int{
+    if(table == 2){
+        if(host.scan_take("\"Extended_Pictographic\"") != 0){return host.emit("Extended_Pictographic")}
+        return 1
+    }
+    if(host.scan_take("\"Extend\"") != 0){return host.emit("Extend")}
+    if(table == 3){
+        if(host.scan_take("\"Consonant\"") != 0){return host.emit("Consonant")}
+        if(host.scan_take("\"Linker\"") != 0){return host.emit("Linker")}
+        return 1
+    }
+    if(host.scan_take("\"CR\"") != 0){return host.emit("CR")}
+    if(host.scan_take("\"LF\"") != 0){return host.emit("LF")}
+    if(host.scan_take("\"Control\"") != 0){return host.emit("Control")}
+    if(host.scan_take("\"L\"") != 0){return host.emit("L")}
+    if(host.scan_take("\"V\"") != 0){return host.emit("V")}
+    if(host.scan_take("\"T\"") != 0){return host.emit("T")}
+    if(host.scan_take("\"LV\"") != 0){return host.emit("LV")}
+    if(host.scan_take("\"LVT\"") != 0){return host.emit("LVT")}
+    if(host.scan_take("\"ZWJ\"") != 0){return host.emit("ZWJ")}
+    if(host.scan_take("\"SpacingMark\"") != 0){return host.emit("SpacingMark")}
+    if(host.scan_take("\"Prepend\"") != 0){return host.emit("Prepend")}
+    if(host.scan_take("\"Regional_Indicator\"") != 0){return host.emit("Regional_Indicator")}
+    return 1
+}
+
+fn header(table:int)->int{
+    if(next_line() != 1 or host.scan_take("const ") == 0){return 1}
+    var status:int = 0
+    if(table == 1){
+        if(host.scan_take("GCB") == 0){return 1}
+        status = host.emit("static const Range GCB[]={\n")
+    }else if(table == 2){
+        if(host.scan_take("EP") == 0){return 1}
+        status = host.emit("static const Range EP[]={\n")
+    }else{
+        if(host.scan_take("INCB") == 0){return 1}
+        status = host.emit("static const Range INCB[]={\n")
+    }
+    if(host.scan_take(": &[(u32,u32,&str)] = &[") == 0 or host.at_end() == 0){return 1}
+    return status
+}
+
+fn ranges(table:int)->int{
+    if(header(table) != 0){return 1}
+    var previous:int = -1
+    while(next_line() == 1){
+        if(host.scan_take("];") != 0){
+            if(previous < 0 or host.at_end() == 0){return 1}
+            return host.emit("};\n")
+        }
+        var space:int = host.scan_take(" ")
+        while(space != 0){space = host.scan_take(" ")}
+        if(host.scan_take("(") == 0){return 1}
+        const first:int = point()
+        if(first <= previous){return 1}
+        const last:int = point()
+        if(last < first){return 1}
+        const status:int = host.emit("{") + number(first) + host.emit(",") + number(last) + host.emit(",")
+        if(status != 0 or property(table) != 0){return 1}
+        if(host.scan_take("),") == 0 or host.at_end() == 0){return 1}
+        if(host.emit("},\n") != 0){return 1}
+        previous = last
+    }
+    return 1
+}
+
+fn main()->int{
+    var status:int = host.emit("enum {Other,Start,LV,LVT,CR,LF,Control,L,V,T,Extend,ZWJ,SpacingMark,Prepend,")
+    status = status + host.emit("Consonant,Linker,Extended_Pictographic,Regional_Indicator};\n")
+    status = status + host.emit("typedef struct {uint32_t first,last; unsigned prop;} Range;\n")
+    if(status != 0 or ranges(1) != 0 or ranges(2) != 0 or ranges(3) != 0){return 1}
+    if(next_line() != 0){return 1}
+    return 0
+}
