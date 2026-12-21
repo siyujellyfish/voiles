@@ -9,37 +9,87 @@ fn classify()->int{
     return 0
 }
 
-fn arguments(minimum:int,maximum:int)->int{
-    var status:int = host.expect("(") + host.standard_write("({ ")
-    var count:int = 0
-    var more:int = 1
-    if(host.standard_take(")") == 0){
-        while(more != 0){
-            if(count == maximum){return -1}
-            if(host.standard_name("arg") != 0 or (count > 0 and (host.standard_name("file_byte") != 0 or host.standard_name("write_bytes") != 0))){
-                status = status + host.standard_step("integer")
-            }else{
-                status = status + host.standard_step("text")
-            }
-            count = count + 1
-            more = host.standard_take(",")
-        }
-        status = status + host.expect(")")
+# 只有公開模組可使用標準名稱。本檔函式和匯入別名先於標準函式。
+fn probe()->int{
+    if(host.standard_step("public") == 0 or host.standard_step("single") != 0){return 0}
+    if(host.standard_step("host") != 0 or host.standard_step("empty") != 0){return 0}
+    const result:int = classify()
+    if(result == 0 or host.standard_step("defined") != 0 or host.standard_step("alias") != 0){return 0}
+    if(host.standard_step("ahead") != 0){
+        const status:int = host.standard_step("after_name")
+        if(host.at("(") == 0){return 0}
+        return status + result
     }
-    if(count < minimum){return -2}
+    return result
+}
+
+# 單一區域名稱暫時保留文字，後接索引、移交或其他運算時從原位重讀。
+fn text_argument()->int{
+    var status:int = host.standard_step("text_begin")
+    if(host.standard_step("local") != 0){
+        status = status + host.standard_step("source")
+        if(host.at(",") != 0 or host.at(")") != 0){
+            return status + host.standard_step("retain") + host.standard_write(";\n")
+        }
+        status = status + host.standard_step("rewind")
+    }
+    return status + host.standard_step("expression") + host.standard_write(";\n")
+}
+
+# 固定形參數為 0、1、2，負值代表至少一筆的可變長度呼叫。
+fn arity()->int{
+    if(host.standard_name("argc") != 0){return 0}
+    if(host.standard_name("path_join") != 0 or host.standard_name("write_utf8") != 0 or host.standard_name("file_byte") != 0){return 2}
+    if(host.standard_name("write_bytes") != 0 or host.standard_name("process_run") != 0){return -1}
+    return 1
+}
+
+# 每次續讀都從下一個引數開始，前段已消耗分隔逗號。
+fn arguments()->int{
+    const maximum:int = arity()
+    var status:int = 0
+    var more:int = 1
+    while(more != 0){
+        if(host.standard_step("event") == 0){return -2}
+        if(maximum >= 0 and host.standard_step("fixed_count") == maximum){return -1}
+        if(host.standard_name("arg") != 0 or (host.standard_step("first") == 0 and (host.standard_name("file_byte") != 0 or host.standard_name("write_bytes") != 0))){
+            status = status + host.standard_step("integer")
+        }else{
+            status = status + text_argument()
+        }
+        more = host.standard_take(",")
+    }
     return status
 }
 
 fn parse()->int{
-    if(host.standard_name("argc") != 0){return arguments(0,0)}
-    if(host.standard_name("path_join") != 0 or host.standard_name("write_utf8") != 0 or host.standard_name("file_byte") != 0){
-        return host.standard_step("os") + arguments(2,2)
+    const maximum:int = arity()
+    var status:int = 0
+    if(host.standard_name("path_join") != 0 or host.standard_name("write_utf8") != 0 or host.standard_name("write_bytes") != 0){
+        status = host.standard_step("os")
+    }else if(host.standard_name("file_len") != 0 or host.standard_name("file_byte") != 0 or host.standard_name("process_run") != 0){
+        status = host.standard_step("os")
     }
-    if(host.standard_name("write_bytes") != 0 or host.standard_name("process_run") != 0){
-        return host.standard_step("os") + arguments(1,-1)
+    status = status + host.expect("(") + host.standard_write("({ ")
+    if(host.standard_take(")") == 0){
+        const result:int = host.standard_step("items")
+        if(result != 0){return result}
+        status = status + host.expect(")")
     }
-    if(host.standard_name("file_len") != 0){return host.standard_step("os") + arguments(1,1)}
-    return arguments(1,1)
+    if(maximum < 0){
+        if(host.standard_step("first") != 0){return -3}
+    }else if(host.standard_step("fixed_count") < maximum){return -3}
+    return status
+}
+
+# 分隔符以整個呼叫的末端為準，段末仍可能需要逗號。
+fn expand()->int{
+    var status:int = 0
+    while(host.standard_step("next") != 0){
+        status = status + host.standard_step("argument")
+        if(host.standard_step("more") != 0){status = status + host.standard_write(",")}
+    }
+    return status
 }
 
 fn variadic()->int{
@@ -51,10 +101,7 @@ fn variadic()->int{
     }else{
         status = host.standard_write("run_process((Text*[]){")
     }
-    while(host.standard_step("more") != 0){
-        status = status + host.standard_step("argument")
-        if(host.standard_step("more") != 0){status = status + host.standard_write(",")}
-    }
+    status = status + host.standard_step("expand")
     return status + host.standard_write("},") + host.standard_step("length") + host.standard_write(",SEED_SITE)")
 }
 
@@ -73,7 +120,9 @@ fn expression()->int{
 }
 
 fn main()->int{
-    if(host.standard_step("probe") != 0){return classify()}
+    if(host.standard_step("probe") != 0){return probe()}
+    if(host.standard_step("reading") != 0){return arguments()}
+    if(host.standard_step("writing") != 0){return expand()}
     const status:int = parse()
     if(status != 0){return status}
     return expression() + host.standard_write("; })")

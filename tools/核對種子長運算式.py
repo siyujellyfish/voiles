@@ -74,6 +74,16 @@ with TemporaryDirectory() as directory:
             offset += len(word) + 1
         assert stream.read() == f'9 {offset - 1} {offset - 1}\n'
 
+    # 標準函式先依原順序求值，再依索引展開。路徑不計入 write_bytes 的資料數。
+    for n in (2047, 2048, 2049, 4097):
+        check('return write_bytes("out"' + ',42' * n + ')')
+        check('const t:str="甲"\nreturn process_run("cmd"' + ',t' * n + ')')
+    for tail in (',)', ',true)', ',42', ',42,,0)'):
+        check('return write_bytes("out"' + ',0' * 2047 + tail, valid=False)
+    # 舊後代讓讀取與發射共用一次步數，這兩份來源都會耗盡預算。只比對產碼。
+    check('return write_bytes("out"' + ',0' * 250001 + ')', compact=False)
+    check('return process_run("cmd"' + ',"x"' * 250001 + ')', compact=False)
+
     # 相鄰否定共用一層，括號中的否定則各自保存待輸出的右括號數。
     check('if(' + 'not ' * 128 + 'true){return 42}else{return 1}', mode='emit-rust')
     nested = 'not ' * 2049 + '(' + 'not ' * 4097 + 'false and not false) or not true'
