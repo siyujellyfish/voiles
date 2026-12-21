@@ -22,6 +22,11 @@ static int64_t single_operation(void *context,const char *op,const char *arg) {
         return 0;
     }
     if(!strcmp(op,"single_read")) {
+        if(!strcmp(arg,"boundary")) {
+            int result=scan_source_trivia_mode(1);
+            if(result<0) error("語法錯誤: 多行註解缺少結束標記");
+            return result;
+        }
         if(!strcmp(arg,"newline")) return skip_source_trivia();
         if(!strcmp(arg,"end")) return !*cursor || *cursor=='}';
         if(!strcmp(arg,"start")) {
@@ -30,6 +35,12 @@ static int64_t single_operation(void *context,const char *op,const char *arg) {
             frame->site=cursor;
             return (unsigned char)*cursor;
         }
+        if(!strcmp(arg,"symbol")) return scan_seed_symbol(NULL)!=0;
+        if(!strcmp(arg,"byte")) return (unsigned char)*cursor;
+        if(!strcmp(arg,"next")) return *cursor ? (unsigned char)cursor[1] : 0;
+        if(!strcmp(arg,"step")) { if(!*cursor) abort(); ++cursor; return 0; }
+        if(!strcmp(arg,"restore")) { if(!frame->site) abort(); cursor=frame->site; return 0; }
+        if(!strncmp(arg,"span:",5)) { cursor+=strspn(cursor,arg+5); return 1; }
         if(!strcmp(arg,"name")) {
             space();
             if(!first(*cursor) || keyword(peek_word())) return 0;
@@ -48,6 +59,8 @@ static int64_t single_operation(void *context,const char *op,const char *arg) {
         else if(!strcmp(arg,"int")) term.type=1;
         else if(!strcmp(arg,"call")) term.call=1;
         else if(strcmp(arg,"unknown")) abort();
+        /* 受限形式只查單一來源，後續運算元覆用同一格。 */
+        if(strcmp(e->mode,"return")) e->count=0;
         e->terms[e->count++]=term;
         frame->site=NULL;
         return 1;
@@ -79,7 +92,11 @@ static int64_t single_operation(void *context,const char *op,const char *arg) {
             if(!strcmp(arg,"initial_type")) error("靜態錯誤: 宣告初始化型別與明確型別不符");
             error("靜態錯誤: 賦值右值必須與宣告型別一致");
         }
-        if(!strcmp(arg,"method_name")) { space(); error("語法錯誤: 方法呼叫缺少方法名稱"); }
+        if(!strcmp(arg,"condition_form")) { space(); error("語法錯誤: 首版一般條件限 bool 常值或已綁定 bool 名稱"); }
+        if(!strcmp(arg,"operand")) error("語法錯誤: 缺少合法運算元或首版未支援此運算式");
+        if(!strcmp(arg,"group_close")) { space(); error("語法錯誤: 算術分組缺少右圓括號"); }
+        if(!strcmp(arg,"index_close")) { space(); error("語法錯誤: 索引缺少右中括號"); }
+        if(!strcmp(arg,"method_name")) { scan_seed_symbol(NULL); space(); error("語法錯誤: 方法呼叫缺少方法名稱"); }
         if(!strcmp(arg,"method_open")) { space(); error("語法錯誤: 方法呼叫缺少左圓括號"); }
         if(!strcmp(arg,"method_arguments")) { space(); error("語法錯誤: 目前內部語法辨識只處理無引數方法形式"); }
         if(!strcmp(arg,"arguments")) {

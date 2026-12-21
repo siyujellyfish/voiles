@@ -115,7 +115,7 @@ fn trivia()->int{
     var status:int = 0
     while(byte >= 0){
         if(byte == 10 or byte == 13){
-            status = status + host.diagnostic_fact("trivia_newline")
+            if(host.diagnostic_fact("trivia_newline") != 0){return 1}
         }else if(byte == 35){
             status = status + host.diagnostic_fact("trivia_line")
         }else if(byte == 34 and host.diagnostic_fact("trivia_triple") != 0){

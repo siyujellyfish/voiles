@@ -1,12 +1,18 @@
 import host
 
+# 頂層初值及賦值在第一個換行結束。括號中仍允許跨行讀取。
+fn boundary()->int{
+    if(host.single_mode("return") != 0 or host.single_mode("condition") != 0){return 0}
+    if(host.single_mode("group") != 0){return 0}
+    return host.single_read("boundary")
+}
+
 # 保留原始起點，確認整個運算元後才推入常值堆疊。
-fn read_value()->int{
-    const start:int = host.single_read("start")
+fn read_value(start:int)->int{
     if(start >= 48 and start <= 57){return host.single_push("literal")}
     if(host.single_take("true") != 0 or host.single_take("false") != 0){return host.single_push("bool")}
     if(host.single_read("name") == 0){return 0}
-    if(host.single_take("(") != 0){
+    if(boundary() == 0 and host.single_take("(") != 0){
         if(host.single_take(")") == 0){return host.single_error("arguments")}
         return host.single_push("call")
     }
@@ -21,7 +27,8 @@ fn atom()->int{
         if(host.single_take(")") == 0){return 0}
         return result
     }
-    return read_value()
+    const start:int = host.single_read("start")
+    return read_value(start)
 }
 
 fn reduce(subtract:int)->int{
@@ -64,32 +71,78 @@ fn expression()->int{
     return valid
 }
 
-# 單檔的宣告與賦值只接受純量常值或具名讀取。先判斷語法，再比對來源與目的型別。
-fn binding()->int{
-    const assigning:int = host.single_mode("assign") + host.single_mode("bool_assign")
-    var complex:int = host.single_mode("resume")
-    if(complex == 0){
-        if(host.single_take("(") != 0){
-            if(host.single_group() == 0 or host.single_take(")") == 0){return 0}
-            complex = 1
-        }else{
-            if(read_value() == 0){return 0}
-            complex = host.single_type("call")
+# 條件中的數值一律不合法。只掃描拼字，避免範圍或格式錯誤先於形式診斷。
+# 宣告與賦值中的整數仍由原有的有號範圍檢查讀取。
+fn number(start:int)->int{
+    const condition:int = host.single_mode("condition")
+    if(start == 48){
+        const prefix:int = host.single_read("next")
+        if(prefix == 98 or prefix == 111 or prefix == 120){
+            if(condition == 0){return 0}
+            const skip:int = host.single_read("step") + host.single_read("step")
+            if(prefix == 98){return skip + host.single_read("span:01_")}
+            if(prefix == 111){return skip + host.single_read("span:01234567_")}
+            return skip + host.single_read("span:0123456789ABCDEFabcdef_")
         }
-        # 方法後綴屬於同一個運算式。先讀完再拒絕，避免在句點誤報缺少換行。
+    }
+    const digits:int = host.single_read("span:0123456789_")
+    if(host.single_read("byte") == 46 and host.single_read("next") != 46){
+        return host.single_read("step") + host.single_read("span:0123456789_")
+    }
+    if(condition != 0){return digits}
+    return host.single_read("restore")
+}
+
+# 宣告、賦值與條件共用受限運算式。先讀完整個運算式，不執行加減或折疊常值。
+fn primary()->int{
+    if(host.single_take("(") != 0){
+        if(host.single_group() == 0){return 0}
+        if(host.single_take(")") == 0){return host.single_error("group_close")}
+        return 3
+    }
+    const start:int = host.single_read("start")
+    if(start == 34 and host.single_read("symbol") != 0){return 3}
+    if(start >= 48 and start <= 57 and number(start) != 0){return 3}
+    if(read_value(start) == 0){
+        if(host.single_mode("condition") != 0){return host.single_error("operand")}
+        return 0
+    }
+    if(host.single_type("call") != 0){return 3}
+    return 1
+}
+
+# 1 表示簡單來源，2 表示續讀，3 表示已讀取完整但不允許的形式。
+# 分段只在運算元或後綴結束時進行，此時必定已經讀到複合形式。
+fn restricted()->int{
+    var form:int = 3
+    if(host.single_mode("resume") == 0){
+        form = primary()
+        if(form == 0){return 0}
+    }
+    var left:int = 2048
+    while(left > 0){
+        left = left - 1
+        if(boundary() != 0){return form}
         if(host.single_take(".") != 0){
-            if(host.single_read("name") == 0){return host.single_error("method_name")}
+            if(host.single_read("name") == 0){
+                return host.single_error("method_name")
+            }
             if(host.single_take("(") == 0){return host.single_error("method_open")}
             if(host.single_take(")") == 0){return host.single_error("method_arguments")}
-            complex = 1
-        }
+        }else if(host.single_take("[") != 0){
+            if(host.single_group() == 0){return 0}
+            if(host.single_take("]") == 0){return host.single_error("index_close")}
+        }else if(host.single_take("+") != 0 or host.single_take("-") != 0){
+            if(boundary() != 0 or primary() == 0){return host.single_error("operand")}
+        }else{return form}
+        form = 3
     }
-    if(host.single_mode("resume") != 0 or host.single_take("+") != 0 or host.single_take("-") != 0){
-        const result:int = expression()
-        if(result == 2){return 2}
-        complex = 1
-    }
-    if(complex != 0){
+    return 2
+}
+
+fn binding(form:int)->int{
+    const assigning:int = host.single_mode("assign") + host.single_mode("bool_assign")
+    if(form != 1){
         if(assigning != 0){return host.single_error("assign")}
         return host.single_error("initializer")
     }
@@ -106,8 +159,8 @@ fn binding()->int{
 }
 
 fn main()->int{
-    if(host.single_mode("group") != 0){return expression()}
     if(host.single_mode("return") != 0){
+        if(host.single_mode("group") != 0){return expression()}
         const valid:int = expression()
         if(valid == 2){return 2}
         if(valid != 0){
@@ -116,10 +169,13 @@ fn main()->int{
         }
         return 0
     }
+    const form:int = restricted()
+    if(form == 0 or form == 2){return form}
+    if(host.single_mode("group") != 0){return 1}
     if(host.single_mode("condition") != 0){
-        if(read_value() == 0){return 0}
+        if(form != 1){return host.single_error("condition_form")}
         if(host.single_take(")") == 0){return host.single_error("condition")}
         return validate()
     }
-    return binding()
+    return binding(form)
 }
