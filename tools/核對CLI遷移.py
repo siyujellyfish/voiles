@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from 核對種子公開差距 import invoke
+from single_binding_cases import binding_cases
 
 # 每個項目使用獨立目錄。最後一欄列出仍待移植的差異所在，不會忽略差異。
 CASES = [
@@ -139,6 +140,19 @@ def main():
             if (not cur["preserved"] or cur["command"][0] is None or
                     (cur["command"][0] != 0 and cur["created"])):
                 unexpected.append(name)
+        bindings = 0
+        for filename, code, error in binding_cases():
+            source = work / filename
+            source.write_text(code, encoding="utf-8")
+            baseline = invoke([reference, source], work, env)
+            actual = invoke([candidate, source], work, env)
+            if baseline != actual or actual[0] != int(bool(error)):
+                unexpected.append(filename)
+                print(json.dumps(dict(case=filename, reference=baseline, candidate=actual),
+                                 ensure_ascii=False))
+            else:
+                bindings += 1
+        print(f"單檔宣告與賦值一致 {bindings}")
         fixtures = Path(__file__).resolve().parents[1] / "tests/fixtures/voiles"
         identical = 0
         total = 0

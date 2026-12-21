@@ -5,6 +5,8 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+from single_binding_cases import binding_cases
+
 seed, compiler, lexer, reduced = (Path(p).resolve(strict=True) for p in sys.argv[1:])
 env = dict(os.environ, VOILES_PUBLIC_CLI='1')
 
@@ -103,6 +105,16 @@ with TemporaryDirectory() as directory:
             public = run(compiler, 'check-single', path, settings=env)
             if actual != public or actual[0] != code or actual[1] or bool(actual[2]) != bool(code):
                 raise AssertionError((path, actual, public))
+
+    for filename, code, error in binding_cases():
+        path = Path(directory) / filename
+        expected = f'{path}:{error}\n'.encode('utf-8') if error else b''
+        for newline in ('\n', '\r', '\r\n'):
+            path.write_text(code.replace('\n', newline), encoding='utf-8')
+            for settings in (direct, env):
+                result = run(compiler, 'check-single', path, settings=settings)
+                if result != (int(bool(error)), b'', expected):
+                    raise AssertionError((filename, newline, result, expected))
 
     for literal, column, reason in [
         ('0b1_0', 0, ''), ('0o52', 0, ''), ('0x7FFFFFFFFFFFFFFF', 0, ''),

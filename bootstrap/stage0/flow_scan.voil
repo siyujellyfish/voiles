@@ -64,7 +64,14 @@ fn statement()->int{
     if(host.at("for") != 0 or host.at("while") != 0){return 1}
     const imported:int = host.look_fact("imported")
     const local:int = host.look_fact("local")
-    if(imported == 0 and local == 0){return 0}
+    if(imported == 0 and local == 0){
+        if(host.look_fact("single") != 0 and host.look_fact("identifier") != 0 and host.look_fact("boolean") == 0){
+            const status:int = host.look_step("advance")
+            if(write() != 0){return -4}
+            return status
+        }
+        return 0
+    }
     var found:int = host.look_step("advance")
     if(host.at("[") != 0 or write() != 0){found = 1}
     if(imported != 0 and found != 0){return -3}

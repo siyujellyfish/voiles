@@ -654,6 +654,7 @@ static int64_t header_host(void *context,const char *op,const char *key) {
     if(!strcmp(op,"decl_take")) return take(key);
     if(!strcmp(op,"expect")) { expect(key); return 0; }
     if(strcmp(op,"header_step")) abort();
+    if(!strcmp(key,"single")) return single_source_io;
     if(!strcmp(key,"bool")) return h->kind==DECL_BOOL;
     if(!strcmp(key,"delayed")) return h->kind==DECL_DELAYED;
     if(!strcmp(key,"optional")) return h->kind==DECL_OPTIONAL;
@@ -667,16 +668,21 @@ static int64_t header_host(void *context,const char *op,const char *key) {
     abort();
 }
 static int local_header(LocalHeader *h) {
+    if(single_source_io) space();
+    const char *start=cursor;
     SeedMachine machine={.context=h,.host=header_host};
     int result=(int)voiles_local_headers_entry(&machine);
     if(result==-1) error("const");
     if(result==-2) error("需要可變 bool");
     if(result==-3) error(h->kind==DECL_OPTIONAL?"重複 Optional 名稱":"重複區域名稱");
     if(result==-4) error("未支援 Optional 候選集合");
+    if(result==-5) { cursor=h->n.p; error("靜態錯誤: const 宣告不可再次賦值"); }
+    if(result==-6) { cursor=start; error("靜態錯誤: 同一作用域重複宣告變數"); }
     return result;
 }
 #endif
 
+static inline void single_expression(const char *mode);
 static inline void bool_binding(void) {
 #ifdef VOILES_LOCAL_HEADERS
     LocalHeader h={.kind=DECL_BOOL};
@@ -695,6 +701,7 @@ static inline void bool_binding(void) {
     } else if(!local_allowed(WRITE_BOOL,n)) error("需要可變 bool");
 #endif
     expect("=");
+    single_expression(declaration ? "bool_initial" : "bool_assign");
     if(rust || declaration) { fputs(rust ? "v_" : "b_",out); write_span(n); }
     fputs(rust ? " = " : (declaration ? "; {\n" : "{\n"),out);
     boolean_expression();
