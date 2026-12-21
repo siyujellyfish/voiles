@@ -6,7 +6,10 @@ fn declare()->int{
     if(mutable == 0){status = status + host.expect("const")}
     status = status + host.int_step("pending")
     if(mutable != 0 and host.int_fact("rust") == 0){status = status + host.int_step("mutable")}
-    if(host.int_fact("allowed") == 0){return -1}
+    if(host.int_fact("allowed") == 0){
+        if(host.int_fact("single") != 0){return -15}
+        return -1
+    }
     status = status + host.int_step("space")
     if(host.int_fact("single") != 0 and host.at(":") == 0){return -2}
     status = status + host.expect(":") + host.expect("int")
@@ -25,6 +28,11 @@ fn commit()->int{
     if(host.int_fact("rust") != 0){status = host.int_write(";\n")}
     else{status = host.int_write("local_") + host.int_step("count") + host.int_write(" = init; }\n")}
     return status + host.int_step("bind")
+}
+
+fn missing_name()->int{
+    if(host.int_fact("single") != 0){return -16}
+    return -7
 }
 
 fn read()->int{
@@ -47,8 +55,8 @@ fn read()->int{
         return status + host.int_write("local_") + host.int_step("slot")
     }
     if(host.int_fact("imported") != 0){
-        if(host.int_fact("alias") == 0){return -7}
-    }else if(host.int_fact("shared") == 0){return -7}
+        if(host.int_fact("alias") == 0){return missing_name()}
+    }else if(host.int_fact("shared") == 0){return missing_name()}
     return status + host.int_write("shared_") + host.int_step("write")
 }
 

@@ -763,6 +763,10 @@ static int scan_magnitude(MagnitudeScan *q) {
 #endif
 
 #ifdef VOILES_SEED_DIGITS
+/* 單檔檢查與公開入口共用字面值規則，種子記號輸入維持原有拼字限制。 */
+static int public_integer_input(void) {
+    return (public_cli || single_source_io) && !tokens;
+}
 static uint64_t public_integer_magnitude(uint64_t limit) {
     const char *start=cursor;
     unsigned base=10;
@@ -813,7 +817,7 @@ static inline uint64_t unsigned_literal(void) {
     space();
     if(!digit(*cursor)) error("需要十進位整數");
 #ifdef VOILES_SEED_DIGITS
-    if(public_cli && !tokens) return public_integer_magnitude(INT64_MAX);
+    if(public_integer_input()) return public_integer_magnitude(INT64_MAX);
 #endif
     if(*cursor=='0' && digit(cursor[1])) error("種子只支援標準十進位拼字");
     const char *limit=tokens ? source+current_token()->end : NULL;
@@ -984,14 +988,21 @@ static inline int at_record_binding(void) {
 }
 #include "record_values.h"
 #include "local_rules.h"
+/* check-single 不一定產生程式診斷。宣告位置不依賴發射到 C 的來源標記。 */
+static inline const char *integer_declaration_site(void) {
+    statement_site();
+    space();
+    return cursor;
+}
 #ifndef VOILES_INTEGER_VALUES
-static inline void begin_local(void) { statement_site();
+static inline void begin_local(void) {
+    const char *declaration=integer_declaration_site();
     int mutable=take("var");
     if(!mutable) expect("const");
     pending_local=name();
     if(mutable && !rust) append(&mutable_slots,pending_local);
     if(!local_allowed(DECLARE_INT,pending_local)) {
-        if(single_source_io) { cursor=last_emitted_site; error("靜態錯誤: 同一作用域重複宣告變數"); }
+        if(single_source_io) { cursor=declaration; error("靜態錯誤: 同一作用域重複宣告變數"); }
         error("重複區域名稱");
     }
     space();

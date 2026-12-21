@@ -15,7 +15,7 @@ static void emit_arithmetic_site(const char *position) {
 
 static int emit_minimum(unsigned depth) {
 #ifdef VOILES_SEED_DIGITS
-    if(public_cli && !tokens) {
+    if(public_integer_input()) {
         space();
         const char *saved=cursor;
         if(digit(*cursor) && public_integer_magnitude((uint64_t)INT64_MAX+1)==(uint64_t)INT64_MAX+1) {

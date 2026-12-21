@@ -68,6 +68,55 @@ with TemporaryDirectory() as directory:
                     if result != (1, b'', diagnostic.encode('utf-8')):
                         raise AssertionError((binary, args, cli, program, result))
 
+    # 直接 check-single 不必開啟公開產碼標記，仍要指向宣告關鍵字或讀取名稱。
+    direct = os.environ.copy()
+    direct.pop('VOILES_PUBLIC_CLI', None)
+    direct.pop('VOILES_PROGRAM_DIAGNOSTICS', None)
+    duplicate = '靜態錯誤: 同一作用域重複宣告變數'
+    missing = '靜態錯誤: 找不到已宣告且可讀取的具名變數'
+    for body, line, column, message in [
+        ('\n    var n:int=1\n    var n:int=2\n    return n\n', 3, 5, duplicate),
+        ('\r\nconst n:int=1\r\n   const n:int=2\r\nreturn n\r\n', 3, 4, duplicate),
+        ('\rvar n:int=1\r# 註解\r  const n:int=2\rreturn n\r', 4, 3, duplicate),
+        ('\nvar n:int=1\nif(true){\n    var t:int=1\n    const t:int=2\n'
+         '    return t\n}else{return n}\n', 5, 5, duplicate),
+        ('\n    return absent\n', 2, 12, missing),
+        ('\n    var n:int=absent\n    return n\n', 2, 15, missing),
+    ]:
+        source.write_text('fn main()->int{' + body + '}', encoding='utf-8')
+        expected = f'{source}:{line}:{column}: {message}\n'.encode('utf-8')
+        for cli in (None, '', '1'):
+            settings = direct if cli is None else dict(direct, VOILES_PUBLIC_CLI=cli)
+            for binary in (seed, compiler, reduced):
+                result = run(binary, 'check-single', source, settings=settings)
+                if result != (1, b'', expected):
+                    raise AssertionError((binary, body, cli, result))
+
+    # 只有完整的後代編譯器連結數字核心。單檔入口本身就要接受公開整數拼字。
+    fixtures = Path(__file__).resolve().parents[1] / 'tests' / 'fixtures' / 'voiles'
+    for label, code in [('正', 0), ('反', 1)]:
+        cases = sorted(fixtures.glob(f'P01-{label}*.voil'))
+        if not cases:
+            raise AssertionError((fixtures, label))
+        for path in cases:
+            actual = run(compiler, 'check-single', path, settings=direct)
+            public = run(compiler, 'check-single', path, settings=env)
+            if actual != public or actual[0] != code or actual[1] or bool(actual[2]) != bool(code):
+                raise AssertionError((path, actual, public))
+
+    for literal, column, reason in [
+        ('0b1_0', 0, ''), ('0o52', 0, ''), ('0x7FFFFFFFFFFFFFFF', 0, ''),
+        ('-0x8000000000000000', 0, ''), ('0x_', 12, '整數字面值格式不合法'),
+        ('0x8000000000000000', 12, '整數字面值超出有號 64 位元範圍'),
+        ('-0x8000000000000001', 13, '整數字面值超出有號 64 位元範圍'),
+    ]:
+        source.write_text('fn main()->int{\n    return ' + literal + '\n}\n', encoding='utf-8')
+        error = f'{source}:2:{column}: 靜態錯誤: {reason}\n'.encode('utf-8') if reason else b''
+        for settings in (direct, env):
+            result = run(compiler, 'check-single', source, settings=settings)
+            if result != (int(bool(reason)), b'', error):
+                raise AssertionError((literal, result))
+
     source.write_text('}\r\n{\n', encoding='utf-8')
     compare(['check-single', source], 1)
     expected = (f'{source}:1:1: 語法錯誤: 不成對的區塊右大括號\n'
