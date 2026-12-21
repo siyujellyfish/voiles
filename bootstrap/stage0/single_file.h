@@ -128,6 +128,11 @@ static int64_t single_file_host(void *context,const char *op,const char *key) {
         if(!strcmp(key,"otherwise")) return scope->last==S_ELSE;
         if(!strcmp(key,"failed")) return s->failure!=NULL;
         if(!strcmp(key,"main_int")) return !f->bad_main;
+        if(!strcmp(key,"entry")) return is(f->name,"main");
+        if(!strcmp(key,"integer")) return f->type==1;
+        if(!strcmp(key,"syntax")) return s->phase==SINGLE_SYNTAX;
+        if(!strcmp(key,"names")) return s->phase==SINGLE_NAMES;
+        if(!strcmp(key,"types")) return s->phase==SINGLE_TYPES;
         if(!strcmp(key,"reachable")) return s->phase==SINGLE_FLOW && !s->exited;
         if(!strcmp(key,"constant")) return s->values.bindings[f->target].immutable;
         if(!strcmp(key,"empty")) return scope->last==S_EMPTY;
@@ -142,12 +147,10 @@ static int64_t single_file_host(void *context,const char *op,const char *key) {
             return 1;
         }
         if(!strcmp(key,"duplicate")) {
-            if(s->phase!=SINGLE_NAMES) return 0;
             size_t i=binding_index(&s->values.names,f->name,s->values.names.count,BY_NAME);
             return i!=SIZE_MAX && i>=scope->base;
         }
         if(!strcmp(key,"target")) {
-            if(s->phase==SINGLE_SYNTAX) return 1;
             f->target=binding_index(&s->values.names,f->name,s->values.names.count,BY_NAME);
             if(f->target==SIZE_MAX) return 0;
             f->type=s->values.bindings[f->target].type;
@@ -197,6 +200,7 @@ static int64_t single_file_host(void *context,const char *op,const char *key) {
         scope->last=S_STATEMENT;
     }
     else if(!strcmp(key,"constant")) f->immutable=1;
+    else if(!strcmp(key,"bad_main")) f->bad_main=f->start;
     else if(!strcmp(key,"bound")) {
         if(s->phase==SINGLE_FLOW && !f->initialized && !s->exited) append(&s->pending,f->name);
         f->immutable=f->initialized=0;
@@ -211,10 +215,7 @@ static int64_t single_file_host(void *context,const char *op,const char *key) {
     else if(!strcmp(key,"declare") || !strcmp(key,"function")) {
         int fn=!strcmp(key,"function");
         SingleTable *table=fn ? &s->functions : &s->values;
-        if(fn) {
-            s->result=f->type;
-            if(is(f->name,"main") && f->type!=1) f->bad_main=f->start;
-        }
+        if(fn) s->result=f->type;
         if(!f->depth && s->phase==SINGLE_SYNTAX) {
             if(!f->conflict && contains(&table->names,f->name)) {
                 f->conflict=f->start;
@@ -227,16 +228,12 @@ static int64_t single_file_host(void *context,const char *op,const char *key) {
         if(fn ? s->phase==SINGLE_SYNTAX : (!f->depth || s->phase!=SINGLE_SYNTAX))
             single_add(table,f->name,f->type,f->immutable);
     } else {
-        const char *mode=key;
-        if(!strcmp(key,"return")) mode=s->phase==SINGLE_TYPES ? "return" : "return_form";
-        else if(!strcmp(key,"initial")) {
-            mode=f->type==2 ? "bool_initial" : "initial";
+        if(!strcmp(key,"initial")) {
             f->initialized=1;
             if(!f->depth) s->global=f->name.p;
-        }
-        else if(!strcmp(key,"assign")) mode=f->type==2 ? "bool_assign" : "assign";
-        else if(strcmp(key,"condition")) abort();
-        SingleExpression e={.mode=mode,.symbols=s};
+        } else if(strcmp(key,"condition") && strcmp(key,"return") &&
+                  strcmp(key,"return_form") && strcmp(key,"assign")) abort();
+        SingleExpression e={.mode=key,.symbols=s,.expected=f->type};
         (void)single_chain(&e,0);
         s->global=NULL;
     }

@@ -81,6 +81,7 @@ def condition_cases():
 
 
 def single_cases():
+    yield from scalar_scope_cases()
     yield from phase_cases()
     yield from return_cases()
     yield from call_cases()
@@ -302,3 +303,41 @@ def phase_cases():
         yield f'phase-file-{index:02d}.voil', text, error
     for index, (text, error) in enumerate(bodies):
         yield f'phase-body-{index:02d}.voil', 'fn main()->int{\n' + text + '\n}\n', error
+
+
+def scalar_scope_cases():
+    """每次只改變宣告身分、純量型別或可寫性。離開分支後必須再次讀到外層。"""
+    values = {'int': '42', 'bool': 'true'}
+    other = {'int': 'bool', 'bool': 'int'}
+    pending = '靜態錯誤: 變數在所有可達路徑完成初始化前不可讀取'
+    immutable = '靜態錯誤: const 宣告不可再次賦值'
+    for outer in values:
+        for inner in values:
+            for kind in ('var', 'const'):
+                label = f'scalar-{outer}-{inner}-{kind}'
+                start = f'fn main()->int{{\nconst x:{outer}={values[outer]}\nif(true){{\n'
+                end = f'\n}}\nconst restored:{outer}=x\nreturn 0\n}}\n'
+                decl = f'{kind} x:{inner}={values[inner]}'
+                same = f'{kind} x:{inner}=x'
+                # 初值查外層，完成宣告後的讀寫查內層。
+                for case, body, error in (
+                    ('read', decl + f'\nconst y:{inner}=x', ''),
+                    ('copy', same, '' if outer == inner else f'4:{len(same)}: {INITIAL_TYPE}'),
+                    ('write', decl + f'\nx={values[inner]}', '' if kind == 'var' else f'5:1: {immutable}'),
+                    ('mismatch', decl + f'\nx={values[other[inner]]}', f'5:3: {ASSIGN_TYPE}'),
+                ):
+                    yield f'{label}-{case}.voil', start + body + end, error
+
+            start = f'fn main()->int{{\nvar x:{outer}\nif(true){{\n'
+            end = f'\n}}\nconst y:{outer}=x\nreturn 0\n}}\n'
+            hidden = f'var x:{inner}\nx={values[inner]}'
+            passed = f'x={values[outer]}'
+            column = len(f'const y:{outer}=') + 1
+            yield (f'scalar-hidden-{outer}-{inner}.voil', start + hidden + '\n}else{\n' + passed + end,
+                   f'9:{column}: {pending}')
+            yield f'scalar-exit-{outer}-{inner}.voil', start + hidden + '\nreturn 1\n}else{\n' + passed + end, ''
+
+            prefix = f'fn read()->{outer}{{\nreturn (later())\n}}\n'
+            target = f'fn later()->{inner}{{return {values[inner]}}}\n'
+            reason = '' if outer == inner else '2:8: 靜態錯誤: 回傳值型別與函式標註不一致'
+            yield f'scalar-call-{outer}-{inner}.voil', prefix + target + 'fn main()->int{return 0}', reason

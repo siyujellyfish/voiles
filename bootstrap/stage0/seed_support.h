@@ -505,7 +505,8 @@ static void restore_pending(Names state) {
     free(uninitialized.items);
     uninitialized=state;
 }
-typedef enum { DECLARE_INT, DECLARE_COLLECTION, DECLARE_UNIQUE, WRITE_BOOL, PENDING_READ, JOIN_PATHS, LEAVE_SCOPE, TYPE_OF_SLOT, COMPLETE_INIT, COPY_PENDING } LocalRule;
+typedef enum { DECLARE_INT, DECLARE_COLLECTION, DECLARE_UNIQUE, WRITE_BOOL, PENDING_READ, JOIN_PATHS, LEAVE_SCOPE, TYPE_OF_SLOT, COMPLETE_INIT, COPY_PENDING,
+               LOOKUP_BOOL, LOCAL_MEMBER } LocalRule;
 typedef struct {
     LocalRule kind;
     Span name;
@@ -583,7 +584,11 @@ static inline Span peek_word(void) {
     return result;
 }
 static inline int bool_name(Span n) {
+#ifdef VOILES_LOCAL_RULES
+    return local_rule((LocalQuery){.kind=LOOKUP_BOOL,.name=n});
+#else
     return contains(&bool_vars,n) || contains(&bool_consts,n);
+#endif
 }
 /* 低三位表示宣告型別，第 4 位表示沒有初值的 var。探測不提交游標。 */
 enum { DECL_OTHER, DECL_INT, DECL_BOOL, DECL_FLOAT, DECL_TEXT, DECL_OPTIONAL,
