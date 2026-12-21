@@ -1,7 +1,12 @@
 #ifdef VOILES_SINGLE_EXPR
 #include "seed_runtime.h"
 extern int64_t voiles_single_expr_entry(SeedMachine *);
-typedef struct { int64_t value; const char *site; int known, type, call; } ConstantTerm;
+/* 呼叫表擴容時可能換址。堆疊只保存從 1 起算的索引，保留名稱與外層分組的不同位置。 */
+typedef struct { Span name; const char *site; int role; } SingleCall;
+static SingleCall *single_calls;
+static size_t single_call_count, single_call_capacity;
+/* 型別檢查使用整個運算元起點，常值溢位仍指向原先的數字。 */
+typedef struct { int64_t value; const char *site, *literal_site; int known, type; size_t call; } ConstantTerm;
 typedef struct { const char *mode; ConstantTerm terms[192]; size_t count; } SingleExpression;
 typedef struct { SingleExpression *expression; unsigned groups; int resume; Span name; const char *site; } SingleFrame;
 static int single_chain(SingleExpression *e,unsigned groups);
@@ -14,7 +19,16 @@ static int64_t single_operation(void *context,const char *op,const char *arg) {
         if(!strcmp(arg,"group")) return frame->groups!=0;
         return !strcmp(e->mode,arg);
     }
-    if(!strcmp(op,"single_group")) return single_chain(e,frame->groups+1);
+    if(!strcmp(op,"single_group")) {
+        const char *open=cursor-1;
+        int result=single_chain(e,frame->groups+1);
+        if(result && !strcmp(e->mode,"return") && e->count) {
+            ConstantTerm *top=&e->terms[e->count-1];
+            top->site=open;
+            if(top->call) single_calls[top->call-1].site=open;
+        }
+        return result;
+    }
     if(!strcmp(op,"single_take")) {
         const char *saved=cursor;
         if(take(arg)) return 1;
@@ -53,12 +67,17 @@ static int64_t single_operation(void *context,const char *op,const char *arg) {
     }
     if(!strcmp(op,"single_push")) {
         if(!frame->site || e->count>=192) abort();
-        ConstantTerm term={.site=frame->site};
+        ConstantTerm term={.site=frame->site,.literal_site=frame->site};
         if(!strcmp(arg,"literal")) { term.value=(int64_t)unsigned_literal(); term.known=1; term.type=1; }
         else if(!strcmp(arg,"bool")) term.type=2;
         else if(!strcmp(arg,"int")) term.type=1;
-        else if(!strcmp(arg,"call")) term.call=1;
-        else if(strcmp(arg,"unknown")) abort();
+        else if(!strcmp(arg,"call")) {
+            if(!strcmp(e->mode,"return")) {
+                single_calls=seed_reserve(single_calls,&single_call_capacity,single_call_count,sizeof *single_calls);
+                single_calls[single_call_count]=(SingleCall){frame->name,frame->site,seed_returns_bool ? 2 : 1};
+                term.call=++single_call_count;
+            } else term.call=1;
+        } else if(strcmp(arg,"unknown")) abort();
         /* 受限形式只查單一來源，後續運算元覆用同一格。 */
         if(strcmp(e->mode,"return")) e->count=0;
         e->terms[e->count++]=term;
@@ -68,6 +87,10 @@ static int64_t single_operation(void *context,const char *op,const char *arg) {
     if(!strcmp(op,"single_reduce")) {
         if(e->count<2) abort();
         ConstantTerm rhs=e->terms[--e->count], *lhs=&e->terms[e->count-1];
+        /* 加減結果是新的運算元，後續合併不能再次改寫內層呼叫的角色。 */
+        if(lhs->call) single_calls[lhs->call-1].role=3;
+        if(rhs.call) single_calls[rhs.call-1].role=4;
+        lhs->call=0;
         lhs->type=1;
         if(!strcmp(arg,"unknown")) { lhs->known=0; return 1; }
         if(!lhs->known || !rhs.known) abort();
@@ -76,7 +99,7 @@ static int64_t single_operation(void *context,const char *op,const char *arg) {
         abort();
     }
     if(!strcmp(op,"single_type")) {
-        if(!strcmp(arg,"call") && e->count) return e->terms[e->count-1].call;
+        if(!strcmp(arg,"call") && e->count) return e->terms[e->count-1].call!=0;
         if(!strcmp(arg,"result")) return seed_returns_bool ? 2 : 1;
         if(!strcmp(arg,"top")) return e->count ? e->terms[e->count-1].type : 0;
         if(!strcmp(arg,"known") && e->count>=2) return e->terms[e->count-2].known && e->terms[e->count-1].known;
@@ -104,7 +127,7 @@ static int64_t single_operation(void *context,const char *op,const char *arg) {
             error("語法錯誤: 首版零引數函式呼叫必須為空引數列表");
         }
         if(!strcmp(arg,"overflow")) {
-            cursor=e->terms[e->count-1].site;
+            cursor=e->terms[e->count-1].literal_site;
             error("靜態錯誤: 已確定的整數運算超出有號 64 位元範圍");
         }
         if(!strcmp(arg,"left_type")) {

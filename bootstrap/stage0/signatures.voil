@@ -18,8 +18,29 @@ fn argument_order()->int{
     return host.signature_fact("accept")
 }
 
+# 待單檔的完整函式表就緒，先查名稱，再核對回傳值與加減運算元。
+# 1、2 代表函式標註 int、bool，3、4 代表左、右運算元。
+fn single_result()->int{
+    const role:int = host.signature_fact("single_role")
+    if(host.signature_fact("bool_result") != 0){
+        if(role == 3){return 12}
+        if(role == 4){return 13}
+        if(role == 1){return 11}
+    }else if(role == 2){return 11}
+    return 0
+}
+
 fn verify_phase(phase:int)->int{
-    if(phase == 0){
+    if(phase < 0){
+        while(host.next_signature("single") != 0){
+            if(phase == -2){
+                if(host.signature_fact("declared") == 0){return 10}
+            }else{
+                const result:int = single_result()
+                if(result != 0){return result}
+            }
+        }
+    }else if(phase == 0){
         while(host.next_signature("boolean") != 0){
             if(host.signature_fact("bool_result") == 0){return 1}
         }
