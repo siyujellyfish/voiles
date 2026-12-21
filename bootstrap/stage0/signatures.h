@@ -11,6 +11,19 @@ typedef struct {
 
 static int64_t signature_host(void *context,const char *op,const char *key) {
     SignatureCursor *s=context;
+#ifdef VOILES_SINGLE_EXPR
+    if(!strcmp(op,"next_signature") && !strcmp(key,"single")) {
+        if(s->cursor==single_call_count) return 0;
+        if(s->cursor>single_call_count) abort();
+        if(!take_event(&s->budget)) return 0;
+        s->target=single_calls[s->cursor++].name;
+        return 1;
+    }
+    if(!strcmp(op,"signature_fact") && !strcmp(key,"single_role")) {
+        if(!s->cursor || s->cursor>single_call_count) abort();
+        return single_calls[s->cursor-1].role;
+    }
+#endif
     if(!strcmp(op,"next_signature")) {
         const Names *table=NULL;
         if(!strcmp(key,"boolean")) table=&seed_bool_calls;
@@ -63,8 +76,19 @@ static int64_t signature_host(void *context,const char *op,const char *key) {
 static int verify_signatures(void) {
     /* -2 僅表示仍有記錄待讀。整批共用預算，階段與模組狀態跨批保留。 */
     SignatureCursor state={.parameter=SIZE_MAX};
+#ifdef VOILES_SINGLE_EXPR
+    if(single_call_count) state.phase=-2;
+#endif
     SeedMachine machine={.host=signature_host,.context=&state};
     int64_t result=run_event_unit(voiles_signatures_entry,machine,&state.budget);
+#ifdef VOILES_SINGLE_EXPR
+    if(result>=10 && result<=13) {
+        if(!state.cursor || state.cursor>single_call_count) abort();
+        const SingleCall *call=&single_calls[state.cursor-1];
+        cursor=result==10 ? call->name.p : call->site;
+        return (int)result;
+    }
+#endif
     if(result < -1 || result>9) abort();
     return (int)result;
 }
@@ -107,9 +131,18 @@ static int verify_program_calls(void) {
         "缺少 main",
         "清單函式不可當作整數呼叫",
         "呼叫未宣告函式",
+        "靜態錯誤: 找不到合法的無參數函式宣告",
+        "靜態錯誤: 回傳值型別與函式標註不一致",
+        "靜態錯誤: 整數加減左運算元必須為 int",
+        "靜態錯誤: 整數加減右運算元必須為 int",
     };
     verify_calls();
     int result=verify_signatures();
+#ifdef VOILES_SINGLE_EXPR
+    free(single_calls);
+    single_calls=NULL;
+    single_call_capacity=single_call_count=0;
+#endif
     free(seed_bool_calls.items); free(seed_bool_functions.items);
     if(result==7 && single_source_io) {
         fprintf(stderr,"%s: 靜態錯誤: 首版單檔來源缺少合法的 fn main()\n",file);

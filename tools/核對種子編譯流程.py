@@ -5,7 +5,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from single_binding_cases import restricted_cases
+from single_binding_cases import single_cases
 
 seed, compiler, lexer, reduced = (Path(p).resolve(strict=True) for p in sys.argv[1:])
 env = dict(os.environ, VOILES_PUBLIC_CLI='1')
@@ -106,7 +106,7 @@ with TemporaryDirectory() as directory:
             if actual != public or actual[0] != code or actual[1] or bool(actual[2]) != bool(code):
                 raise AssertionError((path, actual, public))
 
-    for filename, code, error in restricted_cases():
+    for filename, code, error in single_cases():
         path = Path(directory) / filename
         expected = f'{path}:{error}\n'.encode('utf-8') if error else b''
         for newline in ('\n', '\r', '\r\n'):
@@ -128,6 +128,21 @@ with TemporaryDirectory() as directory:
                 result = run(compiler, 'check-single', source, settings=settings)
                 if result != (1, b'', expected):
                     raise AssertionError((tail, length, result, expected))
+
+    # 呼叫表擴容與簽章的分段邊界。檢查延後判定時仍使用最後一次呼叫的位置。
+    for count in (7, 8, 9, 2047, 2048, 2049, 4097):
+        prefix = 'return ' + 'x()+' * (count - 1)
+        for tail, message in [('x()', ''), ('flag()', '整數加減右運算元必須為 int'),
+                              ('missing()', '找不到合法的無參數函式宣告')]:
+            source.write_text('fn main()->int{\n' + prefix + tail +
+                              '\n}\nfn x()->int{return 1}\nfn flag()->bool{return true}\n',
+                              encoding='utf-8')
+            expected = (f'{source}:2:{len(prefix) + 1}: 靜態錯誤: {message}\n'.encode('utf-8')
+                        if message else b'')
+            for settings in (direct, env):
+                result = run(compiler, 'check-single', source, settings=settings)
+                if result != (int(bool(message)), b'', expected):
+                    raise AssertionError((count, tail, result, expected))
 
     for literal, column, reason in [
         ('0b1_0', 0, ''), ('0o52', 0, ''), ('0x7FFFFFFFFFFFFFFF', 0, ''),

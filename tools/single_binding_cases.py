@@ -80,7 +80,8 @@ def condition_cases():
         yield f'condition-detail-{index:02d}.voil', routine + head + ending, expected
 
 
-def restricted_cases():
+def single_cases():
+    yield from call_cases()
     yield from binding_cases()
     yield from condition_cases()
     for index, value in enumerate(('b[0]', 'b.move().next()', 'b. move()[n]', 'b[0]+1',
@@ -103,3 +104,36 @@ def restricted_cases():
     )):
         code = 'fn main()->int{\nvar n:int=1\n' + line + '\nreturn n\n}\n'
         yield f'boundary-{index:02d}.voil', code, f'3:{len(line.encode("utf-8")) + 1}: {reason}'
+
+
+def call_cases():
+    """單檔回傳式允許前向參照。名稱錯誤指向呼叫，型別錯誤指向整個運算元。"""
+    declarations = 'fn flag()->bool{return true}\nfn value()->int{return 42}\n'
+    unknown = '靜態錯誤: 找不到合法的無參數函式宣告'
+    mismatch = '靜態錯誤: 回傳值型別與函式標註不一致'
+    left = '靜態錯誤: 整數加減左運算元必須為 int'
+    right = '靜態錯誤: 整數加減右運算元必須為 int'
+    for index, (expr, column, reason) in enumerate((
+        ('value()', 0, ''), ('(value())', 0, ''), ('value() + value()', 0, ''),
+        ('value() - (value() - 1)', 0, ''), ('main()', 0, ''),
+        ('absent()', 8, unknown), ('((absent()))', 10, unknown),
+        ('value()+missing()', 16, unknown), ('1 - (absent())', 13, unknown),
+        ('flag()', 8, mismatch), ('  ((flag()))', 10, mismatch),
+        ('flag()+1', 8, left), ('1 - flag()', 12, right),
+        ('value() + (flag())', 18, right), ('(flag()) + value()', 8, left),
+        ('value() - (flag() + 1)', 19, left), ('1+(1+flag())', 13, right),
+        ('flag()+value()-value()', 8, left), ('flag()+missing()', 15, unknown),
+        ('(true)', 8, mismatch), ('((false)) + 1', 8, left),
+        ('1 + (false)', 12, right), ('(true)+value()', 8, left),
+        ('flag()+flag()', 8, left), ('1+2 - flag() + 3', 14, right),
+    )):
+        main = 'fn main()->int{\nreturn ' + expr + '\n}\n'
+        for label, code, line in [('forward', main + declarations, 2), ('prior', declarations + main, 4)]:
+            error = f'{line}:{column}: {reason}' if reason else ''
+            yield f'call-{label}-{index:02d}.voil', code, error
+    for index, (expr, reason) in enumerate((
+        ('(42)', mismatch), ('((1+2))', mismatch), ('(value())', mismatch),
+        ('flag()', ''), ('value()', mismatch), ('unknown()', unknown), ('self()', ''),
+    )):
+        source = 'fn self()->bool{\nreturn ' + expr + '\n}\n' + declarations + 'fn main()->int{return 0}\n'
+        yield f'call-bool-{index:02d}.voil', source, f'2:8: {reason}' if reason else ''
