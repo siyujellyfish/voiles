@@ -116,6 +116,18 @@ with TemporaryDirectory() as directory:
                 if result != (int(bool(error)), b'', expected):
                     raise AssertionError((filename, newline, result, expected))
 
+    # 內層條件合流、續讀及延後的函式錯誤不得改變外層宣告或全域錯誤位置。
+    for count in (2047, 2048, 2049, 4097):
+        prefix = 'fn main()->int{\nvar n:int\nvar a:int=1\n' + 'a=2\n' * count
+        prefix += 'if(true){if(false){return 1}else{n=a}}else{var n:int=3}\nreturn n\n}\n'
+        for suffix, line, column in (('', count+5, 8), ('var x:int\nvar y:int=x\n', count+8, 11)):
+            source.write_text((prefix + suffix).replace('\n', '\r\n'), encoding='utf-8')
+            error = f'{source}:{line}:{column}: 靜態錯誤: 變數在所有可達路徑完成初始化前不可讀取\n'
+            for settings in (direct, env):
+                result = run(compiler, 'check-single', source, settings=settings)
+                if result != (1, b'', error.encode('utf-8')):
+                    raise AssertionError((count, suffix, result, error))
+
     # 前一段剛好停在運算元或後綴後時，下一段不得把條件重設為簡單名稱。
     for length in (2047, 2048, 2049, 4097):
         for tail in ('+1', '[0]', '.get()'):

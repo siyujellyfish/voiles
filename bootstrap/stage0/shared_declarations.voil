@@ -3,6 +3,7 @@ import host
 fn integers()->int{
     var status:int = 0
     while(host.at("share") != 0){
+        if(host.shared_step("more") == 0){return -2}
         status = status + host.shared_step("save") + host.expect("share")
         status = status + host.shared_step("name") + host.expect(":")
         if(host.shared_take("int") == 0){return status + host.shared_step("restore")}
@@ -22,9 +23,11 @@ fn main()->int{
     if(host.shared_step("strings") == 0){return integers()}
     if(host.at("share") == 0){return 0}
     var status:int = host.shared_step("text")
-    while(host.shared_take("share") != 0){
+    while(host.at("share") != 0){
+        if(host.shared_step("more") == 0){return -2}
+        status = status + host.expect("share")
         status = status + host.shared_step("name")
-        if(host.shared_step("known_str") != 0){return -2}
+        if(host.shared_step("known_str") != 0){return -3}
         status = status + host.expect(":") + host.expect("str") + host.expect("=")
         status = status + host.shared_step("initializer") + host.shared_step("literal")
         status = status + host.shared_step("bind_str") + host.shared_step("local") + host.shared_step("mutable")

@@ -113,6 +113,17 @@ fn probe()->int{
 fn main()->int{
     const query:int = host.container_fact("query")
     if(query == 7){return probe()}
+    # 已登錄的結構清單用結構名稱表示，優先於固定種類表。
+    if(query == 8){
+        const record:int = host.container_fact("record")
+        if(record != 0){return record}
+        return host.container_fact("builtin")
+    }
+    # 僅可讀取最近的可見宣告，不以同名外層補足缺少的容器型別。
+    if(query == 9){
+        if(host.container_fact("visible") == 0){return 0}
+        return host.container_fact("declared")
+    }
     if(query != 0){
         const kind:int = host.container_fact("kind")
         return property(query,kind)

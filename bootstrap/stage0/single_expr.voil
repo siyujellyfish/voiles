@@ -13,8 +13,12 @@ fn reference()->int{
     if(host.single_read("resolve_value") == 0){return host.single_error("missing_value")}
     var status:int = 0
     if(host.single_mode("flow") != 0 and host.single_read("exited") == 0){
-        if(host.single_read("self") != 0){status = host.single_error("self")}
-        else if(host.single_read("pending") != 0){status = host.single_error("pending")}
+        # 全域初值先於所有函式流程。函式內只暫存最早的錯誤。
+        if(host.single_read("self") != 0){return host.single_error("self")}
+        if(host.single_read("pending") != 0){
+            if(host.single_read("global") != 0){return host.single_error("pending")}
+            if(host.single_read("failed") == 0){status = host.single_error("defer_pending")}
+        }
     }
     return status + host.single_push("reference")
 }

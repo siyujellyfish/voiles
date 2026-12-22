@@ -11,11 +11,16 @@ static int *collection_kinds;
 #ifdef VOILES_CONTAINER_TYPES
 #include "seed_runtime.h"
 extern int64_t voiles_container_types_entry(SeedMachine *);
-enum { IS_DICT=1, TEXT_KEY, BOOL_KEY, BOOL_VALUE, ELEMENT_MASK, NESTED_LIST, PROBE_COLLECTION };
+enum { IS_DICT=1, TEXT_KEY, BOOL_KEY, BOOL_VALUE, ELEMENT_MASK, NESTED_LIST, PROBE_COLLECTION,
+       SIGNATURE_KIND, VISIBLE_COLLECTION };
 typedef struct {
     int query, kind, key, nested, optional, boolean;
     SeedRecord *record;
+    Span type;
+    size_t slot;
 } ContainerType;
+static int builtin_collection(Span type);
+static int declared_collection(Span declaration);
 static int64_t container_host(void *context,const char *op,const char *key) {
     ContainerType *t=context;
     if(t->query==PROBE_COLLECTION) {
@@ -29,6 +34,17 @@ static int64_t container_host(void *context,const char *op,const char *key) {
     if(!strcmp(key,"nested")) return t->nested;
     if(!strcmp(key,"optional")) return t->optional;
     if(!strcmp(key,"boolean")) return t->boolean;
+    if(t->query==SIGNATURE_KIND) {
+        if(!strcmp(key,"builtin")) return builtin_collection(t->type);
+        if(strcmp(key,"record")) abort();
+        SeedRecord *record=record_type(t->type);
+        return record ? RECORD_LIST_BASE+(int)(record-records) : 0;
+    }
+    if(t->query==VISIBLE_COLLECTION) {
+        if(!strcmp(key,"visible")) return t->slot!=SIZE_MAX;
+        if(!strcmp(key,"declared") && t->slot<locals.count) return declared_collection(locals.items[t->slot]);
+        abort();
+    }
     if(t->query!=PROBE_COLLECTION) abort();
     if(!strcmp(key,"qualified")) return qualified_module.n && same(peek_word(),qualified_module);
     if(!strcmp(key,"name")) { (void)name(); return 0; }
@@ -103,7 +119,7 @@ static Names *optional_table(const char *key) {
 }
 static int64_t optional_host(void *context,const char *op,const char *key) {
     OptionalQuery *q=context;
-    if(!strcmp(op,"optional_take") && (q->scan==OPTIONAL_CANDIDATES || q->scan==OPTIONAL_SIGNATURE))
+    if(!strcmp(op,"optional_take") && q->scan==OPTIONAL_CANDIDATES)
         return take(key);
     if(!strcmp(op,"optional_bind") && q->scan==OPTIONAL_REGISTER) {
         append(optional_table(key),q->declaration);
@@ -114,7 +130,10 @@ static int64_t optional_host(void *context,const char *op,const char *key) {
     if(!strcmp(key,"test")) return q->test;
     if(!strcmp(key,"alternative")) return q->alternative;
     if(!strcmp(key,"mask")) return q->mask;
-    if(q->scan==OPTIONAL_LOOKUP) return declaration_in(optional_table(key),q->declaration);
+    if(q->scan==OPTIONAL_LOOKUP) {
+        if(!strcmp(key,"visible")) return q->declaration.p!=NULL;
+        return declaration_in(optional_table(key),q->declaration);
+    }
     abort();
 }
 static int optional_rule(OptionalQuery q) {
@@ -123,8 +142,8 @@ static int optional_rule(OptionalQuery q) {
 }
 static int optional_mask(Span n) {
     size_t id=visible_slot(n);
-    if(id==SIZE_MAX) return 0;
-    return optional_rule((OptionalQuery){.scan=OPTIONAL_LOOKUP,.declaration=locals.items[id]});
+    Span declaration=id==SIZE_MAX ? (Span){0} : locals.items[id];
+    return optional_rule((OptionalQuery){.scan=OPTIONAL_LOOKUP,.declaration=declaration});
 }
 static void register_optional(Span n,int mask) {
     if(optional_rule((OptionalQuery){.scan=OPTIONAL_REGISTER,.mask=mask,.declaration=n})) abort();
@@ -183,9 +202,7 @@ static const char *const collection_types[]={
     "list[Optional[bool]]", "dict{str,Optional[bool]}", "list[Optional[float]]", "dict{str,Optional[float]}"
 };
 _Static_assert(sizeof collection_types/sizeof *collection_types==RECORD_LIST_BASE,"collection types");
-static int collection_type_kind(Span type) {
-    SeedRecord *record=record_type(type);
-    if(record) return RECORD_LIST_BASE+(int)(record-records);
+static int builtin_collection(Span type) {
 #ifdef VOILES_LOCAL_RULES
     return (int)fixed_name_id(type,collection_types+1,RECORD_LIST_BASE-1);
 #else
@@ -194,6 +211,16 @@ static int collection_type_kind(Span type) {
 #endif
 }
 
+
+static int collection_type_kind(Span type) {
+#ifdef VOILES_CONTAINER_TYPES
+    return container_query((ContainerType){.query=SIGNATURE_KIND,.type=type});
+#else
+    SeedRecord *record=record_type(type);
+    if(record) return RECORD_LIST_BASE+(int)(record-records);
+    return builtin_collection(type);
+#endif
+}
 
 /* 前置簽章掃描不能吞掉掃描器專用 list[Record] ABI。 */
 static int scan_collection_type(void) {
@@ -269,7 +296,11 @@ static int declared_collection(Span d) {
 }
 static int collection_kind(Span n) {
     size_t id=visible_slot(n);
+#ifdef VOILES_CONTAINER_TYPES
+    return container_query((ContainerType){.query=VISIBLE_COLLECTION,.slot=id});
+#else
     return id==SIZE_MAX ? 0 : declared_collection(locals.items[id]);
+#endif
 }
 
 static size_t collection_move_floor;

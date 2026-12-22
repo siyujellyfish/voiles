@@ -15,14 +15,21 @@ fn result_type()->int{
     return host.scan_type("node")
 }
 
-fn header()->int{
-    if(host.scan_take("(") == 0){return 0}
-    var more:int = 1
-    while(more != 0 and host.at(")") == 0){
+# 頂層與形參各有獨立額度。形參續讀從上一個逗號之後開始，保留已查過的名稱。
+fn parameters()->int{
+    while(host.at(")") == 0){
+        if(host.scan_step("more") == 0){return -2}
         const status:int = parameter()
         if(status != 1){return status}
-        more = host.scan_take(",")
+        if(host.scan_take(",") == 0){return 1}
     }
+    return 1
+}
+
+fn header()->int{
+    if(host.scan_take("(") == 0){return 0}
+    const status:int = host.scan_step("read_parameters")
+    if(status != 1){return status}
     if(host.scan_take(")") == 0 or host.scan_take("->") == 0){return 0}
     if(result_type() == 0){return 0}
     const count:int = host.scan_step("count")
@@ -36,14 +43,18 @@ fn declaration()->int{
     const accepted:int = header()
     if(accepted < 0){return accepted}
     if(accepted == 0){return host.scan_step("discard")}
-    if(host.scan_step("known") != 0){return -2}
+    if(host.scan_step("known") != 0){return -4}
     if(host.scan_step("text") != 0){status = status + host.scan_step("remember_text")}
     return status + host.scan_step("commit")
 }
 
 fn main()->int{
-    if(host.scan_step("rust") != 0 or host.at("import") != 0){return 0}
+    if(host.scan_step("parameters") != 0){return parameters()}
+    if(host.scan_step("first") != 0){
+        if(host.scan_step("rust") != 0 or host.at("import") != 0){return 0}
+    }
     while(host.scan_step("end") == 0){
+        if(host.scan_step("more") == 0){return -2}
         if(host.scan_take("fn") != 0){
             const status:int = declaration()
             if(status != 0){return status}

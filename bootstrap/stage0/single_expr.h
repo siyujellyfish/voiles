@@ -19,10 +19,10 @@ typedef struct {
     const char *global, *failure, *reason;
 } SingleSymbols;
 
-/* 全域初始化一律先於函式流程。函式的第一筆錯誤須等後方全域宣告檢查完畢。 */
-static void single_flow_error(SingleSymbols *s,const char *site,const char *reason) {
-    if(s->global) { cursor=site; error(reason); }
-    if(!s->failure) { s->failure=site; s->reason=reason; }
+static void single_defer(SingleSymbols *s,const char *site,const char *reason) {
+    if(s->failure || s->global) abort();
+    s->failure=site;
+    s->reason=reason;
 }
 
 typedef struct {
@@ -127,6 +127,8 @@ static int64_t single_operation(void *context,const char *op,const char *arg) {
         if(!strcmp(arg,"resolve_value")) return single_resolve(frame,&e->symbols->values);
         if(!strcmp(arg,"exited")) return e->symbols->exited;
         if(!strcmp(arg,"self")) return e->symbols->global==frame->declaration.p;
+        if(!strcmp(arg,"global")) return e->symbols->global!=NULL;
+        if(!strcmp(arg,"failed")) return e->symbols->failure!=NULL;
         if(!strcmp(arg,"pending")) return declaration_in(&e->symbols->pending,frame->declaration);
         if(!strcmp(arg,"local")) return contains(&locals,frame->name);
         abort();
@@ -185,10 +187,14 @@ static int64_t single_operation(void *context,const char *op,const char *arg) {
             error(!strcmp(arg,"missing_call") ? "靜態錯誤: 找不到合法的無參數函式宣告" :
                                                  "靜態錯誤: 找不到已宣告且可讀取的具名變數");
         }
-        if(!strcmp(arg,"self") || !strcmp(arg,"pending")) {
-            single_flow_error(e->symbols,frame->name.p,!strcmp(arg,"self")
-                ? "靜態錯誤: 具名來源不存在可見宣告"
-                : "靜態錯誤: 變數在所有可達路徑完成初始化前不可讀取");
+        if(!strcmp(arg,"self")) {
+            cursor=frame->name.p;
+            error("靜態錯誤: 具名來源不存在可見宣告");
+        }
+        if(!strcmp(arg,"pending") || !strcmp(arg,"defer_pending")) {
+            const char *reason="靜態錯誤: 變數在所有可達路徑完成初始化前不可讀取";
+            if(!strcmp(arg,"pending")) { cursor=frame->name.p; error(reason); }
+            single_defer(e->symbols,frame->name.p,reason);
             return 0;
         }
         if(!strcmp(arg,"separator")) error("語法錯誤: 語句之間必須以換行分隔");

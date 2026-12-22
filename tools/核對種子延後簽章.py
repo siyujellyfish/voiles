@@ -132,6 +132,26 @@ with tempfile.TemporaryDirectory() as directory:
         for lines in ((main, fn), (fn, main)):
             verify_signature(lines, True, compact=True)
 
+    # 簽章與實參可以用不同的候選順序。先預掃描再重讀宣告，型別必須一致。
+    for fn, body, valid in [
+        ('fn f(x:list[Optional[bool,int]])->int{return len(x)+40}',
+         'var v:list[Optional[int,bool]]=[1,true]\nreturn f(v.move())', True),
+        ('fn f(x:dict{str,Optional[str,bool]})->int{return len(x)+40}',
+         'var v:dict{str,Optional[bool,str]}={"a":true,"b":"b"}\nreturn f(x=v.move())', True),
+        ('fn f(x:Optional[bool,int])->int{if(x!=none){return 42}\nreturn 0}',
+         'return f(x=42)', True),
+        ('fn f(x:list[Optional[float]])->int{return len(x)+40}',
+         'var v:list[Optional[float]]=[1.2,none]\nreturn f(x=v.move())', True),
+        ('fn f(x:Optional[int,bool])->Optional[bool,int]{return x.move()}',
+         'var v:Optional[bool,int]=f(1)\nreturn 42', True),
+        ('fn f(x:list[Optional[int]])->int{return len(x)+40}',
+         'var v:list[Optional[bool]]=[true,false]\nreturn f(x=v.move())', False),
+        ('fn f(x:Optional[int,str])->int{return 42}', 'return f(x=1)', False),
+    ]:
+        main = 'fn main()->int{\n' + body + '\n}'
+        for lines in ((main, fn), (fn, main)):
+            verify_signature(lines, valid, compact=True)
+
     # 兩個擁有資源的引數與布林、整數混合，依來源順序求值再按簽章傳入。
     fn = 'fn f(x:int,y:bool,z:list[int],v:Optional[int])->int{if(y){return x+len(z)}else{return 0}}'
     for args, valid in [
@@ -234,3 +254,26 @@ with tempfile.TemporaryDirectory() as directory:
     verify_signature(('fn main()->int{return wide(' + args + ')}', fn), True)
     verify_signature((fn, 'fn main()->int{return wide(' + args.replace('p0=40','p1=40') + ')}'), False)
     verify_signature((fn, 'fn main()->int{return wide(' + args.replace('p0=40','missing=40') + ')}'), False)
+
+    # 形參掃描中斷後仍查到首項，同名函式則要保留前一段已登錄的簽章。
+    def reject_header(text, location):
+        path.write_text(text, encoding='utf-8')
+        commands = [[compiler, 'emit-c', path] for compiler in compilers]
+        if lexer:
+            rows = path.with_suffix('.tokens')
+            with rows.open('w', encoding='utf-8') as stream:
+                subprocess.run([lexer, path, '--compact'], stdout=stream, check=True, timeout=30)
+            commands.append([compilers[-1], 'emit-c', path, '--tokens', rows])
+        expected = (1, '', f'{path}:{location}\n')
+        for command in commands:
+            result = subprocess.run(command, capture_output=True, encoding='utf-8', timeout=30)
+            if (result.returncode, result.stdout, result.stderr) != expected:
+                raise AssertionError((command, location, result.returncode, result.stderr[:200]))
+
+    for count in (2047, 2048, 2049, 4097):
+        params = ','.join(f'p{i}:int' for i in range(count))
+        end = 'fn main()->int{return 42}\n'
+        reject_header('fn wide(' + params + ',\r\n p0:bool)->int{return 0}\n' + end, '2:9: 重複形參')
+        first = 'fn entry(n:int)->int{return n}\n'
+        middle = ''.join(f'fn g{i}()->int{{return 0}}\n' for i in range(count))
+        reject_header(first + middle + first + end, f'{count + 2}:21: 重複函式')

@@ -1,5 +1,7 @@
 """單檔純量檢查。位置從含 fn main 宣告的第一行開始計算。"""
 
+from itertools import product
+
 INITIAL_TYPE = '靜態錯誤: 宣告初始化型別與明確型別不符'
 ASSIGN_TYPE = '靜態錯誤: 賦值右值必須與宣告型別一致'
 DUPLICATE = '靜態錯誤: 同一作用域重複宣告變數'
@@ -80,7 +82,60 @@ def condition_cases():
         yield f'condition-detail-{index:02d}.voil', routine + head + ending, expected
 
 
+def branch_cases():
+    """每一臂必須返回或完成外層初始化。無 else 時另有未進入任何一臂的路徑。"""
+    reason = '靜態錯誤: 變數在所有可達路徑完成初始化前不可讀取'
+    for name, ty, value, use, column in (
+        ('n', 'int', '1', 'return n', 8),
+        ('flag', 'bool', 'true', 'if(flag){return 1}\nreturn 2', 4),
+    ):
+        start = f'fn main()->int{{\nvar {name}:{ty}\n'
+        assign = f'{name}={value}'
+        arms = (
+            ('return 0', True), (assign, True),
+            (f'var {name}:{ty}={value}', False), ('var u:int=0', False),
+            (f'if(true){{{assign}}}else{{return 0}}', True),
+            (f'if(false){{{assign}}}', False),
+        )
+        for count in (2, 3):
+            for index, cases in enumerate(product(arms, repeat=count)):
+                chain = f'if(true){{{cases[0][0]}}}\nelse if(false){{{cases[1][0]}}}\n'
+                if count == 3:
+                    chain += f'else{{{cases[2][0]}}}\n'
+                ready = count == 3 and all(done for _, done in cases)
+                error = '' if ready else f'{count+3}:{column}: {reason}'
+                yield f'branch-{ty}-{count}-{index:03d}.voil', start + chain + use + '\n}\n', error
+
+
+def deferred_cases():
+    """函式內的第一筆流程錯誤要等所有全域初值檢查完成，仍須早於入口型別。"""
+    pending = '靜態錯誤: 變數在所有可達路徑完成初始化前不可讀取'
+    immutable = '靜態錯誤: const 宣告不可再次賦值'
+    invisible = '靜態錯誤: 具名來源不存在可見宣告'
+    for name, ty, value in (('a', 'int', '1'), ('b', 'bool', 'true')):
+        body = f'fn f()->int{{\nconst c:{ty}={value}\nvar {name}:{ty}\n'
+        write = f'c={value}'
+        read = f'c={name}'
+        main = 'fn main()->bool{return true}\n'
+        for index, (statements, reason) in enumerate((
+            (write + '\n' + read, f'4:1: {immutable}'),
+            (read + '\n' + write, f'4:3: {pending}'),
+            (f'if(true){{{read}}}else{{{write}}}', f'4:12: {pending}'),
+            (f'if(true){{{write}}}else{{{read}}}', f'4:10: {immutable}'),
+        )):
+            code = body + statements + '\nreturn 1}\n' + main
+            line = code.count('\n') + 1
+            for case, (suffix, expected) in enumerate((
+                ('', reason),
+                ('var n:int=n\n', f'{line}:11: {invisible}'),
+                ('var n:int\nvar m:int=n\n', f'{line+1}:11: {pending}'),
+            )):
+                yield f'defer-{ty}-{index}-{case}.voil', code + suffix, expected
+
+
 def single_cases():
+    yield from deferred_cases()
+    yield from branch_cases()
     yield from scalar_scope_cases()
     yield from phase_cases()
     yield from return_cases()

@@ -2,9 +2,9 @@
 static char *module_data, *module_path;
 
 #ifdef VOILES_SHARED_DECLARATIONS
-#include "seed_runtime.h"
+#include "event_unit.h"
 extern int64_t voiles_shared_declarations_entry(SeedMachine *);
-typedef struct { int strings; const char *saved; Span n; int64_t value; } SharedDecl;
+typedef struct { EventBudget budget; int strings; const char *saved; Span n; int64_t value; } SharedDecl;
 static int64_t shared_host(void *context,const char *op,const char *key) {
     SharedDecl *d=context;
     if(!strcmp(op,"at")) return at(key);
@@ -12,6 +12,7 @@ static int64_t shared_host(void *context,const char *op,const char *key) {
     if(!strcmp(op,"expect")) { expect(key); return 0; }
     if(strcmp(op,"shared_step")) abort();
     if(!strcmp(key,"strings")) return d->strings;
+    if(!strcmp(key,"more")) return take_event(&d->budget);
     if(!strcmp(key,"save")) d->saved=cursor;
     else if(!strcmp(key,"restore")) cursor=d->saved;
     else if(!strcmp(key,"name")) d->n=name();
@@ -39,9 +40,9 @@ static int64_t shared_host(void *context,const char *op,const char *key) {
 static void shared_declarations(int strings) {
     SharedDecl frame={.strings=strings};
     SeedMachine machine={.context=&frame,.host=shared_host};
-    int result=(int)voiles_shared_declarations_entry(&machine);
+    int result=(int)run_event_unit(voiles_shared_declarations_entry,machine,&frame.budget);
     if(result==-1) error("重複共享整數");
-    if(result==-2) error("重複共享字串");
+    if(result==-3) error("重複共享字串");
     if(result) abort();
 }
 static void read_shared_integers(void) { shared_declarations(0); }
@@ -307,23 +308,35 @@ static void entry_main(Span module) {
 #endif
 
 #ifdef VOILES_MODULE_RULES
-#include "seed_runtime.h"
+#include "indexed_unit.h"
 extern int64_t voiles_module_rules_entry(SeedMachine *);
-typedef struct { Span symbol, alias; size_t next; } ModuleQuery;
+typedef struct {
+    Span symbol, alias;
+    const Names *table;
+    size_t next, limit;
+} ModuleQuery;
+
+static int64_t module_host(void *context,const char *op,const char *key);
+static int64_t module_range(const Names *table) {
+    ModuleQuery q={.table=table};
+    SeedMachine machine={.host=module_host,.context=&q};
+    return run_indexed_unit(voiles_module_rules_entry,machine,&q.next,&q.limit,table->count,2048);
+}
 
 static int64_t module_host(void *context,const char *op,const char *key) {
     ModuleQuery *q=context;
     if(!strcmp(op,"module_next")) {
-        const Names *table;
-        if(!strcmp(key,"symbol")) table=&imported_symbols;
-        else if(!strcmp(key,"call")) table=&calls;
-        else if(!strcmp(key,"bool_call")) table=&seed_bool_calls;
-        else abort();
-        if(q->next==table->count) { q->next=0; return 0; }
-        q->symbol=table->items[q->next++];
+        if(!strcmp(key,"symbols")) return module_range(&imported_symbols);
+        if(!strcmp(key,"calls")) return module_range(&calls);
+        if(!strcmp(key,"bool_calls")) return module_range(&seed_bool_calls);
+        if(strcmp(key,"item") || !q->table) abort();
+        if(q->next==q->limit) return 0;
+        q->symbol=q->table->items[q->next++];
         return 1;
     }
     if(strcmp(op,"module_fact")) abort();
+    if(!strcmp(key,"range")) return q->table!=NULL;
+    if(!strcmp(key,"symbol")) return q->table==&imported_symbols;
     if(!strcmp(key,"alias")) return q->alias.n!=0;
     if(!strcmp(key,"private")) return q->symbol.p[0]=='_';
     if(!strcmp(key,"main_alias")) return is(q->alias,"main");
@@ -371,7 +384,14 @@ static void check_module(Span symbol,Span alias) {
     if(result) error(messages[result]);
 }
 
+#ifdef VOILES_IMPORTS
+#include "event_unit.h"
+#endif
 typedef struct {
+#ifdef VOILES_IMPORTS
+    EventBudget budget;
+    const char *pass;
+#endif
     Span module, symbol;
     const char *site, *entry_file, *entry_source, *body;
     char *path;
@@ -401,6 +421,7 @@ static int import_action(ImportFrame *frame,const char *key) {
         frame->symbol=frame->module;
         frame->module=name();
     } else if(!strcmp(key,"next")) {
+        expect("import");
         frame->symbol=name();
         expect("from");
         entry_reference(frame->module);
@@ -415,12 +436,13 @@ static int import_action(ImportFrame *frame,const char *key) {
         read_shared_text();
         imported_text_count=shared_text.count;
     } else if(!strcmp(key,"record")) seed_record();
-    else if(!strcmp(key,"functions")) {
+    else if(!strcmp(key,"signatures")) {
         imported_records=record_count;
         scan_scalar_signatures();
-        parse_program();
-        check_module((Span){0},(Span){0});
-        if(imported_symbols.count) imported_count=functions.count;
+    } else if(!strcmp(key,"parse")) parse_program();
+    else if(!strcmp(key,"validate")) check_module((Span){0},(Span){0});
+    else if(!strcmp(key,"remember")) imported_count=functions.count;
+    else if(!strcmp(key,"restore")) {
         file=frame->entry_file;
         source=frame->entry_source;
         cursor=frame->body;
@@ -442,8 +464,19 @@ extern int64_t voiles_imports_entry(SeedMachine *);
 static int64_t import_dispatch(void *context,const char *op,const char *key) {
     if(!strcmp(op,"at")) return at(key);
     if(!strcmp(op,"import_take")) return take(key);
-    if(!strcmp(op,"import_action")) return import_action(context,key);
+    ImportFrame *frame=context;
+    if(!strcmp(op,"import_action")) {
+        if(strcmp(key,"bindings") && strcmp(key,"records")) return import_action(frame,key);
+        if(frame->pass) abort();
+        frame->pass=key;
+        SeedMachine machine={.context=frame,.host=import_dispatch};
+        int64_t result=run_event_unit(voiles_imports_entry,machine,&frame->budget);
+        frame->pass=NULL;
+        return result;
+    }
     if(strcmp(op,"import_fact")) abort();
+    if(!strcmp(key,"bindings") || !strcmp(key,"records")) return frame->pass && !strcmp(key,frame->pass);
+    if(!strcmp(key,"more")) return take_event(&frame->budget);
     if(!strcmp(key,"named")) return imported_symbols.count!=0;
     if(!strcmp(key,"lists")) return list_functions.count!=0;
     abort();
@@ -458,7 +491,7 @@ static int read_import(ImportFrame *frame) {
     if(take("from")) {
         import_action(frame,"named");
         import_action(frame,take("as")?"alias":"original");
-        while(take("import")) {
+        while(at("import")) {
             import_action(frame,"next");
             import_action(frame,take("as")?"alias":"original");
         }
@@ -467,7 +500,11 @@ static int read_import(ImportFrame *frame) {
     if(at("import")) return -1;
     import_action(frame,"shared");
     while(at("struct")) import_action(frame,"record");
-    import_action(frame,"functions");
+    import_action(frame,"signatures");
+    import_action(frame,"parse");
+    import_action(frame,"validate");
+    if(imported_symbols.count) import_action(frame,"remember");
+    import_action(frame,"restore");
     if(imported_symbols.count) return 0;
     return import_action(frame,list_functions.count?"entry":"qualified");
 }
