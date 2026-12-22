@@ -2780,7 +2780,8 @@ static void check_source_boundaries(void) {
 /* 末位恰為 5 時，跨段尾數中的最後一個非零位決定是否進位。 */
 static void check_numeric_boundaries(void) {
     const char *saved_source=source,*saved_cursor=cursor,*saved_start=decimal_start;
-    const int64_t one=383*DEC_RADIX+DEC_RADIX/10;
+    /* 固定 1 的編碼為 383 × 10^16 + 10^15，獨立於初代的捨入實作。 */
+    const int64_t one=INT64_C(3831000000000000000);
     const char halfway[]="1.0000000000000005";
     char input[BOUNDARY+64];
     assert(!tokens);
