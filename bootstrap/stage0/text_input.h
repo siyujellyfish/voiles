@@ -35,6 +35,7 @@ static int text_result;
 static inline void scalar_call(Span target,int boolean);
 static unsigned result_depth;
 
+#ifndef VOILES_BORROWS
 static size_t resolve_owner(size_t id,size_t alias) {
     if(alias==SIZE_MAX) return id;
     size_t owner=declaration_index(&locals,owners.items[alias]);
@@ -45,10 +46,15 @@ static size_t resolve_owner(size_t id,size_t alias) {
 static size_t owner_slot(size_t id) {
     return resolve_owner(id,declaration_index(&aliases,locals.items[id]));
 }
+#endif
 
 static void invalidate_borrows(size_t id);
 static size_t imported_text_slot(Span alias);
-enum BorrowMode { INVALIDATE, SHARED_BORROW, MUTABLE_BORROW, AWAIT_BORROW, TRANSFER_TEXT, BORROW_SOURCE, READ_TEXT, RESTORE_TEXT };
+enum BorrowMode {
+    INVALIDATE, SHARED_BORROW, MUTABLE_BORROW, AWAIT_BORROW, TRANSFER_TEXT,
+    BORROW_SOURCE, READ_TEXT, RESTORE_TEXT, TEXT_OWNER, IMPORTED_TEXT
+};
+static size_t shared_text_slot(Span alias);
 #ifdef VOILES_BORROWS
 #include "indexed_unit.h"
 extern int64_t voiles_borrow_entry(SeedMachine *);
@@ -74,7 +80,9 @@ static int64_t binding_operation(BorrowVisit *visit,const char *op,const char *k
         return 0;
     }
     if(strcmp(op,"borrow_fact")) abort();
-    if(!strcmp(key,"imported")) return (visit->owner=imported_text_slot(visit->name))!=SIZE_MAX;
+    if(!strcmp(key,"entry")) return reading_imported_entry;
+    if(!strcmp(key,"visible")) return visible_slot(visit->name)!=SIZE_MAX;
+    if(!strcmp(key,"imported")) return (visit->owner=shared_text_slot(visit->name))!=SIZE_MAX;
     if(!strcmp(key,"text")) return declaration_in(&text_locals,locals.items[id]);
     if(!strcmp(key,"replace")) return diagnostic.role==VALUE_REPLACE;
     if(!strcmp(key,"moved")) return node_moved(locals.items[id]);
@@ -84,12 +92,16 @@ static int64_t binding_operation(BorrowVisit *visit,const char *op,const char *k
     }
     if(!strcmp(key,"alias")) {
         visit->current=declaration_index(&aliases,locals.items[id]);
-        visit->owner=resolve_owner(id,visit->current);
         return visit->current!=SIZE_MAX;
     }
+    if(!strcmp(key,"live_owner")) {
+        if(visit->current>=owners.count) abort();
+        visit->owner=declaration_index(&locals,owners.items[visit->current]);
+        return visit->owner!=SIZE_MAX;
+    }
     if(!strcmp(key,"shared")) return id<shared_text.count;
-    if(!strcmp(key,"parameter")) return declaration_in(&parameters,locals.items[id]) ||
-        declaration_in(&multi_parameters,locals.items[id]);
+    if(!strcmp(key,"parameter")) return declaration_in(&parameters,locals.items[id]);
+    if(!strcmp(key,"multi_parameter")) return declaration_in(&multi_parameters,locals.items[id]);
     if(!strcmp(key,"exclusive")) return visit->exclusive;
     if(!strcmp(key,"writable")) return writable_slot(id);
     abort();
@@ -106,7 +118,11 @@ static int64_t borrow_operation(void *context,const char *op,const char *fact) {
     if(visit->mode>=TRANSFER_TEXT) return binding_operation(visit,op,fact);
     Span alias=aliases.items[visit->current];
     if(!strcmp(op,"expire_alias")) {
-        expire_text_alias(alias,visit->mode==AWAIT_BORROW ? DIRECT_AWAIT : OWNER_EDIT);
+        expire_text_alias(alias,OWNER_EDIT);
+        return 0;
+    }
+    if(!strcmp(op,"borrow_step") && !strcmp(fact,"expire_await")) {
+        expire_text_alias(alias,DIRECT_AWAIT);
         return 0;
     }
     if(strcmp(op,"borrow_fact")) abort();
@@ -142,7 +158,16 @@ static void invalidate_borrows(size_t id) { (void)visit_borrows(id,INVALIDATE); 
 #ifdef VOILES_BORROWS
 static int run_binding(BorrowVisit *visit) {
     SeedMachine machine={.context=visit,.host=borrow_operation};
-    return (int)voiles_borrow_entry(&machine);
+    int result=(int)voiles_borrow_entry(&machine);
+    if(result==-5) value_failure("借用來源已離開作用域");
+    return result;
+}
+
+static size_t owner_slot(size_t id) {
+    BorrowVisit visit={.owner=id,.mode=TEXT_OWNER};
+    int result=run_binding(&visit);
+    if(result!=0 && result!=1) abort();
+    return visit.owner;
 }
 #endif
 
@@ -182,11 +207,21 @@ static int imported_text_filter(size_t index,void *context) {
     *slot=first_name_prefix(&shared_text,imported_symbols.items[index],imported_text_count);
     return *slot!=SIZE_MAX;
 }
-static size_t imported_text_slot(Span alias) {
+static size_t shared_text_slot(Span alias) {
     size_t slot=SIZE_MAX;
-    if(reading_imported_entry && !contains(&locals,alias))
-        (void)first_name_filtered(&imported_aliases,alias,imported_aliases.count,imported_text_filter,&slot);
+    (void)first_name_filtered(&imported_aliases,alias,imported_aliases.count,imported_text_filter,&slot);
     return slot;
+}
+static size_t imported_text_slot(Span alias) {
+#ifdef VOILES_BORROWS
+    BorrowVisit visit={.mode=IMPORTED_TEXT,.name=alias,.owner=SIZE_MAX};
+    int result=run_binding(&visit);
+    if(result!=0 && result!=1) abort();
+    return visit.owner;
+#else
+    if(!reading_imported_entry || contains(&locals,alias)) return SIZE_MAX;
+    return shared_text_slot(alias);
+#endif
 }
 
 static int text_name(Span n) {

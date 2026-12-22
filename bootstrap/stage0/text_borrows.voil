@@ -1,15 +1,32 @@
 import host
 
+# 匯入別名只在入口且無同名區域宣告時生效。
+fn imported()->int{
+    if(host.borrow_fact("entry") == 0 or host.borrow_fact("visible") != 0){return 0}
+    return host.borrow_fact("imported")
+}
+
+# 0 是持有者，1 是有效別名。持有者離域後不可回退到另一筆同名宣告。
+fn owner()->int{
+    if(host.borrow_fact("alias") == 0){return 0}
+    if(host.borrow_fact("live_owner") == 0){return -5}
+    return 1
+}
+
 fn transfer()->int{
-    if(host.borrow_fact("alias") != 0 or host.borrow_fact("shared") != 0){return -1}
+    const alias:int = owner()
+    if(alias < 0){return alias}
+    if(alias != 0 or host.borrow_fact("shared") != 0){return -1}
     var status:int = 0
-    if(host.borrow_fact("parameter") != 0){status = host.borrow_step("consume")}
+    if(host.borrow_fact("parameter") != 0 or host.borrow_fact("multi_parameter") != 0){
+        status = host.borrow_step("consume")
+    }
     status = status + host.borrow_step("invalidate") + host.borrow_step("move")
     return status + host.borrow_write("take(&local_") + host.borrow_step("slot") + host.borrow_write(")")
 }
 
 fn read()->int{
-    if(host.borrow_fact("imported") != 0){return 0}
+    if(imported() != 0){return 0}
     var status:int = host.borrow_step("local")
     if(host.borrow_fact("text") == 0){
         if(host.borrow_fact("replace") != 0){return -3}
@@ -17,15 +34,31 @@ fn read()->int{
     }
     if(host.borrow_fact("moved") != 0){return -1}
     if(host.borrow_fact("expired") != 0){return -2}
-    if(host.borrow_fact("alias") != 0){status = status + host.borrow_step("last_read")}
+    const alias:int = owner()
+    if(alias < 0){return alias}
+    if(alias != 0){status = status + host.borrow_step("last_read")}
     return status
+}
+
+# 跨直接 await 的失效涵蓋所有可見借用。持有者變更只影響指向該宣告的借用。
+fn visit(mode:int)->int{
+    if(mode != 3 and host.borrow_fact("same_owner") == 0){return 0}
+    if(host.borrow_fact("in_scope") == 0 or host.borrow_fact("expired") != 0){return 0}
+    if(mode == 3){return host.borrow_step("expire_await")}
+    if(mode == 0){return host.expire_alias()}
+    if(mode == 2 or host.borrow_fact("mutable") != 0){return -1}
+    return 0
 }
 
 fn main()->int{
     const mode:int = host.borrow_fact("mode")
+    if(mode == 8){return owner()}
+    if(mode == 9){return imported()}
     if(mode == 4){return transfer()}
     if(mode == 5){
-        if(host.borrow_fact("alias") != 0){return -1}
+        const alias:int = owner()
+        if(alias < 0){return alias}
+        if(alias != 0){return -1}
         if(host.borrow_fact("exclusive") != 0 and host.borrow_fact("writable") == 0){return -1}
         return 0
     }
@@ -34,15 +67,9 @@ fn main()->int{
         if(host.borrow_fact("moved") != 0){return host.borrow_step("restore")}
         return 0
     }
-    var status:int = 0
     while(host.next_alias() != 0){
-        if((mode == 3 or host.borrow_fact("same_owner") != 0) and host.borrow_fact("in_scope") != 0 and host.borrow_fact("expired") == 0){
-            if(mode == 0 or mode == 3){
-                status = status + host.expire_alias()
-            }else{
-                if(mode == 2 or host.borrow_fact("mutable") != 0){return -1}
-            }
-        }
+        const result:int = visit(mode)
+        if(result != 0){return result}
     }
-    return status
+    return 0
 }

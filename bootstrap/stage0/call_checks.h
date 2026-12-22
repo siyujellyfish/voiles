@@ -49,14 +49,17 @@ static void advance_alias_reads(CallGraph *g,size_t end);
 static int next_call(CallGraph *g) {
     if(g->cursor==call_checks.count) { g->cursor=g->aliases_seen=g->last_read=0; return 0; }
     g->current=g->cursor++;
-    CallCheck *c=&call_checks.items[g->current];
-    /* 別名依宣告順序追加，只需要目前前綴的最晚讀取。 */
-    advance_alias_reads(g,c->alias_limit);
+#ifndef VOILES_CALL_CHECKS
+    advance_alias_reads(g,call_checks.items[g->current].alias_limit);
+#endif
     return 1;
 }
 static int mark_caller(CallGraph *g) {
     size_t id=call_checks.items[g->current].caller;
+#ifndef VOILES_CALL_CHECKS
     if(id==SIZE_MAX || g->nodes[id].waits) return 0;
+#endif
+    if(id>=g->node_count || g->back>=g->node_count) abort();
     g->nodes[id].waits=1;
     g->nodes[g->back++].queued=id;
     return 1;
@@ -126,12 +129,21 @@ static int64_t call_host(void *context,const char *op,const char *fact) {
         abort();
     }
     CallCheck *c=&call_checks.items[g->current];
+    if(!strcmp(fact,"caller")) return c->caller!=SIZE_MAX;
+    if(!strcmp(fact,"marked")) {
+        if(c->caller>=g->node_count) abort();
+        return g->nodes[c->caller].waits;
+    }
     if(!strcmp(fact,"awaited")) return c->awaited;
     if(!strcmp(fact,"async")) return contains(&async_functions,c->target);
     if(!strcmp(fact,"reads_text")) return c->reads_text;
     if(!strcmp(fact,"consumes")) return contains(&consuming,c->target);
     if(!strcmp(fact,"active_view")) return c->active_view;
-    if(!strcmp(fact,"future_read")) return g->last_read>g->current;
+    if(!strcmp(fact,"future_read")) {
+        if(g->mode!=5 || c->alias_limit<g->aliases_seen) abort();
+        advance_alias_reads(g,c->alias_limit);
+        return g->last_read>g->current;
+    }
     if(!strcmp(fact,"target_waits")) return target_waits(g,c);
     abort();
 }

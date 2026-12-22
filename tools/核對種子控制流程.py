@@ -84,6 +84,17 @@ with tempfile.TemporaryDirectory() as directory:
     verify(main('return lib.f()+lib.h()', 'import lib'))
     verify(main('return f()', 'import f from lib\nimport h from other'), None)
     verify(main('return f()', 'import f from lib\nimport h'), None)
+    # 匯入字串先經具名別名查找，區域同名值必須優先，離域再恢復共享來源。
+    lib.write_text('share item:str="*"\nfn f()->int{return 42}\n', encoding='utf-8')
+    imported = 'import item from lib as g'
+    for body in (
+        'return g[0][0]',
+        'var g:str="!"\nreturn g[0][0]+9',
+        'var g:int=42\nreturn g',
+        'if(true){var g:str="!"\nconst n:int=g[0][0]}\nreturn g[0][0]',
+        'var g:str="*"\nconst a:str=g.borrow()\nreturn a[0][0]',
+    ):
+        verify(main(body, imported))
     lib.write_text('import nested\nfn f()->int{return 42}\n', encoding='utf-8')
     verify(main('return f()', 'import f from lib'), None)
 
@@ -255,6 +266,53 @@ fn ready()->bool{return self.ok}
             if executed != (0, '42\n', ''):
                 raise AssertionError((source, executed))
 
+    # 離域的借用不得綁定到重用槽位，移交後重新賦值也不可復活舊別名。
+    for public in (False, True):
+        for body, prefix in [
+            ('const a:str=x.borrow()\nreturn a[0][0]', 'share x:str="*"'),
+            ('var s:str="!"\nvar a:str=s.borrow()\na[0]="*"\nreturn s[0][0]', ''),
+            ('var s:str="!"\nif(true){const a:str=s.borrow()\nconst n:int=a[0][0]}\n'
+             'var a:str=s.borrow()\na[0]="*"\nreturn a[0][0]', ''),
+            ('var s:str="!"\nconst a:str=s.borrow()\nconst n:int=a[0][0]\n'
+             'var t:str=s.move()\ns="*"\nconst b:str=s.borrow()\nreturn b[0][0]', ''),
+            ('var s:str="!"\nvar x:str=s.move()\ns="?"\nvar y:str=s.move()\n'
+             's="*"\nreturn s[0][0]', ''),
+        ]:
+            probe(body, public=public, prefix=prefix)
+        for body, prefix in [
+            ('var y:str=x.move()\nreturn y[0][0]', 'share x:str="*"'),
+            ('var s:str="*"\nvar a:str=s.borrow()\nvar t:str=a.move()\nreturn 42', ''),
+            ('var s:str="*"\nvar a:str=s.borrow()\nconst b:str=a.borrow()\nreturn 42', ''),
+            ('var s:str="*"\nconst a:str=s.borrow()\nvar b:str=s.borrow()\nreturn 42', ''),
+            ('var s:str="*"\nvar a:str=s.borrow()\nconst b:str=s.borrow()\nreturn 42', ''),
+            ('var s:str="!"\nconst a:str=s.borrow()\nvar t:str=s.move()\n'
+             's="*"\nconst b:str=s.borrow()\nreturn a[0][0]', ''),
+        ]:
+            probe(body, False, public=public, prefix=prefix)
+
+    # 經兩層同步呼叫抵達等待點。只有等待前完成的最後一次讀取可以通過。
+    relay = ('async fn job()->int{return 42}\nfn relay()->int{return await job()}\n'
+             'fn step()->int{return relay()}')
+    local_alias = 'var o:str="*"\nconst a:str=o.borrow()\n'
+    shared_alias = 'const a:str=o.borrow()\n'
+    for public in (False, True):
+        for prefix, alias in ((relay, local_alias), ('share o:str="*"\n' + relay, shared_alias)):
+            probe(alias + 'const i:int=a[0][0]\nreturn step()', prefix=prefix, public=public)
+            probe(alias + 'const i:int=step()\nreturn a[0][0]', False, prefix=prefix, public=public)
+        for body in (
+            'try{const i:int=step()\nreturn a[0][0]}except EvaluationError{return 1}',
+            'while(false){const i:int=step()}\nreturn a[0][0]',
+            'var n:int=0\ntry{n=step()}except EvaluationError{n=a[0][0]}\nreturn n',
+        ):
+            probe(local_alias + body, False, prefix=relay, public=public,
+                  reason='VB15-01-A' if public else '有效借用不能跨越等待')
+        probe(local_alias + 'var n:int=0\ntry{n=1/0}except EvaluationError{n=a[0][0]}\nreturn n',
+              prefix=relay, public=public)
+        probe(local_alias + 'var n:int=0\ntry{n=step()}except EvaluationError{n=42}\nreturn n',
+              prefix=relay, public=public)
+        probe('var x:Optional[int]=42\nif(x!=none){return x}\nreturn step()',
+              prefix=relay, public=public)
+
     # 移交後重綁、借用者的索引替換及參數消耗須在兩代保留相同順序。
     owner = 'var s:str="甲"\n'
     shared = owner + 'const a:str=s.borrow()\n'
@@ -360,6 +418,22 @@ fn ready()->bool{return self.ok}
               reason=f':4:1: 靜態錯誤: 需要{assignment}欄位值')
     row = 'struct Row{var n:int\nvar b:bool=true\nvar d:float=4.2}'
     for public in (False, True):
+        # 結構與結構清單共用宣告身分，只有檢查成功才可提交移交。
+        partial = 'var a:Row=Row()\n'
+        rows = 'var rows:list[Row]=[]\nrows.append(Row(n=42))\n'
+        probe(partial + 'a.n=42\nvar b:Row=a.move()\nreturn b.n', prefix=row, public=public)
+        probe(rows + 'var other:list[Row]=rows.move()\nwith other[0] as a{return a.n}\nreturn 0',
+              prefix=row, public=public)
+        for body, reason in (
+            (partial + 'var b:Row=a.move()\nreturn b.n', '結構仍有未初始化欄位'),
+            (partial + 'a.n=42\nvar b:Row=a.move()\nvar c:Row=a.move()\nreturn c.n', '結構已移交'),
+            (rows + 'with rows[0] as a{var b:Row=a.move()\nreturn b.n}\nreturn 42', '不可移交借用元素'),
+            (rows + 'var other:list[Row]=rows.move()\nreturn len(rows)', '容器不存在或已移交'),
+            (rows + 'with rows[0] as a{var other:list[Row]=rows.move()}\nreturn 42', '容器仍有元素借用'),
+        ):
+            probe(body, False, prefix=row, public=public, reason='' if public else reason)
+        probe('var a:Optional[int]=1\nvar b:Optional[int]=a.move()\na=42\n'
+              'if(a!=none){return a}\nreturn 0', public=public)
         probe('var a:Row=Row(n=1)\nvar b:Row=a\nb.n=42\nb.d=1.5\nb.b=true\n'
               'if(b.b){return b.n}else{return 0}', prefix=row, public=public)
         probe('var a:Row=make()\nreturn a.n', public=public,

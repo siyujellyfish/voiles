@@ -40,6 +40,11 @@ static int64_t record_host(void *context,const char *op,const char *key) {
     if(!strcmp(key,"mutable")) return q->mutable;
     if(!strcmp(key,"same_type")) return q->type && record_type(local_record_type(locals.items[q->id]))==q->type;
     if(!strcmp(key,"borrowed")) return declaration_in(&borrowed_nodes,locals.items[q->id]);
+    if(!strcmp(key,"moved")) return node_moved(locals.items[q->id]);
+    if(!strcmp(key,"unfinished")) {
+        Names *fields=pending_fields(locals.items[q->id]);
+        return fields && fields->count;
+    }
     if(!strcmp(key,"same_result")) return q->same_result;
     if(!strcmp(key,"writes")) return q->writes;
     if(!strcmp(key,"constant")) return contains(&q->type->constants,q->field);
@@ -69,7 +74,10 @@ static int record_rule(RecordQuery q) {
     if(q.op==MOVE_RECORD) {
         Span owner=locals.items[q.id];
         if(!q.type || record_type(local_record_type(owner))!=q.type) return 3;
-        return declaration_in(&borrowed_nodes,owner) ? 4 : 0;
+        if(declaration_in(&borrowed_nodes,owner)) return 4;
+        if(node_moved(owner)) return 8;
+        Names *fields=pending_fields(owner);
+        return fields && fields->count ? 9 : 0;
     }
     if(q.op==CALL_METHOD) return !q.same_result || (q.writes && !q.mutable) ? 5 : 0;
     if(contains(&q.type->constants,q.field)) return 6;
@@ -86,6 +94,8 @@ static void check_record(RecordQuery query) {
         case 5: value_failure("方法回傳型別或可變性不符"); break;
         case 6: value_failure("不可寫入 const 欄位"); break;
         case 7: value_failure("請先初始化剩餘欄位"); break;
+        case 8: value_failure("結構已移交"); break;
+        case 9: value_failure("結構仍有未初始化欄位"); break;
         default: abort();
     }
 }

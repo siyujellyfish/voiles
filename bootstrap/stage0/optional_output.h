@@ -4,7 +4,7 @@ typedef struct {
     int mask, binding, assignment, mutable;
     enum OptionalUse use;
     const char *declaration;
-    Span name, source;
+    Span name;
     size_t target, slot;
 } CandidateFrame;
 
@@ -28,11 +28,11 @@ static int64_t candidate_host(void *context,const char *op,const char *key) {
     if(!strcmp(op,"expect")) { expect(key); return 0; }
     if(!strcmp(op,"candidate_write")) { fputs(key,out); return 0; }
     if(strcmp(op,"candidate_step")) abort();
-    if(!strcmp(key,"source")) { f->source=name(); f->slot=local_index(f->source); }
-    else if(!strcmp(key,"copy")) candidate_access(f->source,f->slot,COPY_OPTIONAL,f->mask,f->declaration);
-    else if(!strcmp(key,"move_declaration")) candidate_access(f->source,f->slot,MOVE_DECLARATION,f->mask,f->declaration);
-    else if(!strcmp(key,"move_argument")) candidate_access(f->source,f->slot,MOVE_ARGUMENT,f->mask,f->declaration);
-    else if(!strcmp(key,"move_return")) candidate_access(f->source,f->slot,MOVE_RETURN,f->mask,f->declaration);
+    if(!strcmp(key,"source")) f->slot=local_index(name());
+    else if(!strcmp(key,"copy")) candidate_access(f->slot,COPY_OPTIONAL,f->mask,f->declaration);
+    else if(!strcmp(key,"move_declaration")) candidate_access(f->slot,MOVE_DECLARATION,f->mask,f->declaration);
+    else if(!strcmp(key,"move_argument")) candidate_access(f->slot,MOVE_ARGUMENT,f->mask,f->declaration);
+    else if(!strcmp(key,"move_return")) candidate_access(f->slot,MOVE_RETURN,f->mask,f->declaration);
     else if(!strcmp(key,"move")) fprintf(out,"AUTO_NODE candidate=move_node(&local_%zu);\n",f->slot);
     else if(!strcmp(key,"keep")) fprintf(out,"AUTO_NODE candidate=keep(local_%zu);\n",f->slot);
     else if(!strcmp(key,"call")) optional_call(f->mask);

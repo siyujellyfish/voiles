@@ -37,15 +37,19 @@ static int64_t binding_fact(void *context,const char *op,const char *key) {
         return matched ? 2 : 1;
     }
     if(!strcmp(key,"lookup")) return q->kind;
+    if(!strcmp(key,"moved") && q->kind==BY_CHANGE) return node_changes.items[q->index].moved;
     if(!strcmp(key,"first_allowed")) return !q->filter || q->filter(q->index,q->filter_context);
     if(!strcmp(key,"reverse")) q->reverse=1;
     else if(!strcmp(key,"identity")) q->identity=1;
     else abort();
     return 0;
 }
+static int64_t run_lookup(BindingSearch *q) {
+    SeedMachine machine={.context=q,.host=binding_fact};
+    return run_indexed_unit(voiles_local_rules_entry,machine,&q->next,&q->limit,q->count,8192);
+}
 static size_t lookup_binding(BindingSearch q) {
-    SeedMachine machine={.context=&q,.host=binding_fact};
-    int64_t result=run_indexed_unit(voiles_local_rules_entry,machine,&q.next,&q.limit,q.count,8192);
+    int64_t result=run_lookup(&q);
     if(result==1) return q.index;
     if(result) abort();
     return SIZE_MAX;
@@ -53,10 +57,7 @@ static size_t lookup_binding(BindingSearch q) {
 #endif
 static size_t binding_index(const Names *table,Span target,size_t limit,enum LookupKind kind) {
 #ifdef VOILES_LOCAL_RULES
-    /* 分支已還原目前長度時，仍須讀取先前保存的事件區間。 */
-    if(kind==BY_CHANGE) {
-        if(table || limit>node_changes.capacity) abort();
-    } else if(!table || limit>table->count) abort();
+    if(!table || limit>table->count || kind==BY_CHANGE) abort();
     return lookup_binding((BindingSearch){.table=table,.target=target,.count=limit,.kind=kind});
 #else
     while(limit) {
@@ -143,8 +144,17 @@ static int local_in(const Names *table,Span n) {
 }
 
 static int node_moved_at(Span binding,size_t limit) {
+    /* 已截回入口的分支仍須讀取先前保存的出口上限。 */
+    if(limit>node_changes.capacity) abort();
+#ifdef VOILES_LOCAL_RULES
+    BindingSearch q={.kind=BY_CHANGE,.target=binding,.count=limit};
+    int64_t state=run_lookup(&q);
+    if(state<0 || state>2) abort();
+    return state==2;
+#else
     size_t i=binding_index(NULL,binding,limit,BY_CHANGE);
     return i!=SIZE_MAX && node_changes.items[i].moved;
+#endif
 }
 
 static int node_moved(Span binding) {

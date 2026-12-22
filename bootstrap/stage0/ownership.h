@@ -8,7 +8,7 @@ typedef struct {
     Span binding;
     Names *changes;
 } OwnershipQuery;
-enum { IGNORE_CHANGE, KEEP_CHANGE, REJECT_CHANGE };
+enum { IGNORE_CHANGE, KEEP_CHANGE, REJECT_CHANGE, SKIP_CHANGES };
 enum { SELECT_BOOL=1, SELECT_RECORD, SELECT_OPTIONAL, SELECT_LIST, SELECT_INT };
 
 #ifdef VOILES_OWNERSHIP
@@ -51,6 +51,8 @@ static void scan_branch_changes(Names *changes,size_t end,int exits) {
                       .changes=changes,.next=node_changes.count,.end=end};
     SeedMachine machine={.context=&q,.host=ownership_fact};
     int64_t result=run_indexed_unit(voiles_ownership_entry,machine,&q.next,&q.limit,end,8192);
+    /* 只有整臂無須合流時可在第一筆事件前結束整個巡覽。 */
+    if(result==SKIP_CHANGES && q.next==node_changes.count) return;
     if(result==REJECT_CHANGE) error("容器移交後仍有可達路徑");
     if(result!=IGNORE_CHANGE) abort();
 }
