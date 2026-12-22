@@ -180,7 +180,7 @@ static void record_binding(void) {
 static void append_record(size_t id,int kind) {
     SeedRecord *r=&records[kind-RECORD_LIST_BASE];
     if(reading_imported_entry && (size_t)(r-records)<imported_records) {
-        if(!same(name(),qualified_module)) error("匯入結構需要模組名稱");
+        if(!record_qualifier(name(),r)) error("匯入結構需要模組名稱");
         expect(".");
     }
     if(!same(name(),r->name)) error("結構元素型別不符");

@@ -18,7 +18,7 @@ static int assign_fact(WriteFrame *f,const char *key) {
     if(!strcmp(key,"float")) return f->kind==DECL_FLOAT;
     if(!strcmp(key,"host")) return host_imported;
     if(!strcmp(key,"target")) { f->n=peek_word(); return f->n.n!=0; }
-    if(!strcmp(key,"imported")) return reading_imported_entry;
+    if(!strcmp(key,"imported")) return reading_imported_entry && !local_shared_int(n);
     if(!strcmp(key,"shared")) return contains(&shared_ints,n);
     if(!strcmp(key,"local")) return contains(&locals,n);
     if(!strcmp(key,"bool_name")) return bool_name(n);

@@ -139,7 +139,7 @@ static int64_t runtime_output_host(void *context,const char *op,const char *key)
         if(!strcmp(key,"host")) return host_imported;
         if(!strcmp(key,"digits")) return f->digits;
         if(!strcmp(key,"public")) return public_cli;
-        if(!strcmp(key,"handlers")) return handler_count!=0;
+        if(!strcmp(key,"handlers")) return handler_count!=0 || owned_record_parameter;
         if(!strcmp(key,"decimal")) return uses_decimal;
         if(!strcmp(key,"text")) return uses_text;
         if(!strcmp(key,"nodes")) return uses_nodes;
@@ -233,8 +233,10 @@ static void write_prelude(int digits) {
     }
     puts("#include \"seed_runtime.h\"");
     int public_runtime=public_cli && !host_imported && !digits;
-    if(handler_count || public_runtime) puts("#include \"native_scalar.c\"");
-    if(handler_count) {
+    /* 無 except 也要先離開持有參數的框架，才能在入口報錯。 */
+    int unwind=handler_count || owned_record_parameter;
+    if(unwind || public_runtime) puts("#include \"native_scalar.c\"");
+    if(unwind) {
         puts("#define PROPAGATE return 0");
         puts("#define SEED_CHECK(expr) ({ __auto_type checked=(expr); if(fault_site) { PROPAGATE; } checked; })");
     } else if(public_runtime) {
@@ -242,11 +244,11 @@ static void write_prelude(int digits) {
     } else if(!host_imported) puts("#define SEED_CHECK(expr) (expr)");
     if(uses_decimal || uses_text) {
         puts("#include <inttypes.h>");
-        if(!handler_count && !public_runtime) puts("static void fail(const char *site,const char *reason) { fprintf(stderr, \"%s: %s\\n\",site,reason); exit(1); }");
-        if(!handler_count) emit_fault_macro(public_runtime);
+        if(!unwind && !public_runtime) puts("static void fail(const char *site,const char *reason) { fprintf(stderr, \"%s: %s\\n\",site,reason); exit(1); }");
+        if(!unwind) emit_fault_macro(public_runtime);
         puts("#include \"native_decimal.c\"");
         if(uses_text) {
-            if(!handler_count && !public_runtime) puts("static const char *fault_site;");
+            if(!unwind && !public_runtime) puts("static const char *fault_site;");
             puts("#include \"seed_tables.h\"");
             puts("#include \"native_text.c\"");
             if(uses_os) puts("#include \"native_os.c\"");
@@ -254,10 +256,10 @@ static void write_prelude(int digits) {
         }
         puts("#undef raise_fault");
     }
-    if(handler_count || public_runtime) {
+    if(unwind || public_runtime) {
         emit_arithmetic_macros(public_runtime);
     }
-    if(handler_count) {
+    if(unwind) {
         puts("#define parse_int(a,b) SEED_CHECK(parse_int(a,b))");
         puts("#define byte_at(a,b,c,d) SEED_CHECK(byte_at(a,b,c,d))");
         puts("#define grapheme(a,b,c) SEED_CHECK(grapheme(a,b,c))");
@@ -265,7 +267,7 @@ static void write_prelude(int digits) {
         puts("static int complete(int64_t v) { if(fault_site) fail(fault_site,fault_message()); return seed_result(v); }");
         puts("#define seed_result(v) complete(v)");
     }
-    if(handler_count || public_runtime)
+    if(unwind || public_runtime)
         puts("#define decimal_math(a,b,c,d) SEED_CHECK(decimal_math(a,b,c,SEED_SITE))");
 #endif
 }
@@ -745,7 +747,7 @@ int main(int argc,char **argv) {
     }
     int failed=fflush(stdout)!=0;
     release_record_types();
-    free(imported_symbols.items); free(imported_aliases.items);
+    free(imported_symbols.items); release_modules();
     free(methods); free(mutable_slots.items); free(shared_ints.items); free(collection_bindings.items); free(collection_kinds);
     for(size_t i=0;i<signature_count;i++) {
         free(signatures[i].names.items); free(signatures[i].types.items);
@@ -760,7 +762,7 @@ int main(int argc,char **argv) {
     free(shared_text.items); free(aliases.items); free(owners.items); free(invalid_aliases.items); free(invalidations);
     free(text_locals.items);
     free(decimal_functions.items); free(decimal_locals.items);
-    free(tokens); free(module_data); free(module_path); free(list_results.items); free(list_flags);
+    free(tokens); free(list_results.items); free(list_flags);
     free(list_functions.items); free(writable_ints.items);
     free(unary_functions.items); free(unary_calls.items); free(nullary_calls.items);
     fclose(out); free(bool_vars.items); free(bool_consts.items); free(locals.items); free(calls.items); free(functions.items); free(data);

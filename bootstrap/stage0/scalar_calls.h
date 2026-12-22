@@ -21,7 +21,7 @@ static int invoke_fact(ScalarCall *f,const char *key) {
     if(!strcmp(key,"alias")) {
         size_t i=first_name_index(&imported_aliases,f->target);
         if(i==SIZE_MAX) return 0;
-        f->target=imported_symbols.items[i];
+        f->target=imported_function(i);
         return 1;
     }
     if(!strcmp(key,"hidden")) {

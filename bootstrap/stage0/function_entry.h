@@ -19,7 +19,7 @@ static int64_t function_entry_host(void *context,const char *op,const char *key)
         if(!strcmp(key,"rust")) return rust;
         if(!strcmp(key,"host")) return host_imported;
         if(!strcmp(key,"async")) return e->asynchronous;
-        if(!strcmp(key,"alias")) return imported_count && contains(&imported_aliases,e->n);
+        if(!strcmp(key,"alias")) return import_name_taken(e->n);
         if(!strcmp(key,"type_name")) return record_type(e->n)!=NULL;
         if(!strcmp(key,"known")) return contains(&functions,e->n);
         if(!strcmp(key,"global")) return contains(&single_globals,e->n);
@@ -70,6 +70,7 @@ static int64_t function_entry_host(void *context,const char *op,const char *key)
         e->record=visible_record(name());
         if(e->record) e->type=e->record->name;
     } else if(!strcmp(key,"symbol")) write_span(e->n);
+    else if(!strcmp(key,"unwind")) owned_record_parameter=1;
     else if(!strcmp(key,"record_id")) fprintf(out,"%zu",(size_t)(e->record-records));
     else if(!strcmp(key,"record")) {
         append(&record_bindings,e->parameter);

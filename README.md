@@ -8,7 +8,7 @@ Linux 上執行 `sh tools/bootstrap-stage0.sh target/seed-cc`，即可從原始�
 
 種子的 C 後端可編譯 `bootstrap/digits.voil` 的整數欄位結構、具名建構與移交。自舉時會重新產生並連結這份數字核心，供來源編譯器解析十進位字面值。執行 `target/seed-cc/compiler build bootstrap/lexer/main.voil -o ./lexer` 可從同目錄的掃描器模組建出獨立詞法器。使用 `./lexer bootstrap/compiler.voil --compact` 輸出省略換行記號的位元組區間。移除 `--compact` 可保留頂層換行。兩種模式若遇到輸出空間不足或讀取端提前關閉管線，詞法器會在標準錯誤顯示「無法寫入輸出」並以 1 結束。請在確認詞法器成功後才使用記號檔。
 
-`target/seed-cc/compiler` 提供種子子集的 `check`、`run`、`test`、`build`、`pack`。例如 `target/seed-cc/compiler run examples/入門/多檔/main.voil` 會輸出 42。run 與 test 以系統 cc 在暫存目錄建置，保留完整整數回傳值。具名匯入可從同一個相鄰模組匯入多個整數、布林或字串函式，直接 await 支援無參數或單一整數參數與整數結果。
+`target/seed-cc/compiler` 提供種子子集的 `check`、`run`、`test`、`build`、`pack`。例如 `target/seed-cc/compiler run examples/入門/多檔/main.voil` 會輸出 42。run 與 test 以系統 cc 在暫存目錄建置，保留完整整數回傳值。種子從入口目錄解析多個相鄰模組，支援相依模組共用結構宣告、具名別名與單一結構參數的顯式移交。相依模組只初始化一次，循環匯入會列出路徑。不同檔案的同名結構保有各自的型別身分。跨檔同名函式或同類共享值仍受種子全域名稱表限制。直接 await 支援無參數或單一整數參數與整數結果。
 
 種子建置會交付 `lexer`、`compiler`、`voiles`、執行期標頭、Unicode 區間表和十進位、文字執行期原始碼。搬移種子時請保留整個輸出目錄。建置時，兩代編譯器各自重建 `bootstrap/stage0/text_tables.voil`，核對產碼、執行檔和由 `src/grapheme_data.rs` 轉出的 Unicode 區間表。此步驟只讀取資料，無須安裝 Rust。重建編譯器時，`lexer` 產生精簡記號，`compiler` 以 `--tokens` 讀入記號並從原始檔取出詞值。此路徑限自舉使用的單檔子集，允許 `import host`，支援 # 行註解及三引號多行註解，不支援跨檔匯入。記號檔只含分類與位元組位置，需與對應來源一起使用。
 

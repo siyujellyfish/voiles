@@ -204,6 +204,7 @@ static void transfer_text(size_t id) {
 
 static int imported_text_filter(size_t index,void *context) {
     size_t *slot=context;
+    if(!alias_exports(index,&shared_text)) return 0;
     *slot=first_name_prefix(&shared_text,imported_symbols.items[index],imported_text_count);
     return *slot!=SIZE_MAX;
 }
