@@ -13,14 +13,13 @@ static void emit_arithmetic_site(const char *position) {
     fprintf(out,":%zu:%zu\";\n",site.line,site.column);
 }
 
-static int emit_minimum(unsigned depth) {
+static int take_minimum(void) {
 #ifdef VOILES_SEED_DIGITS
     if(public_integer_input()) {
         space();
         const char *saved=cursor;
         if(digit(*cursor) && public_integer_magnitude((uint64_t)INT64_MAX+1)==(uint64_t)INT64_MAX+1) {
             if(at("**")) error("冪次底數超出整數上限");
-            fprintf(out,"int64_t operand_%u = INT64_MIN;\n",depth);
             return 1;
         }
         cursor=saved;
@@ -28,7 +27,6 @@ static int emit_minimum(unsigned depth) {
 #endif
     if(take("9223372036854775808")) {
         if(at("**")) error("冪次底數超出整數上限");
-        fprintf(out,"int64_t operand_%u = INT64_MIN;\n",depth);
         return 1;
     }
     return 0;
@@ -39,7 +37,9 @@ static void native_factor(unsigned depth) {
     if(depth>=128) error("整數運算巢狀過深");
     space(); const char *position=cursor;
     if(take("-")) {
-        if(!emit_minimum(depth)) {
+        if(take_minimum()) {
+            fprintf(out,"int64_t operand_%u = INT64_MIN;\n",depth);
+        } else {
             native_factor(depth+1);
             emit_arithmetic_site(position);
             fprintf(out,"int64_t operand_%u = seed_sub(0,operand_%u);\n",depth,depth+1);
@@ -127,27 +127,22 @@ static int64_t operator_host(void *context,const char *op,const char *arg) {
         return 0;
     }
     if(!strcmp(op,"factor_action")) {
-        if(!strcmp(arg,"minimum")) return emit_minimum(depth);
-        if(!strcmp(arg,"nested")) native_factor(depth+1);
-        else if(!strcmp(arg,"negate")) {
-            emit_arithmetic_site(frame->position);
-            fprintf(out,"int64_t operand_%u = seed_sub(0,operand_%u);\n",depth,depth+1);
-        } else if(!strcmp(arg,"sum")) native_sum(depth+1);
-        else if(!strcmp(arg,"close_group")) {
-            expect(")");
-            fprintf(out,"int64_t operand_%u = operand_%u;\n",depth,depth+1);
-        } else if(!strcmp(arg,"atom")) {
-            fprintf(out,"int64_t operand_%u = ",depth);
-            atom();
-            fputs(";\n",out);
-        } else abort();
+        if(!strcmp(arg,"minimum")) return take_minimum();
+        if(!strcmp(arg,"sum")) native_sum(depth+1);
+        else if(!strcmp(arg,"close_group")) expect(")");
+        else if(!strcmp(arg,"site")) emit_arithmetic_site(frame->position);
+        else if(!strcmp(arg,"slot")) fprintf(out,"%u",depth);
+        else if(!strcmp(arg,"next_slot")) fprintf(out,"%u",depth+1);
+        else if(!strcmp(arg,"local") && frame->local) fputs(frame->local,out);
+        else if(!strcmp(arg,"operation") && frame->operation) fputs(frame->operation,out);
+        else abort();
         return 0;
     }
     if(!strcmp(op,"operator_operand")) {
-        /* 具名暫存的右項自 operand_0 起算，巢狀運算保留左項的槽位。 */
-        unsigned slot=depth+(frame->operation && !frame->local);
-        if(!strcmp(arg,"factor")) native_factor(slot);
-        else if(!strcmp(arg,"product")) native_product(slot);
+        if(!strcmp(arg,"factor")) native_factor(depth);
+        else if(!strcmp(arg,"next_factor")) native_factor(depth+1);
+        else if(!strcmp(arg,"product")) native_product(depth);
+        else if(!strcmp(arg,"next_product")) native_product(depth+1);
         else if(!strcmp(arg,"condition")) condition_operand();
         else if(!strcmp(arg,"atom")) atom();
         else abort();
@@ -156,17 +151,9 @@ static int64_t operator_host(void *context,const char *op,const char *arg) {
     if(!strcmp(op,"operator_open")) {
         if(frame->operation) abort();
         frame->operation=arg;
-        fputs("{\n",out);
         return 1;
     }
     if(strcmp(op,"operator_close") || !frame->operation) abort();
-    emit_arithmetic_site(frame->position);
-    if(frame->local) {
-        fprintf(out,"%s = seed_%s(%s,operand_0); }\n",frame->local,frame->operation,frame->local);
-    } else {
-        fprintf(out,"operand_%u = seed_%s(operand_%u,operand_%u); }\n",
-                depth,frame->operation,depth,depth+1);
-    }
     frame->operation=NULL;
     return 0;
 }

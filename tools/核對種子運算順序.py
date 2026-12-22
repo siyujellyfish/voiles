@@ -111,6 +111,51 @@ with tempfile.TemporaryDirectory() as directory:
             if actual != (0, '42\n', ''):
                 raise AssertionError((body, actual))
 
+    # 一般入口指向實際失敗的運算子，公開入口沿用語句起點。
+    # 同一個失敗若在 try 內，必須能交給 EvaluationError。
+    overflow = '自舉編譯整數溢位'
+    division = '自舉編譯整數除法錯誤'
+    faults = (
+        ('9223372036854775807 + 1', '+', overflow),
+        ('0 - (0 - -9223372036854775808)', '- -', overflow),
+        ('3037000500 * 3037000500', '*', overflow),
+        ('1 + (6 / 0)', '/', division),
+        ('1 + (6 // 0)', '//', division),
+        ('1 + (6 % 0)', '%', division),
+        ('(-9223372036854775808) / -1', '/', division),
+        ('(-9223372036854775808) // -1', '//', division),
+        ('2 ** 63', '**', overflow),
+        ('2 ** (-1)', '**', '整數指數不可為負數'),
+        ('-(-9223372036854775808)', '-(', overflow),
+    )
+    for public in (False, True):
+        env = dict(os.environ)
+        env.pop('VOILES_PUBLIC_CLI', None)
+        if public:
+            env['VOILES_PUBLIC_CLI'] = '1'
+        for expression, operator, reason in faults:
+            body = 'return ' + expression
+            check_body(body, public=public, execute=False)
+            expected = (f'{path}:2:1: 執行期錯誤：運算失敗\n' if public else
+                        f'{path.name}:2:{body.index(operator)+1}: {reason}\n')
+            actual = subprocess.run([rebuilt, 'run', path], env=env, capture_output=True,
+                                    encoding='utf-8', timeout=20)
+            if (actual.returncode, actual.stdout, actual.stderr) != (1, '', expected):
+                raise AssertionError((body, public, expected, actual))
+            check_body('try{' + body + '}except EvaluationError{return 42}', public=public)
+        for expression in (
+            '(-7)/3+44', '7/(-3)+44', '(-7)//3+45', '7//(-3)+45',
+            '(-7)%3+40', '7%(-3)+44', '(-9223372036854775808) % -1 + 42',
+            '2**3**2-470', '-2**2+46', '(-2)**2+38', '0**0+41',
+        ):
+            check_body('return ' + expression, public=public)
+
+    # 具名尾項、巢狀加減及乘除的續讀須保留各自的暫存位置。
+    for count in (2047, 2048, 2049, 4097):
+        for expression in ('42' + '+0' * count, '(42' + '-0' * count + ')', '42' + '*1' * count):
+            check_body('return ' + expression, execute=False)
+            check_body('return ' + expression + '+', valid=False, execute=False)
+
     def check_condition(expr, **options):
         check_body('if(' + expr + '){return 42}else{return 0}', **options)
 
