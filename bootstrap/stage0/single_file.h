@@ -13,7 +13,7 @@ typedef struct {
     size_t depth;
     const char *start, *conflict, *collision, *bad_main;
     size_t target;
-    int immutable, initialized;
+    int immutable;
     Span name;
     int type, duplicate_function, resume;
 } SingleFile;
@@ -25,21 +25,14 @@ static void single_add(SingleTable *table,Span name,int type,int immutable) {
     append(&table->names,name);
 }
 
-/* 只合併可達出口的外層宣告。區塊結束後還原入口，再讀下一個條件。 */
-static void single_leave(SingleSymbols *s,SingleScope *scope,SingleScope *parent) {
-    if(parent->last==S_ARM || parent->last==S_ELSE) {
-        if(!s->exited) {
-            Names remaining={0};
-            LocalQuery q={.kind=LEAVE_SCOPE,.input=&scope->entry,.lookup=&s->pending,.output=&remaining};
-            if(local_rule(q)) abort();
-            join_pending(&parent->joined,&remaining,0,0);
-            parent->has_exit=1;
-            free(remaining.items);
-        }
-    }
-    free(s->pending.items);
-    s->pending=scope->entry;
-    s->exited=scope->exited;
+/* 只投影回入口已有的宣告。外層值表及每一臂的入口另在 pop 還原。 */
+static void single_collect(SingleSymbols *s,SingleScope *scope,SingleScope *parent) {
+    Names remaining={0};
+    LocalQuery q={.kind=LEAVE_SCOPE,.input=&scope->entry,.lookup=&s->pending,.output=&remaining};
+    if(local_rule(q)) abort();
+    join_pending(&parent->joined,&remaining,0,0);
+    parent->has_exit=1;
+    free(remaining.items);
 }
 
 static void single_file_error(SingleFile *f,const char *key) {
@@ -121,11 +114,14 @@ static int64_t single_file_host(void *context,const char *op,const char *key) {
         if(!strcmp(key,"no_items")) return !s->functions.names.count && !s->values.names.count;
         if(!strcmp(key,"conflict")) return f->conflict!=NULL;
         if(!strcmp(key,"collision")) return f->collision!=NULL;
+        if(!strcmp(key,"known_function")) return contains(&s->functions.names,f->name);
+        if(!strcmp(key,"known_value")) return contains(&s->values.names,f->name);
         if(!strcmp(key,"main")) return contains(&s->functions.names,(Span){"main",4});
         if(!strcmp(key,"top")) return !f->depth;
         if(!strcmp(key,"function_body")) return f->depth==1;
         if(!strcmp(key,"arm")) return scope->last==S_ARM;
         if(!strcmp(key,"otherwise")) return scope->last==S_ELSE;
+        if(!strcmp(key,"has_exit")) return scope->has_exit;
         if(!strcmp(key,"failed")) return s->failure!=NULL;
         if(!strcmp(key,"main_int")) return !f->bad_main;
         if(!strcmp(key,"entry")) return is(f->name,"main");
@@ -173,12 +169,19 @@ static int64_t single_file_host(void *context,const char *op,const char *key) {
             s->pending=(Names){0};
             if(local_rule((LocalQuery){.kind=COPY_PENDING,.input=&child->entry,.output=&s->pending})) abort();
         }
+    } else if(!strcmp(key,"collect")) {
+        if(f->depth<2 || s->phase!=SINGLE_FLOW) abort();
+        single_collect(s,scope,&f->scopes[f->depth-1]);
     } else if(!strcmp(key,"pop")) {
         if(!f->depth || *cursor!='}') abort();
         ++cursor;
         s->values.names.count=scope->base;
         --f->depth;
-        if(s->phase==SINGLE_FLOW) single_leave(s,scope,&f->scopes[f->depth]);
+        if(s->phase==SINGLE_FLOW) {
+            free(s->pending.items);
+            s->pending=scope->entry;
+            s->exited=scope->exited;
+        }
     } else if(!strcmp(key,"int")) f->type=1;
     else if(!strcmp(key,"bool")) f->type=2;
     else if(!strcmp(key,"statement")) scope->last=S_STATEMENT;
@@ -187,49 +190,37 @@ static int64_t single_file_host(void *context,const char *op,const char *key) {
         if(s->phase==SINGLE_FLOW) s->exited=1;
     }
     else if(!strcmp(key,"otherwise")) scope->last=S_ELSE;
+    else if(!strcmp(key,"exit")) s->exited=1;
     else if(!strcmp(key,"join") || !strcmp(key,"fallthrough")) {
-        if(s->phase==SINGLE_FLOW) {
-            if(!strcmp(key,"join")) {
-                free(s->pending.items);
-                s->pending=scope->joined;
-                s->exited=!scope->has_exit;
-            } else free(scope->joined.items);
-            scope->joined=(Names){0};
-            scope->has_exit=0;
-        }
+        if(!strcmp(key,"join")) {
+            free(s->pending.items);
+            s->pending=scope->joined;
+        } else free(scope->joined.items);
+        scope->joined=(Names){0};
+        scope->has_exit=0;
         scope->last=S_STATEMENT;
     }
     else if(!strcmp(key,"constant")) f->immutable=1;
     else if(!strcmp(key,"bad_main")) f->bad_main=f->start;
-    else if(!strcmp(key,"bound")) {
-        if(s->phase==SINGLE_FLOW && !f->initialized && !s->exited) append(&s->pending,f->name);
-        f->immutable=f->initialized=0;
-    }
+    else if(!strcmp(key,"pending")) append(&s->pending,f->name);
+    else if(!strcmp(key,"bound")) f->immutable=0;
     else if(!strcmp(key,"write_error"))
-        single_flow_error(s,f->start,"靜態錯誤: const 宣告不可再次賦值");
+        single_defer(s,f->start,"靜態錯誤: const 宣告不可再次賦值");
     else if(!strcmp(key,"assigned")) {
         size_t i=declaration_index(&s->pending,s->values.names.items[f->target]);
         if(i!=SIZE_MAX) s->pending.items[i]=s->pending.items[--s->pending.count];
     }
     else if(!strcmp(key,"arm")) scope->last=S_ARM;
+    else if(!strcmp(key,"duplicate_function") || !strcmp(key,"duplicate_value")) {
+        f->conflict=f->start;
+        f->duplicate_function=!strcmp(key,"duplicate_function");
+    } else if(!strcmp(key,"collision")) f->collision=f->name.p+f->name.n;
+    else if(!strcmp(key,"result")) s->result=f->type;
     else if(!strcmp(key,"declare") || !strcmp(key,"function")) {
-        int fn=!strcmp(key,"function");
-        SingleTable *table=fn ? &s->functions : &s->values;
-        if(fn) s->result=f->type;
-        if(!f->depth && s->phase==SINGLE_SYNTAX) {
-            if(!f->conflict && contains(&table->names,f->name)) {
-                f->conflict=f->start;
-                f->duplicate_function=fn;
-            }
-            /* 跨類別重名不屬於 P01 正向規格，沿用原種子拒絕位置。 */
-            const Names *other=fn ? &s->values.names : &s->functions.names;
-            if(!f->collision && contains(other,f->name)) f->collision=f->name.p+f->name.n;
-        }
-        if(fn ? s->phase==SINGLE_SYNTAX : (!f->depth || s->phase!=SINGLE_SYNTAX))
-            single_add(table,f->name,f->type,f->immutable);
+        SingleTable *table=!strcmp(key,"function") ? &s->functions : &s->values;
+        single_add(table,f->name,f->type,f->immutable);
     } else {
         if(!strcmp(key,"initial")) {
-            f->initialized=1;
             if(!f->depth) s->global=f->name.p;
         } else if(strcmp(key,"condition") && strcmp(key,"return") &&
                   strcmp(key,"return_form") && strcmp(key,"assign")) abort();

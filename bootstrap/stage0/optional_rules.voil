@@ -23,12 +23,18 @@ fn candidates()->int{
     return mask
 }
 
-# -1 留給容器型別，0 表示已辨認 Optional 但簽章不支援該組合。
+# 一般簽章只接受已核准的候選組合。已讀到 Optional 時不再嘗試容器。
+# 正值是候選遮罩，-1 是固定容器，-2 是結構清單，0 表示整次預讀失敗。
 fn signature()->int{
-    if(host.optional_take("Optional") == 0){return -1}
-    const mask:int = candidates()
-    if(mask == 8 or (mask >= 1 and mask <= 4)){return mask}
-    return 0
+    if(host.optional_take("Optional") != 0){
+        const mask:int = candidates()
+        if(mask == 8 or (mask >= 1 and mask <= 4)){return mask}
+        return 0
+    }
+    const kind:int = host.optional_fact("collection")
+    if(kind == 0){return 0}
+    if(kind >= host.optional_fact("record_base")){return -2}
+    return -1
 }
 
 # 此處處理已驗證的宣告。區域候選與簽章可接受的組合分開判斷。
@@ -43,6 +49,7 @@ fn register()->int{
 }
 
 fn local_mask()->int{
+    if(host.optional_fact("visible") == 0){return 0}
     if(host.optional_fact("declared") == 0){return 0}
     var mask:int = host.optional_fact("int")
     if(host.optional_fact("bool") != 0){mask = mask + 2}

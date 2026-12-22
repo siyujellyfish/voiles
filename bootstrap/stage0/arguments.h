@@ -35,16 +35,40 @@ static int optional_signature_mask(Span t) {
     return 0;
 #endif
 }
+#ifdef VOILES_OPTIONAL_RULES
+static int64_t signature_probe_host(void *context,const char *op,const char *key) {
+    if(!strcmp(op,"optional_take")) return take(key);
+    if(strcmp(op,"optional_fact")) abort();
+    if(!strcmp(key,"scan")) return OPTIONAL_SIGNATURE;
+    if(!strcmp(key,"collection")) {
+        int *kind=context;
+        *kind=scan_collection_type();
+        return *kind;
+    }
+    if(!strcmp(key,"record_base")) return RECORD_LIST_BASE;
+    abort();
+}
+#endif
+
 static Span scan_signature_type(void) {
     const char *saved=cursor;
 #ifdef VOILES_OPTIONAL_RULES
-    int mask=optional_rule((OptionalQuery){.scan=OPTIONAL_SIGNATURE});
-    if(mask>0) {
-        if(mask>8 || !optional_types[mask]) abort();
-        return (Span){optional_types[mask],strlen(optional_types[mask])};
+    int kind=0;
+    SeedMachine machine={.context=&kind,.host=signature_probe_host};
+    int64_t result=voiles_optional_rules_entry(&machine);
+    if(result>0) {
+        if(result>8 || !optional_types[result]) abort();
+        return (Span){optional_types[result],strlen(optional_types[result])};
     }
-    if(!mask) { cursor=saved; return (Span){0}; }
-    if(mask!=-1) abort();
+    if(result==-1) {
+        if(kind<=0 || kind>=RECORD_LIST_BASE) abort();
+        return (Span){collection_types[kind],strlen(collection_types[kind])};
+    }
+    if(result==-2) {
+        if(kind<RECORD_LIST_BASE || (size_t)(kind-RECORD_LIST_BASE)>=record_count) abort();
+        return records[kind-RECORD_LIST_BASE].name;
+    }
+    if(result) abort();
 #else
     if(take("Optional")) {
         int mask=scan_optional_candidates();
@@ -53,10 +77,10 @@ static Span scan_signature_type(void) {
         cursor=saved;
         return (Span){0};
     }
-#endif
     int k=scan_collection_type();
     if(k>=RECORD_LIST_BASE) return records[k-RECORD_LIST_BASE].name;
     if(k) return (Span){collection_types[k],strlen(collection_types[k])};
+#endif
     /* Optional 探測可能已略過空白或註解，兩條路徑失敗都須完整退回。 */
     cursor=saved;
     return (Span){0};
@@ -77,15 +101,22 @@ static void store_signature(SeedSignature sig) {
 }
 
 #ifdef VOILES_HEADER_SCAN
-#include "seed_runtime.h"
+#include "event_unit.h"
 extern int64_t voiles_header_scan_entry(SeedMachine *);
 typedef struct {
     SeedSignature sig;
     Span parameter, type;
     const char *saved;
 } HeaderScan;
+typedef struct {
+    HeaderScan *frame;
+    EventBudget budget;
+    int parameters,started;
+} HeaderPass;
+static int64_t run_header_scan(HeaderScan *frame,int parameters);
 static int64_t header_scan_host(void *context,const char *op,const char *key) {
-    HeaderScan *f=context;
+    HeaderPass *pass=context;
+    HeaderScan *f=pass->frame;
     SeedSignature *sig=&f->sig;
     if(!strcmp(op,"at")) return at(key);
     if(!strcmp(op,"scan_take")) return take(key);
@@ -96,6 +127,17 @@ static int64_t header_scan_host(void *context,const char *op,const char *key) {
         return f->type.n!=0;
     }
     if(strcmp(op,"scan_step")) abort();
+    if(!strcmp(key,"parameters")) return pass->parameters;
+    if(!strcmp(key,"more")) return take_event(&pass->budget);
+    if(!strcmp(key,"first")) {
+        int first=!pass->started;
+        pass->started=1;
+        return first;
+    }
+    if(!strcmp(key,"read_parameters")) {
+        if(pass->parameters) abort();
+        return run_header_scan(f,1);
+    }
     if(!strcmp(key,"rust")) return rust;
     if(!strcmp(key,"end")) { space(); return !*cursor; }
     if(!strcmp(key,"block")) { skip_block(); return 0; }
@@ -134,15 +176,19 @@ static int64_t header_scan_host(void *context,const char *op,const char *key) {
     if(!strcmp(key,"first_list")) return sig->types.count && is(sig->types.items[0],"list[int]");
     abort();
 }
+static int64_t run_header_scan(HeaderScan *frame,int parameters) {
+    HeaderPass pass={.frame=frame,.parameters=parameters};
+    SeedMachine machine={.context=&pass,.host=header_scan_host};
+    return run_event_unit(voiles_header_scan_entry,machine,&pass.budget);
+}
 static void scan_scalar_signatures(void) {
     source_function_names.count=0;
     const char *saved=cursor;
     HeaderScan frame={0};
-    SeedMachine machine={.context=&frame,.host=header_scan_host};
-    switch(voiles_header_scan_entry(&machine)) {
+    switch(run_header_scan(&frame,0)) {
         case 0: cursor=saved; return;
         case -1: error("重複形參"); break;
-        case -2: error("重複函式"); break;
+        case -4: error("重複函式"); break;
         default: abort();
     }
 }

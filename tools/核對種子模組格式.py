@@ -44,6 +44,25 @@ with tempfile.TemporaryDirectory() as directory:
     for names, contents, error in modules:
         path.with_name('lib.voil').write_text(contents + '\n', encoding='utf-8')
         compare(path, 'import ' + names + '\nfn main()->int{return g()}\n', not error, error)
+    # 首筆匯入在外層讀取，後續別名、兩種共享宣告及結構各有自己的分段游標。
+    lib = path.with_name('lib.voil')
+    prefix = ''.join(f'import f from lib as a{i}\r\n' for i in range(2049))
+    integers = ''.join(f'share n{i}:int={i}\n' for i in range(2049))
+    strings = ''.join(f'share s{i}:str="字"\n' for i in range(2049))
+    records = ''.join(f'struct Box{i}{{var n:int}}\n' for i in range(2049))
+    entry = 'fn main()->int{return g()}\n'
+    lib.write_text(integers + strings + records + library, encoding='utf-8')
+    compare(path, prefix + 'import f from lib as g\r\n' + entry, True)
+    compare(path, prefix + 'import f from lib as a0\r\n' + entry, False, alias_error)
+    compare(path, prefix + 'import missing from lib as g\r\n' + entry, False, '未知模組成員')
+    for contents, reason in (
+        (integers + 'share n0:int=1\n', '重複共享整數'),
+        (strings + 'share s0:str="字"\n', '重複共享字串'),
+        (records + 'struct Box0{var n:int}\n', '重複結構'),
+    ):
+        lib.write_text(contents + library, encoding='utf-8')
+        compare(path, 'import f from lib as g\n' + entry, False, reason)
+
     for expr, valid in formats:
         compare(path, 'fn main()->int{\nconst x:float=2.125\nconst b:bool=true\n'
                 'const s:str="*"\nvar n:int=42\nconst out:str=f"{' + expr +

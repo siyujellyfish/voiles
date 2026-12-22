@@ -12,12 +12,30 @@ fn open_block()->int{
     return host.single_push("block")
 }
 
+# 頂層先記錄衝突，讀完整份語法後才報錯。跨類別重名沿用種子的拒絕位置。
+fn top_name(routine:int)->int{
+    if(host.single_read("syntax") == 0){return 0}
+    var status:int = 0
+    const known_fn:int = host.single_read("known_function")
+    const known_value:int = host.single_read("known_value")
+    if(host.single_read("conflict") == 0){
+        if(routine != 0 and known_fn != 0){status = host.single_push("duplicate_function")}
+        if(routine == 0 and known_value != 0){status = host.single_push("duplicate_value")}
+    }
+    if(host.single_read("collision") == 0){
+        if(routine != 0 and known_value != 0){status = status + host.single_push("collision")}
+        if(routine == 0 and known_fn != 0){status = status + host.single_push("collision")}
+    }
+    if(routine != 0){status = status + host.single_push("function")}
+    return status
+}
+
 fn function_header()->int{
     if(host.single_read("name") == 0){return host.single_error("name")}
     if(host.single_take("(") == 0){return host.single_error("parameters")}
     if(host.single_take(")") == 0){return host.single_error("nonempty")}
     if(host.single_take("->") == 0){return host.single_error("arrow")}
-    var status:int = scalar() + host.single_push("function")
+    var status:int = scalar() + host.single_push("result") + top_name(1)
     if(host.single_read("entry") != 0 and host.single_read("integer") == 0){
         status = status + host.single_push("bad_main")
     }
@@ -43,7 +61,12 @@ fn close_block()->int{
     if(host.single_read("function_body") != 0 and host.single_read("returned") == 0){
         return host.single_error("last_return")
     }
-    const status:int = host.single_push("pop")
+    # 只有可達的分支出口能限制後續讀取，函式本身不得污染全域入口。
+    var status:int = 0
+    if(host.single_read("function_body") == 0 and host.single_read("reachable") != 0){
+        status = host.single_push("collect")
+    }
+    status = status + host.single_push("pop")
     if(host.single_read("arm") != 0){
         if(host.single_take("else") != 0){
             if(host.single_take("if") != 0){return status + branch()}
@@ -52,7 +75,12 @@ fn close_block()->int{
         # 沒有 else，條件全部為假時仍保留入口的待初始化宣告。
         return status + host.single_push("fallthrough") + finish()
     }
-    if(host.single_read("otherwise") != 0){return status + host.single_push("join") + finish()}
+    if(host.single_read("otherwise") != 0){
+        if(host.single_read("reachable") != 0 and host.single_read("has_exit") == 0){
+            status = status + host.single_push("exit")
+        }
+        return status + host.single_push("join") + finish()
+    }
     return status + finish()
 }
 
@@ -65,21 +93,27 @@ fn declaration()->int{
     if(mutable == 0){status = status + host.single_push("constant")}
     # 全域依宣告起點可見。區域初值仍查外層的同名來源。
     if(host.single_read("top") != 0){
-        status = status + host.single_push("declare")
+        status = status + top_name(0) + host.single_push("declare")
     }else if(host.single_read("names") != 0 and host.single_read("duplicate") != 0){
         return host.single_error("duplicate")
     }
     if(host.single_take("=") != 0){
         status = status + host.single_push("initial")
     }else if(mutable == 0){return host.single_error("const")}
-    if(host.single_read("top") == 0){status = status + host.single_push("declare")}
+    else if(host.single_read("reachable") != 0){status = status + host.single_push("pending")}
+    if(host.single_read("top") == 0 and host.single_read("syntax") == 0){
+        status = status + host.single_push("declare")
+    }
     status = status + host.single_push("bound")
     return status + host.single_push("statement") + finish()
 }
 
 fn complete_assignment()->int{
     if(host.single_read("reachable") == 0){return 0}
-    if(host.single_read("constant") != 0){return host.single_push("write_error")}
+    if(host.single_read("constant") != 0){
+        if(host.single_read("failed") != 0){return 0}
+        return host.single_push("write_error")
+    }
     return host.single_push("assigned")
 }
 

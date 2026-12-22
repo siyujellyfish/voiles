@@ -408,6 +408,110 @@ static void expect_signature_probe(const char *input,const char *expected) {
     source=cursor="";
 }
 
+/* 三張表各自續讀。錯誤同時存在時，維持成員、一般呼叫、布林呼叫的優先序。 */
+static void check_module_ranges(void) {
+    assert(!functions.count && !imported_symbols.count && !calls.count && !seed_bool_calls.count);
+    Span valid=entries[0], missing=entries[1], empty={0};
+    append(&functions,valid);
+    for(size_t i=0;i<LARGE;i++) {
+        append(&imported_symbols,valid);
+        append(&calls,valid);
+        append(&seed_bool_calls,valid);
+    }
+    assert(!module_rule(empty,empty));
+    const size_t offsets[]={0,2047,2048,2049,4096,LARGE-1};
+    for(size_t i=0;i<sizeof offsets/sizeof *offsets;i++) {
+        size_t at=offsets[i];
+        imported_symbols.items[at]=calls.items[at]=seed_bool_calls.items[at]=missing;
+        assert(module_rule(empty,empty)==4);
+        imported_symbols.items[at]=valid;
+        assert(module_rule(empty,empty)==5);
+        calls.items[at]=valid;
+        assert(module_rule(empty,empty)==6);
+        seed_bool_calls.items[at]=valid;
+    }
+    assert(!module_rule(empty,empty));
+    release_names(&functions);
+    release_names(&imported_symbols);
+    release_names(&calls);
+    release_names(&seed_bool_calls);
+    puts("具名匯入及兩類呼叫獨立續讀與首錯順序通過");
+}
+
+static void release_one_signature(void) {
+    assert(signature_count==1);
+    release_names(&signatures[0].names);
+    release_names(&signatures[0].types);
+    free(signatures);
+    signatures=NULL;
+    signature_count=0;
+    release_names(&source_function_names);
+}
+
+/* 直接掃描簽章，避免把全程產碼與大表查重成本算進續讀測試。 */
+static void check_header_passes(void) {
+    assert(!tokens && !signature_count && !signatures && !source_function_names.count);
+    const char *saved_source=source,*saved_cursor=cursor;
+    const size_t counts[]={2047,2048,2049,4097};
+    for(size_t test=0;test<sizeof counts/sizeof *counts;test++) {
+        size_t count=counts[test];
+        size_t capacity=count*32+512;
+        char *input=malloc(capacity);
+        assert(input);
+        strcpy(input,"fn wide(");
+        size_t used=strlen(input);
+        for(size_t i=0;i<count;i++) {
+            int bytes=snprintf(input+used,capacity-used,"p%zu:int,",i);
+            assert(bytes>0 && (size_t)bytes<capacity-used);
+            used+=(size_t)bytes;
+        }
+        const char tail[]=" # keep\r\nvalue:Optional[bool,int])->list[Optional[str,int]]{return 1}\n";
+        assert(used+sizeof tail<capacity);
+        memcpy(input+used,tail,sizeof tail);
+        source=cursor=input;
+        scan_scalar_signatures();
+        assert(cursor==source && signature_count==1 && source_function_names.count==1);
+        SeedSignature *sig=signatures;
+        assert(is(sig->function,"wide") && sig->names.count==count+1 && sig->types.count==count+1);
+        assert(is(sig->names.items[0],"p0") && is(sig->names.items[count],"value"));
+        assert(is(sig->types.items[count-1],"int") && is(sig->types.items[count],"Optional[int,bool]"));
+        assert(is(sig->result,"list[Optional[int,str]]"));
+        release_one_signature();
+        /* 最後一個形參不合法時，丟棄整個未完成簽章，再找到下一個合法函式。 */
+        strcpy(input+used,"bad:Optional[int,str])->int{return 0}\nfn last(n:int)->int{return n}");
+        source=cursor=input;
+        scan_scalar_signatures();
+        assert(cursor==source && signature_count==1 && source_function_names.count==2);
+        assert(is(signatures[0].function,"last") && signatures[0].names.count==1);
+        release_one_signature();
+        free(input);
+    }
+
+    /* 無參數 int 保留在一般解析路徑，只登記名稱。整檔超過舊版單次機器預算。 */
+    const size_t count=65537,capacity=count*40+128;
+    char *input=malloc(capacity);
+    assert(input);
+    size_t used=0;
+    for(size_t i=0;i<count;i++) {
+        int bytes=snprintf(input+used,capacity-used,"fn h%zu()->int{return 0}\n",i);
+        assert(bytes>0 && (size_t)bytes<capacity-used);
+        used+=(size_t)bytes;
+    }
+    strcpy(input+used,"fn tail(n:dict{str,bool})->Optional[int]{return 0}");
+    source=cursor=input;
+    scan_scalar_signatures();
+    assert(cursor==source && source_function_names.count==count+1);
+    assert(is(source_function_names.items[0],"h0") && is(source_function_names.items[count-1],"h65536"));
+    assert(is(source_function_names.items[count],"tail") && signature_count==1);
+    assert(is(signatures[0].function,"tail") && is(signatures[0].types.items[0],"dict{str,bool}"));
+    assert(is(signatures[0].result,"Optional[int]"));
+    release_one_signature();
+    free(input);
+    source=saved_source;
+    cursor=saved_cursor;
+    puts("頂層與形參獨立續讀、失敗復原及複合簽章通過");
+}
+
 static void check_signature_probes(void) {
     char input[128];
     for(int mask=1;mask<=8;mask++) {
@@ -440,6 +544,32 @@ static void check_signature_probes(void) {
     expect_signature_probe("dict{str,Optional[bool,str]};","dict{str,Optional[bool,str]}");
     expect_signature_probe("list[Optional[str,bool,int]];","list[Optional[int,bool,str]]");
     expect_signature_probe("list[Optional[int,int]];",NULL);
+    /* 固定清單與字典的表格編號不能當成結構索引，失敗不得消耗任何前綴。 */
+    for(int kind=1;kind<RECORD_LIST_BASE;kind++) {
+        const char *type=collection_types[kind];
+        int n=snprintf(input,sizeof input,"\t # probe\r\n %s;",type);
+        assert(n>0 && (size_t)n<sizeof input);
+        expect_signature_probe(input,type);
+        while(n>1) {
+            input[n-2]=0;
+            expect_signature_probe(input,NULL);
+            --n;
+        }
+    }
+    SeedRecord types[]={{.name={"Point",5}},{.name={"Color",5}}};
+    records=types;
+    record_count=2;
+    qualified_module=(Span){"model",5};
+    expect_signature_probe(" list[Point];","Point");
+    expect_signature_probe("list[model.Color];","Color");
+    expect_signature_probe("list[model.Missing];",NULL);
+    reading_imported_entry=1;
+    expect_signature_probe("list[Color];",NULL);
+    expect_signature_probe("list[model.Point];","Point");
+    reading_imported_entry=0;
+    qualified_module=(Span){0};
+    records=NULL;
+    record_count=0;
     puts("Optional 簽章、候選順序與容器預讀分流通過");
 }
 
@@ -474,6 +604,28 @@ static void check_access_events(Span n,int actual,int target) {
     borrowed_nodes.count=node_changes.count=0;
 }
 #endif
+
+/* 內層可暫時遮住外層容器。離域後依宣告身分還原原先的種類。 */
+static void check_collection_shadow(void) {
+    assert(!locals.count && !collection_bindings.count && !collection_kinds);
+    char outer[]="same",inner[]="same",use[]="same";
+    Span a={outer,4},b={inner,4},ref={use,4};
+    assert(!collection_kind(ref));
+    append(&locals,a);
+    register_collection(a,STR_OPTIONAL_UNION_DICT);
+    assert(collection_kind(ref)==STR_OPTIONAL_UNION_DICT);
+    append(&locals,b);
+    assert(!collection_kind(ref));
+    register_collection(b,OPTIONAL_BOOL_LIST);
+    assert(collection_kind(ref)==OPTIONAL_BOOL_LIST);
+    --locals.count;
+    assert(collection_kind(ref)==STR_OPTIONAL_UNION_DICT);
+    release_names(&locals);
+    assert(!collection_kind(ref));
+    release_names(&collection_bindings);
+    free(collection_kinds);
+    collection_kinds=NULL;
+}
 
 /* 同名內層可暫時遮住外層 Optional。離開後不可合併兩次宣告的候選。 */
 static void check_optional_shadow(void) {
@@ -2664,6 +2816,9 @@ int main(int argc,char **argv) {
     check_fixed_names();
     check_collection_probes();
     check_signature_probes();
+    check_module_ranges();
+    check_header_passes();
+    check_collection_shadow();
     check_optional_shadow();
     check_optional_masks();
     check_collection_moves();

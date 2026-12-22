@@ -6,22 +6,33 @@ fn binding()->int{
 }
 
 fn main()->int{
-    var status:int = host.import_action("module")
-    if(host.import_take("from") != 0){
-        status = status + host.import_action("named")
-        status = status + binding()
-        while(host.import_take("import") != 0){
-            status = status + host.import_action("next")
-            status = status + binding()
+    var status:int = 0
+    if(host.import_fact("bindings") != 0){
+        while(host.at("import") != 0){
+            if(host.import_fact("more") == 0){return -2}
+            status = status + host.import_action("next") + binding()
         }
+        return status
+    }
+    if(host.import_fact("records") != 0){
+        while(host.at("struct") != 0){
+            if(host.import_fact("more") == 0){return -2}
+            status = status + host.import_action("record")
+        }
+        return status
+    }
+    status = host.import_action("module")
+    if(host.import_take("from") != 0){
+        status = status + host.import_action("named") + binding()
+        status = status + host.import_action("bindings")
     }
     status = status + host.import_action("open")
     if(host.at("import") != 0){return -1}
-    status = status + host.import_action("shared")
-    while(host.at("struct") != 0){
-        status = status + host.import_action("record")
-    }
-    status = status + host.import_action("functions")
+    status = status + host.import_action("shared") + host.import_action("records")
+    status = status + host.import_action("signatures") + host.import_action("parse")
+    status = status + host.import_action("validate")
+    if(host.import_fact("named") != 0){status = status + host.import_action("remember")}
+    status = status + host.import_action("restore")
     if(host.import_fact("named") != 0){return status}
     if(host.import_fact("lists") != 0){return host.import_action("entry")}
     return host.import_action("qualified")
