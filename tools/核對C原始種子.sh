@@ -604,6 +604,7 @@ env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror -I"$src" \
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子編譯流程.py" "$work/standalone-parser" "$work/seed/compiler" "$work/seed/lexer" "$work/reduced-driver"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子區域規則.py" "$work/standalone-parser" "$work/seed/compiler"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子持有權.py" "$work/standalone-parser" "$work/seed/compiler"
+env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子結構參數.py" "$work/standalone-parser" "$work/seed/compiler" "$work/seed/lexer"
 
 # 以真正的初代宿主及 voil 重建單元驗證跨分段邊界。
 "$work/seed/compiler" emit-c "$src/local_rules.voil" > "$work/pending_rules.c"

@@ -125,6 +125,22 @@ fn ordinary_result()->int{
     return status + host.expect("int")
 }
 
+# 資源結構由呼叫端顯式移交，接收端只清理登錄在本地槽位的那一份。
+fn record_parameter()->int{
+    var status:int = 0
+    if(host.function_fact("text_result") != 0){status = host.emit("static Text *v_")}
+    else{status = host.emit("static int64_t v_")}
+    status = status + host.function_step("symbol") + host.emit("(SeedMachine *s, unsigned depth, SeedRecord")
+    status = status + host.function_step("record_id")
+    if(host.function_fact("owns_text") == 0){
+        return status + host.emit(" local_0) {\nseed_enter(s, depth);\n")
+    }
+    status = status + host.emit(" argument_0) {\nseed_enter(s, depth);\n")
+    status = status + host.emit("__attribute__((cleanup(drop_") + host.function_step("record_id")
+    status = status + host.emit("))) SeedRecord") + host.function_step("record_id")
+    return status + host.emit(" local_0=argument_0;\n")
+}
+
 fn declaration()->int{
     var status:int = host.function_step("reset")
     if(host.function_fact("single") != 0 and host.at("fn") == 0){return -9}
@@ -154,7 +170,9 @@ fn declaration()->int{
         const route:int = first_parameter()
         if(route != 0){return route}
     }
-    return status + ordinary_result()
+    status = status + ordinary_result()
+    if(status != 0 or host.function_fact("record") == 0){return status}
+    return record_parameter() + 5
 }
 
 fn main()->int{

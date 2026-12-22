@@ -1,12 +1,14 @@
 /* 函式入口與已登錄簽章共用 function_headers.voil。每次宣告各有自己的游標與參數。 */
 typedef struct {
     Span n, parameter, type;
+    SeedRecord *record;
     const char *saved, *site;
     int asynchronous;
 } FunctionEntry;
 
 static int64_t function_entry_host(void *context,const char *op,const char *key) {
     FunctionEntry *e=context;
+    if(!strcmp(op,"emit")) { fputs(key,out); return 0; }
     if(!strcmp(op,"at")) return at(key);
     if(!strcmp(op,"scan_take")) return take(key);
     if(!strcmp(op,"expect")) { expect(key); return 0; }
@@ -27,7 +29,9 @@ static int64_t function_entry_host(void *context,const char *op,const char *key)
         }
         if(!strcmp(key,"shared")) return shared_text.count!=0;
         if(!strcmp(key,"main")) return is(e->n,"main");
-        if(!strcmp(key,"record")) return record_type(e->type)!=NULL;
+        if(!strcmp(key,"record")) return e->record!=NULL;
+        if(!strcmp(key,"owns_text")) return e->record->owns_text;
+        if(!strcmp(key,"text_result")) return text_result;
         if(!strcmp(key,"factory")) return record_type(peek_word())!=NULL;
         if(!strcmp(key,"parameter")) return e->parameter.n!=0;
         abort();
@@ -62,7 +66,11 @@ static int64_t function_entry_host(void *context,const char *op,const char *key)
         uses_text=1;
         e->type=(Span){"str",3};
         append(&text_locals,e->parameter);
-    } else if(!strcmp(key,"type")) e->type=name();
+    } else if(!strcmp(key,"type")) {
+        e->record=visible_record(name());
+        if(e->record) e->type=e->record->name;
+    } else if(!strcmp(key,"symbol")) write_span(e->n);
+    else if(!strcmp(key,"record_id")) fprintf(out,"%zu",(size_t)(e->record-records));
     else if(!strcmp(key,"record")) {
         append(&record_bindings,e->parameter);
         append(&binding_types,e->type);
@@ -92,6 +100,7 @@ static int read_function_entry(FunctionEntry *e) {
     SeedMachine machine={.context=e,.host=function_entry_host};
     switch(voiles_function_headers_entry(&machine)) {
         case 0: return 0;
+        case 5: return 1; /* 結構形參的宣告與清理由 voil 產生。 */
         case 1: decimal_signature(e->n,e->parameter); return 1;
         case 2: list_signature(e->n,e->parameter); return 1;
         case 3: multi_signature(e->n,e->parameter,e->type); return 1;
