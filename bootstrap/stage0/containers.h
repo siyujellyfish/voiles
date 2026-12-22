@@ -980,8 +980,6 @@ static int selection_binding(SelectionFrame *f,const char *key) {
     }
     if(!strcmp(key,"boolean")) {
         append(&bool_consts,alias);
-        fputs("int64_t b_",out); write_span(alias);
-        fputs("=scalar(selected,SEED_SITE);\n",out);
     } else if(!strcmp(key,"borrow")) {
         append(&locals,alias);
         append(&borrowed_nodes,alias);
@@ -995,23 +993,12 @@ static int selection_binding(SelectionFrame *f,const char *key) {
         fprintf(out,"local_%zu.f%zu=selected->items[%zu].value->number;\n",f->base,i,i);
     } else if(!strcmp(key,"optional")) register_optional(alias,element_mask(f->kind));
     else if(!strcmp(key,"list")) register_collection(alias,1);
-    else if(!strcmp(key,"node")) fprintf(out,"Node *local_%zu=selected;\n",f->base);
-    else if(!strcmp(key,"integer")) fprintf(out,"int64_t local_%zu=scalar(selected,SEED_SITE);\n",f->base);
     else abort();
     return 0;
 }
 
 static int selection_action(SelectionFrame *f,const char *key) {
-    int kind=f->kind;
-    if(!strcmp(key,"dictionary")) return dict_kind(kind);
-    if(!strcmp(key,"key")) {
-        collection_key(kind);
-        fprintf(out,"AUTO_NODE selected=SEED_CHECK(select_key(local_%zu,%s,%s,SEED_SITE));\n",f->id,
-                text_key_kind(kind)?"0":"key",text_key_kind(kind)?"key":"NULL");
-    } else if(!strcmp(key,"index")) {
-        native_sum(0);
-        fprintf(out,"AUTO_NODE selected=SEED_CHECK(select_index(local_%zu,operand_0,SEED_SITE));\n",f->id);
-    } else if(!strcmp(key,"alias")) {
+    if(!strcmp(key,"alias")) {
         expect("]"); expect("as");
         f->alias=name();
         return local_allowed(DECLARE_UNIQUE,f->alias);
@@ -1029,8 +1016,18 @@ static int selection_action(SelectionFrame *f,const char *key) {
 #include "seed_runtime.h"
 extern int64_t voiles_selection_entry(SeedMachine *);
 static int64_t selection_host(void *context,const char *op,const char *key) {
+    SelectionFrame *f=context;
+    if(!strcmp(op,"emit")) { fputs(key,out); return 0; }
     if(strcmp(op,"selection_action")) abort();
-    return selection_action(context,key);
+    if(!strcmp(key,"dictionary")) return dict_kind(f->kind);
+    if(!strcmp(key,"text_key")) return text_key_kind(f->kind);
+    if(!strcmp(key,"key")) collection_key(f->kind);
+    else if(!strcmp(key,"index")) native_sum(0);
+    else if(!strcmp(key,"slot")) fprintf(out,"%zu",f->id);
+    else if(!strcmp(key,"base")) fprintf(out,"%zu",f->base);
+    else if(!strcmp(key,"name")) write_span(f->alias);
+    else return selection_action(f,key);
+    return 0;
 }
 static int parse_selection(SelectionFrame *f) {
     SeedMachine machine={.context=f,.host=selection_host};
@@ -1038,20 +1035,32 @@ static int parse_selection(SelectionFrame *f) {
 }
 #else
 static int parse_selection(SelectionFrame *f) {
-    selection_action(f,dict_kind(f->kind)?"key":"index");
+    if(dict_kind(f->kind)) {
+        collection_key(f->kind);
+        int text=text_key_kind(f->kind);
+        fprintf(out,"AUTO_NODE selected=SEED_CHECK(select_key(local_%zu,%s,%s,SEED_SITE));\n",f->id,
+                text?"0":"key",text?"key":"NULL");
+    } else {
+        native_sum(0);
+        fprintf(out,"AUTO_NODE selected=SEED_CHECK(select_index(local_%zu,operand_0,SEED_SITE));\n",f->id);
+    }
     if(!selection_action(f,"alias")) return -1;
     int selected=selection_binding(f,"select");
-    if(selected==SELECT_BOOL) selection_binding(f,"boolean");
-    else {
+    if(selected==SELECT_BOOL) {
+        selection_binding(f,"boolean");
+        fputs("int64_t b_",out); write_span(f->alias);
+        fputs("=scalar(selected,SEED_SITE);\n",out);
+    } else {
         selection_binding(f,"borrow");
         if(selected==SELECT_RECORD) {
             selection_binding(f,"record");
             while(selection_binding(f,"more")) selection_binding(f,"field");
         } else if(selected==SELECT_OPTIONAL || selected==SELECT_LIST) {
             selection_binding(f,selected==SELECT_OPTIONAL?"optional":"list");
-            selection_binding(f,"node");
-        } else if(selected==SELECT_INT) selection_binding(f,"integer");
-        else abort();
+            fprintf(out,"Node *local_%zu=selected;\n",f->base);
+        } else if(selected==SELECT_INT) {
+            fprintf(out,"int64_t local_%zu=scalar(selected,SEED_SITE);\n",f->base);
+        } else abort();
     }
     int terminal=selection_action(f,"body");
     selection_action(f,"leave");

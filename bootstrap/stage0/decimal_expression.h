@@ -41,6 +41,7 @@ static int real_fact(RealFrame *f,const char *key) {
     if(!strcmp(key,"atom")) return f->mode==REAL_ATOM;
     if(!strcmp(key,"product")) return f->mode==REAL_PRODUCT;
     if(!strcmp(key,"rust")) return rust;
+    if(!strcmp(key,"host")) return host_imported;
     if(!strcmp(key,"depth")) return (int)decimal_depth;
     if(!strcmp(key,"digit")) return digit(*cursor);
     if(!strcmp(key,"fraction")) return probe_fraction();

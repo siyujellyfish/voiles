@@ -7,7 +7,7 @@ trap 'rm -rf -- "$work"' EXIT
 # 只交付建置所需原始碼，將受比對的舊種子留在測試端。
 mkdir -p "$work/source/tools" "$work/source/bootstrap" "$work/bin"
 mkdir -p "$work/source/src/struct_stage"
-cp "$root/src/grapheme_data.rs" "$work/source/src/"
+cp "$root/src/grapheme_data.rs" "$root/src/Unicode-License.txt" "$work/source/src/"
 cp "$root/src/struct_stage/native_os.c" "$root/src/struct_stage/native_collection.c" "$root/src/struct_stage/native_scalar.c" "$root/src/struct_stage/native_decimal.c" "$root/src/struct_stage/native_text.c" "$work/source/src/struct_stage/"
 cp "$root/VERSION" "$work/source/"
 cp -R "$root/bootstrap/lexer" "$root/bootstrap/stage0" "$work/source/bootstrap/"
@@ -587,6 +587,7 @@ python=$(command -v python3)
 # 種子宿主來源盤點在測試端執行，不將 Python 加入原生自舉建置依賴。
 PYTHONUTF8=1 "$python" "$root/tools/盤點種子宿主.py" --root "$root" --check-boundaries
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子字素表.py" "$work/seed/compiler"
+env -i PATH="$work/bin" PYTHONUTF8=1 VOILES_PUBLIC_CLI=1 "$python" "$root/tools/核對原生字素.py" "$work/seed/compiler"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子記號輸出.py" "$work/seed/lexer" "$work/lexer-build" "$work/lexer-pack"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子延後簽章.py" "$work/standalone-parser" "$work/seed/compiler" "$work/seed/lexer"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子原生輸出.py" "$work/standalone-parser" "$work/seed/compiler"
@@ -748,6 +749,7 @@ for invalid in missing overflow minimum-overflow seed-leading seed-overflow boun
 done
 
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子十進位常值.py" "$work/standalone-parser" "$work/seed/compiler" "$work/seed/lexer"
+env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對原生十進位.py" "$work/seed"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子模組格式.py" "$work/standalone-parser" "$work/seed/compiler"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子控制流程.py" "$work/standalone-parser" "$work/seed/compiler" "$work/seed/lexer"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子語句續讀.py" "$work/standalone-parser" "$work/seed/compiler" "$work/seed/lexer"

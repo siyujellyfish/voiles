@@ -71,3 +71,12 @@ with TemporaryDirectory() as directory:
     verify('var a:str="甲"\nconst b:str=a[0]="*"\nreturn b[0][0]', '42')
     for expr in ('a[d][0]', 'a[0][d]'):
         verify('const a:str="*"\nconst d:float=1.0\nreturn ' + expr, reason='索引需要 int')
+    # 具名索引本身可以是負值，但不能在索引中對變數直接發出 C 的一元負號。
+    verify('const a:str="甲*"\nconst i:int=-1\nreturn a[i][i]', '42')
+    verify('const a:str="甲*"\nreturn a[- 1][-1]', '42')
+    for expr in ('return a[-i][0]', 'return a[0][- i]', 'const b:str=a[-i]\nreturn 1',
+                 'a[-i]="*"\nreturn 1'):
+        verify('var a:str="甲"\nconst i:int=-9223372036854775808\n' + expr, reason='索引負號後需要整數常值')
+    for expr in ('a[i][0]', 'a[0][i]'):
+        verify('const a:str="甲"\nconst i:int=-9223372036854775808\ntry{return ' + expr +
+               '}except EvaluationError{return 42}', '42')
