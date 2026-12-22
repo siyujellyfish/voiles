@@ -30,23 +30,21 @@ fn pending_set()->int{
     return status
 }
 
+# 區域拼字、宣告身分及移交事件由最近一筆回查，匯入名稱及持有者由首筆前查。
+# 只有拼字查找可以命中相同文字的另一筆宣告。
 fn lookup(kind:int)->int{
-    if(kind == 4){
-        var state:int = host.local_fact("next_match")
-        while(state != 0){
-            if(state == 2){
-                if(host.local_fact("first_allowed") != 0){return 1}
-            }
-            state = host.local_fact("next_match")
+    var status:int = 0
+    if(kind == 1 or kind == 2 or kind == 3){status = host.local_fact("reverse")}
+    if(kind == 2 or kind == 3 or kind == 7){status = status + host.local_fact("identity")}
+    var state:int = host.local_fact("next_match")
+    while(state != 0){
+        if(state == 2){
+            if(kind != 4 and kind != 7){return 1}
+            if(host.local_fact("first_allowed") != 0){return 1}
         }
-        return 0
+        state = host.local_fact("next_match")
     }
-    var previous:int = host.local_fact("previous_match")
-    while(previous != 0){
-        if(previous == 2){return 1}
-        previous = host.local_fact("previous_match")
-    }
-    return 0
+    return status
 }
 
 fn slot_type()->int{
@@ -90,6 +88,14 @@ fn main()->int{
     const kind:int = host.local_fact("lookup")
     if(kind == 5){return load_globals()}
     if(kind == 6){return load_shared()}
+    if(kind == 8){
+        if(host.local_fact("mutable_bool") != 0){return 1}
+        return host.local_fact("constant_bool")
+    }
+    if(kind == 9){
+        if(host.local_fact("visible") == 0){return 0}
+        return host.local_fact("local_member")
+    }
     if(kind != 0){return lookup(kind)}
     if(host.local_fact("complete") != 0){return complete_init()}
     if(host.local_fact("copy") != 0){return copy_pending()}

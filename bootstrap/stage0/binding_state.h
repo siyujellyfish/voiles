@@ -3,7 +3,8 @@ typedef struct { Span binding; int moved; } NodeChange;
 static struct { NodeChange *items; size_t count, capacity; } node_changes;
 
 /* 名稱取最近的可見宣告。型別、借用及移交依原宣告位置比對，避免槽位重用。 */
-enum LookupKind { BY_NAME=1, BY_DECLARATION, BY_CHANGE, BY_FIRST_NAME };
+/* 5、6 已由全域及共享宣告載入使用。 */
+enum LookupKind { BY_NAME=1, BY_DECLARATION, BY_CHANGE, BY_FIRST_NAME, BY_FIRST_DECLARATION=7 };
 typedef int (*NameFilter)(size_t,void *);
 typedef Span (*NameReader)(const void *,size_t);
 #ifdef VOILES_LOCAL_RULES
@@ -18,43 +19,45 @@ typedef struct {
     void *filter_context;
     NameReader reader;
     const void *data;
-    int identity;
+    size_t index;
+    int identity, reverse;
 } BindingSearch;
 
 static int64_t binding_fact(void *context,const char *op,const char *key) {
     BindingSearch *q=context;
     if(strcmp(op,"local_fact")) abort();
-    /* 每次僅前進一個候選，合併游標及比對的宿主往返。
-       0=段末，1=未匹配，2=匹配；是否接受仍由 voil 決定。 */
+    /* voil 在每段開始時選擇方向與比對依據。每筆只跨一次宿主邊界。 */
     if(!strcmp(key,"next_match")) {
-        if(q->kind!=BY_FIRST_NAME) abort();
         if(q->next==q->limit) return 0;
-        Span candidate=q->reader(q->data,q->next++);
+        q->index=q->reverse ? q->count-1-q->next : q->next;
+        ++q->next;
+        Span candidate=q->reader ? q->reader(q->data,q->index)
+            : q->table ? q->table->items[q->index] : node_changes.items[q->index].binding;
         int matched=q->identity ? candidate.p==q->target.p : same(candidate,q->target);
         return matched ? 2 : 1;
     }
     if(!strcmp(key,"lookup")) return q->kind;
-    if(!strcmp(key,"previous_match")) {
-        if(q->kind==BY_FIRST_NAME) abort();
-        if(q->next==q->limit) return 0;
-        /* next 是已檢查的筆數，反向位置始終以查詢入口的上限計算。 */
-        ++q->next;
-        size_t index=q->count-q->next;
-        Span candidate=q->kind==BY_CHANGE ? node_changes.items[index].binding : q->table->items[index];
-        int matched=q->kind==BY_NAME ? same(candidate,q->target) : candidate.p==q->target.p;
-        return matched ? 2 : 1;
-    }
-    if(!strcmp(key,"first_allowed")) return !q->filter || q->filter(q->next-1,q->filter_context);
-    abort();
+    if(!strcmp(key,"first_allowed")) return !q->filter || q->filter(q->index,q->filter_context);
+    if(!strcmp(key,"reverse")) q->reverse=1;
+    else if(!strcmp(key,"identity")) q->identity=1;
+    else abort();
+    return 0;
+}
+static size_t lookup_binding(BindingSearch q) {
+    SeedMachine machine={.context=&q,.host=binding_fact};
+    int64_t result=run_indexed_unit(voiles_local_rules_entry,machine,&q.next,&q.limit,q.count,8192);
+    if(result==1) return q.index;
+    if(result) abort();
+    return SIZE_MAX;
 }
 #endif
 static size_t binding_index(const Names *table,Span target,size_t limit,enum LookupKind kind) {
 #ifdef VOILES_LOCAL_RULES
-    BindingSearch q={.table=table,.target=target,.count=limit,.kind=kind};
-    SeedMachine machine={.context=&q,.host=binding_fact};
-    int64_t result=run_indexed_unit(voiles_local_rules_entry,machine,&q.next,&q.limit,limit,8192);
-    if(result==1) return limit-q.next;
-    if(result) abort();
+    /* 分支已還原目前長度時，仍須讀取先前保存的事件區間。 */
+    if(kind==BY_CHANGE) {
+        if(table || limit>node_changes.capacity) abort();
+    } else if(!table || limit>table->count) abort();
+    return lookup_binding((BindingSearch){.table=table,.target=target,.count=limit,.kind=kind});
 #else
     while(limit) {
         --limit;
@@ -67,12 +70,9 @@ static size_t binding_index(const Names *table,Span target,size_t limit,enum Loo
 /* 工廠及匯入表沿用第一個相符名稱，而非區域宣告的最近名稱。 */
 static size_t first_match_scan(size_t limit,Span target,NameReader reader,const void *data,NameFilter filter,void *context,int identity) {
 #ifdef VOILES_LOCAL_RULES
-    BindingSearch q={.target=target,.kind=BY_FIRST_NAME,.filter=filter,.filter_context=context,
-                     .reader=reader,.data=data,.identity=identity};
-    SeedMachine machine={.context=&q,.host=binding_fact};
-    int64_t result=run_indexed_unit(voiles_local_rules_entry,machine,&q.next,&q.limit,limit,8192);
-    if(result==1) return q.next-1;
-    if(result) abort();
+    return lookup_binding((BindingSearch){.target=target,.count=limit,
+        .kind=identity ? BY_FIRST_DECLARATION : BY_FIRST_NAME,
+        .reader=reader,.data=data,.filter=filter,.filter_context=context});
 #else
     for(size_t i=0;i<limit;i++) {
         Span candidate=reader(data,i);
@@ -135,7 +135,11 @@ static int declaration_in(const Names *table,Span n) {
 }
 static int local_in(const Names *table,Span n) {
     size_t id=visible_slot(n);
+#ifdef VOILES_LOCAL_RULES
+    return local_rule((LocalQuery){.kind=LOCAL_MEMBER,.index=id,.lookup=table});
+#else
     return id!=SIZE_MAX && declaration_in(table,locals.items[id]);
+#endif
 }
 
 static int node_moved_at(Span binding,size_t limit) {

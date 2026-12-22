@@ -11,7 +11,11 @@ static int64_t local_fact(void *context,const char *op,const char *key) {
     if(!strcmp(op,"keep_pending")) { append(q->output,n); return 0; }
     if(!strcmp(op,"clear_pending")) { q->output->count=0; return 0; }
     if(strcmp(op,"local_fact")) abort();
-    if(!strcmp(key,"lookup")) return 0;
+    if(!strcmp(key,"lookup")) {
+        if(q->kind==LOOKUP_BOOL) return 8;
+        if(q->kind==LOCAL_MEMBER) return 9;
+        return 0;
+    }
     if(!strcmp(key,"complete")) return q->kind==COMPLETE_INIT;
     if(!strcmp(key,"copy")) return q->kind==COPY_PENDING;
     if(!strcmp(key,"matches_pending")) return same(n,q->target);
@@ -28,6 +32,7 @@ static int64_t local_fact(void *context,const char *op,const char *key) {
     if(!strcmp(key,"pending")) return q->kind==PENDING_READ;
     if(!strcmp(key,"write_bool")) return q->kind==WRITE_BOOL;
     if(!strcmp(key,"mutable_bool")) return contains(&bool_vars,n);
+    if(!strcmp(key,"constant_bool")) return contains(&bool_consts,n);
     if(!strcmp(key,"container_binding")) return q->kind==DECLARE_COLLECTION;
     if(!strcmp(key,"integer")) return q->kind==DECLARE_INT;
     if(!strcmp(key,"bool_name")) return bool_name(n);
@@ -36,6 +41,7 @@ static int64_t local_fact(void *context,const char *op,const char *key) {
     if(!strcmp(key,"pending_name")) return contains(&uninitialized,n);
     if(q->index==SIZE_MAX) abort();
     Span slot=locals.items[q->index];
+    if(!strcmp(key,"local_member")) return declaration_in(q->lookup,slot);
     if(!strcmp(key,"pending_slot")) return declaration_in(&uninitialized,slot);
     if(!strcmp(key,"outer")) return nesting && q->index<scope_base[nesting-1].ints;
     if(!strcmp(key,"text")) return declaration_in(&text_locals,slot);

@@ -7,6 +7,18 @@ fn boundary()->int{
     return host.single_read("boundary")
 }
 
+# 函式可向前參照。一般變數只查讀取點可見的宣告，流程輪才檢查是否可以讀取。
+fn reference()->int{
+    if(host.single_mode("syntax") != 0){return host.single_push("reference")}
+    if(host.single_read("resolve_value") == 0){return host.single_error("missing_value")}
+    var status:int = 0
+    if(host.single_mode("flow") != 0 and host.single_read("exited") == 0){
+        if(host.single_read("self") != 0){status = host.single_error("self")}
+        else if(host.single_read("pending") != 0){status = host.single_error("pending")}
+    }
+    return status + host.single_push("reference")
+}
+
 # 保留原始起點，確認整個運算元後才推入常值堆疊。
 fn read_value(start:int)->int{
     if(start >= 48 and start <= 57){return host.single_push("literal")}
@@ -14,9 +26,12 @@ fn read_value(start:int)->int{
     if(host.single_read("name") == 0){return 0}
     if(boundary() == 0 and host.single_take("(") != 0){
         if(host.single_take(")") == 0){return host.single_error("arguments")}
+        if(host.single_mode("file") != 0 and host.single_mode("syntax") == 0){
+            if(host.single_read("resolve_call") == 0){return host.single_error("missing_call")}
+        }
         return host.single_push("call")
     }
-    if(host.single_mode("file") != 0){return host.single_push("reference")}
+    if(host.single_mode("file") != 0){return reference()}
     if(host.single_mode("return_form") != 0){return 1}
     if(host.single_read("bool") != 0){return host.single_push("bool")}
     if(host.single_read("local") != 0){return host.single_push("int")}
@@ -170,7 +185,8 @@ fn binding(form:int)->int{
     const actual:int = host.single_type("top")
     if(actual == 0){return host.single_error("missing")}
     var expected:int = 1
-    if(host.single_mode("bool_initial") != 0 or host.single_mode("bool_assign") != 0){expected = 2}
+    if(host.single_mode("file") != 0){expected = host.single_type("binding")}
+    else if(host.single_mode("bool_initial") != 0 or host.single_mode("bool_assign") != 0){expected = 2}
     if(actual == expected){return 0}
     if(assigning != 0){return host.single_error("assign_type")}
     return host.single_error("initial_type")

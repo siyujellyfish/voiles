@@ -106,6 +106,38 @@ static void check_field_commit(void) {
 static int after_index(size_t index,void *context) {
     return index>*(const size_t *)context;
 }
+/* 呼叫端只給使用點。先以拼字決定可見槽位，再依該槽位的宣告身分查表。 */
+static void check_visible_binding(void) {
+    assert(!locals.count && !bool_vars.count && !bool_consts.count);
+    char outer[]="shadow",inner[]="shadow",use[]="shadow";
+    Span a={outer,6},b={inner,6},ref={use,6};
+    Names members={0};
+    append(&members,a);
+    assert(!local_in(&members,ref));
+    append(&locals,a);
+    assert(local_in(&members,ref));
+    for(size_t i=0;i<BOUNDARY;i++) append(&locals,entries[i]);
+    assert(local_in(&members,ref));
+    append(&locals,b);
+    assert(!local_in(&members,ref));
+    append(&members,b);
+    assert(local_in(&members,ref));
+    --members.count;
+    --locals.count;
+    assert(local_in(&members,ref));
+    release_names(&locals);
+    release_names(&members);
+
+    assert(!bool_name(ref));
+    append(&bool_consts,a);
+    assert(bool_name(ref) && !local_allowed(WRITE_BOOL,ref));
+    release_names(&bool_consts);
+    append(&bool_vars,b);
+    assert(bool_name(ref) && local_allowed(WRITE_BOOL,ref));
+    release_names(&bool_vars);
+    assert(!bool_name(ref));
+}
+
 static void check_name_search(void) {
     Names table={.items=entries,.count=LARGE,.capacity=LARGE};
     const size_t indices[]={0,BOUNDARY-1,BOUNDARY,BOUNDARY+1,LARGE-1};
@@ -131,6 +163,12 @@ static void check_name_search(void) {
     assert(binding_index(&table,target,0,BY_NAME)==SIZE_MAX);
     assert(declaration_index(&table,target)==LARGE-1);
     assert(declaration_index(&table,entries[BOUNDARY])==BOUNDARY);
+    /* 同拼字但來源不同，正向身分查找不得沿用名稱的第一筆。 */
+    assert(first_identity_scan(LARGE,target,names_reader,&table)==LARGE-1);
+    assert(first_identity_scan(LARGE-1,target,names_reader,&table)==SIZE_MAX);
+    assert(first_identity_scan(LARGE,entries[BOUNDARY],names_reader,&table)==BOUNDARY);
+    assert(first_match_scan(LARGE,entries[BOUNDARY],names_reader,&table,after_index,&cutoff,1)==SIZE_MAX);
+    assert(first_match_scan(LARGE,target,names_reader,&table,after_index,&cutoff,1)==LARGE-1);
     entries[LARGE-1]=saved;
     Span absent={"absent",6};
     assert(first_name_index(&table,absent)==SIZE_MAX);
@@ -152,6 +190,13 @@ static void check_move_search(void) {
     assert(!node_moved(entries[1]));
     record_node_state(entries[0],0);
     assert(!node_moved(entries[0]) && node_moved_at(entries[0],LARGE));
+    /* 模擬 else-if 先截回入口，再按舊上限收集合流前的移交。 */
+    size_t end=node_changes.count;
+    node_changes.count=1;
+    assert(node_moved(entries[0]));
+    assert(!node_moved_at(entries[0],end));
+    assert(node_moved_at(entries[0],end-1));
+    assert(!node_moved_at(other,end));
     free(node_changes.items);
     node_changes.items=NULL;
     node_changes.count=node_changes.capacity=0;
@@ -2606,6 +2651,7 @@ int main(int argc,char **argv) {
     check_indexed_unit();
 #endif
     check_name_search();
+    check_visible_binding();
     check_move_search();
 #ifdef VOILES_LOOPS
     check_loop_pass();
