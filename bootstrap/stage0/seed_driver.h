@@ -233,8 +233,8 @@ static void write_prelude(int digits) {
     }
     puts("#include \"seed_runtime.h\"");
     int public_runtime=public_cli && !host_imported && !digits;
-    /* 無 except 也要先離開持有參數的框架，才能在入口報錯。 */
-    int unwind=handler_count || owned_record_parameter;
+    /* 公開程式即使沒有 except，也須先清理區域及共享文字再報錯。 */
+    int unwind=handler_count || owned_record_parameter || (public_runtime && uses_text);
     if(unwind || public_runtime) puts("#include \"native_scalar.c\"");
     if(unwind) {
         puts("#define PROPAGATE return 0");

@@ -92,6 +92,7 @@ static int64_t integer_host(void *context,const char *op,const char *key) {
     else if(!strcmp(key,"slot")) fprintf(out,"%zu",f->slot);
     else if(!strcmp(key,"name")) f->n=name();
     else if(!strcmp(key,"qualified")) checked_call(n,0,0,1);
+    else if(!strcmp(key,"qualified_await")) checked_call(n,0,1,1);
     else if(!strcmp(key,"module_byte")) text_byte_slot(f->slot);
     else if(!strcmp(key,"reject_collection")) reject_collection_return();
     else if(!strcmp(key,"size")) fprintf(out,"((int64_t)local_%zu->size)",collection_slot(n,0));

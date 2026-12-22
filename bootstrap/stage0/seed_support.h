@@ -1124,7 +1124,14 @@ static inline void scalar_call(Span target,int boolean) {
 #else
 static inline void atom(void) {
     if(!rust && take("await")) {
-        checked_call(name(),0,1,0);
+        Span target=name();
+        if(is_qualifier(target) && take(".")) {
+            Span symbol=name();
+            if(symbol.p[0]=='_') error("私有模組成員");
+            if(!at("(") || exported_index(target,&functions,symbol)==SIZE_MAX || contains(&text_results,symbol))
+                error("需要模組整數函式");
+            checked_call(symbol,0,1,1);
+        } else checked_call(target,0,1,0);
         (void)visit_borrows(0,AWAIT_BORROW);
         return;
     }

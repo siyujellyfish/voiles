@@ -4,6 +4,7 @@ from pathlib import Path
 from collections import Counter
 import argparse
 import re
+import shlex
 import subprocess
 import tempfile
 
@@ -124,6 +125,63 @@ def active_lines(cc, entry, directory, flags, sources):
     return seen, active
 
 
+def host_inputs(cc, entry, directory, flags):
+    # 以相對路徑交給 cc，避免工作目錄名稱進入 Make 相依規則。
+    run = subprocess.run([cc, '-std=c11', '-MM', '-MT', 'host', '-I.', *flags, entry],
+                         cwd=directory, check=True, capture_output=True, encoding='utf-8', timeout=120)
+    target, sep, deps = run.stdout.partition(':')
+    if not sep or target != 'host':
+        raise AssertionError(f'無法解析宿主相依：{entry}')
+    return {(directory / name).resolve() for name in shlex.split(deps.replace('\\\n', ' '))}
+
+
+def input_table(text, modes):
+    start, end = '<!-- host-inputs-begin -->', '<!-- host-inputs-end -->'
+    if text.count(start) != 1 or text.count(end) != 1 or text.index(start) >= text.index(end):
+        raise AssertionError('宿主相依清冊缺少唯一的核對表格')
+    rows = text.split(start)[1].split(end)[0].strip().splitlines()
+    expected = {mode: set() for mode in modes}
+    seen = set()
+    for row in rows[2:]:
+        cols = [part.strip() for part in row.split('|')]
+        if len(cols) != 5 or cols[0] or cols[-1] or not all(cols[1:4]):
+            raise AssertionError(f'無效的宿主相依列：{row}')
+        group = cols[1].split()
+        if not set(group) <= expected.keys() or len(group) != len(set(group)):
+            raise AssertionError(f'無效的宿主組態：{row}')
+        for name in cols[3].split():
+            path = name if '/' in name else 'bootstrap/stage0/' + name
+            if path in seen:
+                raise AssertionError(f'重複的宿主來源：{name}')
+            seen.add(path)
+            for mode in group:
+                expected[mode].add(path)
+    if not all(expected.values()):
+        raise AssertionError('宿主相依清冊有空白組態')
+    return expected
+
+
+def check_inputs(root, directory, sources, modes, results, cc):
+    review = root / 'AI-build/S6-169宿主巡覽清冊.md'
+    expected = input_table(review.read_text(encoding='utf-8'), modes)
+    covered = set()
+    for mode, entries in modes.items():
+        inputs = set()
+        for entry, flags in entries:
+            inputs.update(host_inputs(cc, entry, directory, flags))
+        if inputs & sources.keys() != results[mode][0]:
+            raise AssertionError(f'{mode} 的相依與前處理來源不符')
+        actual = {path.relative_to(root).as_posix() for path in inputs}
+        if actual != expected[mode]:
+            raise AssertionError(f'{mode} 未列入 {sorted(actual-expected[mode])}，已移除 {sorted(expected[mode]-actual)}')
+        covered.update(inputs)
+    unused = sources.keys() - covered
+    if unused:
+        raise AssertionError(f'未分類的宿主來源：{sorted(unused)}')
+    print('host_inputs,' + ','.join(f'{mode}={len(names)}' for mode, names in expected.items())
+          + f',unique={len(covered)}')
+
+
 def build_flags(root, directory):
     script = (root / 'tools/bootstrap-stage0.sh').read_text(encoding='utf-8')
     units = re.search(r"(?m)^units='([^']+)'", script)
@@ -169,6 +227,31 @@ def self_test(cc):
         assert off[h] & {2, 4} == {4}, off
         assert on[h] & {2, 4} == {2}, on
         assert 2 in off[c] and 2 in on[c]
+        # 不含巡覽的外部標頭也必須依實際開關記入相依。
+        local = root / '手寫 宿主'
+        local.mkdir()
+        unit = local / 'unit.c'
+        unit.write_text('#ifdef ENABLE\n#include "../fixture.h"\n#endif\n', encoding='utf-8')
+        assert host_inputs(cc, unit.name, local, []) == {unit}
+        assert host_inputs(cc, unit.name, local, ['-DENABLE']) == {unit, h}
+
+    sample_inputs = ('<!-- host-inputs-begin -->\n標題\n分隔\n'
+                     '| seed compiler | 共用 | a.h src/b.c |\n<!-- host-inputs-end -->')
+    modes = ('seed', 'compiler')
+    expected = {'bootstrap/stage0/a.h', 'src/b.c'}
+    assert input_table(sample_inputs, modes) == dict.fromkeys(modes, expected)
+    for invalid in ('seed unknown', 'seed seed compiler', 'seed'):
+        try:
+            input_table(sample_inputs.replace('seed compiler', invalid), modes)
+        except AssertionError:
+            continue
+        raise AssertionError('收下無效的宿主組態')
+    try:
+        input_table(sample_inputs.replace('src/b.c', 'bootstrap/stage0/a.h'), modes)
+    except AssertionError:
+        pass
+    else:
+        raise AssertionError('收下重複的宿主輸入')
 
     sample = ('static void first(void) {\n'
               '    /* while (1) { */ const char *s = "}";\n'
@@ -237,6 +320,7 @@ def inventory(root, cc, check=False):
     if not totals['compiler'] or not totals['seed']:
         raise AssertionError('缺少有效宿主候選')
     if check:
+        check_inputs(root, directory, sources, modes, results, cc)
         check_boundaries(root, directory, sources, results['compiler'][1])
     print('stage0_inventory_complete')
 
@@ -245,7 +329,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, default=ROOT)
     parser.add_argument('--cc', default='cc')
-    parser.add_argument('--check-boundaries', action='store_true', help='核對後代巡覽與已審清冊')
+    parser.add_argument('--check-boundaries', action='store_true', help='核對四組宿主相依及後代巡覽清冊')
     args = parser.parse_args()
     self_test(args.cc)
     inventory(args.root.resolve(), args.cc, args.check_boundaries)

@@ -65,6 +65,30 @@ return status + argc() + file_len(path)
         assert broken.stderr == pipe_error, broken
         data.unlink()
 
+    # process_run 必須逐一傳遞引數，保留空值、空白及 shell 特殊字元。
+    # 使用絕對路徑的子程序，核對工作目錄、退出碼與訊號終止。
+    child = root / "程序 測試"
+    child.write_text("""#!/bin/sh
+[ "$#" = 3 ] && [ "$1" = "" ] && [ "$2" = "甲 乙" ] && [ "$3" = '*$HOME' ] || exit 91
+[ -f "./程序 測試" ] || exit 92
+exit 42
+""", encoding="utf-8")
+    child.chmod(0o700)
+    for call, status in [('process_run("./程序 測試","","甲 乙","*$HOME")', 42),
+                         ('process_run("/bin/sh","-c","kill -TERM $$")', 1)]:
+        src.write_text('fn main()->int{\nreturn ' + call + '\n}', encoding="utf-8")
+        reference = run(cli, "run", src, cwd=root)
+        if status == 42:
+            assert (reference.returncode, reference.stdout, reference.stderr) == (0, "42\n", ""), reference
+        else:
+            assert reference.returncode == 1 and not reference.stdout and f"{src}:2:" in reference.stderr, reference
+        for mode in ("build", "pack"):
+            exe = root / f"child-{mode}-{status}"
+            built = run(cli, mode, src, "-o", exe, cwd=root)
+            assert (built.returncode, built.stdout, built.stderr) == (0, "", ""), built
+            result = run(exe, cwd=root)
+            assert (result.returncode, result.stdout, result.stderr) == (status, "", reference.stderr), result
+
     raw = root / "raw.bin"
     raw.write_bytes(bytes([255, 42]))
     verify(cli, [

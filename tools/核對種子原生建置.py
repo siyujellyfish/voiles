@@ -16,6 +16,10 @@ def verify(compiler, root):
     wrapper.write_text(r'''#!/bin/sh
 set -eu
 printf '%s\n' "$@" >> "$TRACE"
+if [ "$STOP" = 2 ]; then
+    kill -TERM "$$"
+    exit 99
+fi
 if [ "$STOP" = 1 ]; then
     "$SYSTEM_CC" "$@"
     printf '%s\n' linked >> "$TRACE"
@@ -37,13 +41,17 @@ exec "$SYSTEM_CC" "$@"
                                 env=dict(env, STOP=str(int(stop)), TMPDIR=str(temp)))
         if (result.returncode, result.stdout, bool(result.stderr)) != (status, stdout, diagnostic):
             raise AssertionError((compiler, args, result))
+        if stop:
+            reason = 'exit status: 17' if stop == 1 else 'signal: 15'
+            if result.stderr.decode('utf-8') != f'原生建置失敗（{reason}）\n':
+                raise AssertionError((args, reason, result))
         argv = trace.read_text(encoding='utf-8').splitlines()
         if flags is None:
             if argv:
                 raise AssertionError(('不應連結', args, argv))
         else:
             actual = [a for a in argv if a.startswith('-DVOILES_') or a == '-static']
-            if actual != flags or argv.count('-o') != 1 or ('linked' in argv) != stop:
+            if actual != flags or argv.count('-o') != 1 or ('linked' in argv) != (stop == 1):
                 raise AssertionError((args, flags, argv))
         if any(scratch.iterdir()) or list(root.glob('.voiles-seed-*')):
             raise AssertionError(('建置後留有暫存', args))
@@ -56,9 +64,16 @@ exec "$SYSTEM_CC" "$@"
     # 讓 cc 先寫出可執行檔才回報失敗，確定宿主依退出碼決定是否執行或發布。
     for args, flags in [(['run', source], ['-DVOILES_RUN']), (['test', root], ['-DVOILES_TEST']),
                         (['build', source, '-o', product], []), (['pack', source, '-o', product], ['-static'])]:
-        check(args, 1, flags, stop=True)
-        if product.exists():
-            raise AssertionError(('失敗時發布了產物', args))
+        # 以空目錄取代 PATH。連結器未能啟動時也要移除中間檔。
+        missing = subprocess.run([compiler, *args], cwd=root, timeout=30, capture_output=True,
+                                 encoding='utf-8', env=dict(env, PATH=str(scratch)))
+        if (missing.returncode != 1 or missing.stdout or not missing.stderr.startswith('無法啟動 cc：')
+                or product.exists() or any(scratch.iterdir()) or list(root.glob('.voiles-seed-*'))):
+            raise AssertionError(('無法啟動 cc', compiler, args, missing))
+        for stop in (1, 2):
+            check(args, 1, flags, stop=stop, diagnostic=True)
+            if product.exists():
+                raise AssertionError(('失敗時發布了產物', args))
 
     for mode, flags in [('build', []), ('pack', ['-static'])]:
         args = [mode, source, '-o', product]

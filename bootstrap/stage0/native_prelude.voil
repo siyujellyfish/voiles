@@ -72,7 +72,9 @@ fn main()->int{
         public_mode = host.c_fact("public")
     }
     status = status + host.c_line("#include \"seed_runtime.h\"")
-    const handlers:int = host.c_fact("handlers")
+    # 沒有 except 的公開程式仍須逐層釋放文字，最後才在入口回報。
+    var handlers:int = host.c_fact("handlers")
+    if(public_mode != 0 and host.c_fact("text") != 0){handlers = 1}
     status = status + checks(handlers,public_mode)
     status = status + libraries(handlers,public_mode)
     return status + operations(handlers,public_mode)
