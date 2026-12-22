@@ -7,9 +7,11 @@ static void decimal_overflow(void) {
     }
     error("十進位常值溢位");
 }
+#ifndef VOILES_DECIMAL_LITERAL
 #define raise_fault(site,kind) ((void)(site),decimal_overflow(),INT64_C(0))
 #include "../../src/struct_stage/native_decimal.c"
 #undef raise_fault
+#endif
 
 static Names decimal_functions, decimal_locals;
 static int decimal_result, uses_decimal;

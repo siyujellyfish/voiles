@@ -60,13 +60,15 @@ fn read()->int{
     return status + host.int_write("shared_") + host.int_step("write")
 }
 
-fn member()->int{
+fn member(waiting:int)->int{
     var status:int = host.int_step("name")
     if(host.int_fact("private") != 0){return -8}
     if(host.at("(") != 0){
         if(host.int_fact("module_function") == 0 or host.int_fact("text_result") != 0){return -9}
+        if(waiting != 0){return status + host.int_step("qualified_await")}
         return status + host.int_step("qualified")
     }
+    if(waiting != 0){return -9}
     if(host.int_fact("shared_text") != 0){
         if(host.int_fact("module_text") == 0){return -10}
         return status + host.int_step("module_byte")
@@ -103,7 +105,12 @@ fn callback(target:int)->int{
 fn atom()->int{
     const target:int = host.int_fact("rust")
     if(target == 0 and host.int_take("await") != 0){
-        return host.int_step("name") + host.int_step("await") + host.int_step("borrows")
+        var waited:int = host.int_step("name")
+        if(host.int_fact("module") != 0 and host.int_take(".") != 0){
+            waited = waited + member(1)
+            if(waited < 0){return waited}
+        }else{waited = waited + host.int_step("await")}
+        return waited + host.int_step("borrows")
     }
     var status:int = host.int_step("space")
     if(host.int_fact("digit") != 0){return status + host.int_step("integer")}
@@ -112,7 +119,7 @@ fn atom()->int{
         if(host.int_fact("standard_int") == 0){return -13}
         return status + host.int_step("standard")
     }
-    if(host.int_fact("module") != 0 and host.int_take(".") != 0){return status + member()}
+    if(host.int_fact("module") != 0 and host.int_take(".") != 0){return status + member(0)}
     if(target == 0 and host.int_fact("uses_text") != 0 and host.at("(") != 0){
         if(host.int_name("len") != 0){return status + builtin(1)}
         if(host.int_name("stdout") != 0){return status + builtin(0)}

@@ -104,7 +104,8 @@ def verify(seed, rebuilt, directory, exhaustive):
             raise AssertionError((flags, headers, actual, '兩代相同', first == second))
         checked += 1
         # 相同引入順序仍可能走不同的錯誤處理方式。各種組合至少執行一例。
-        key = (headers, public, handler)
+        # 每個引入組合都實際執行同步及直接等待兩條路徑。
+        key = (headers, public, handler, flags[-1])
         if not exhaustive and key in seen:
             continue
         seen.add(key)
