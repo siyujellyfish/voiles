@@ -34,21 +34,57 @@ fn rust_sum_op()->int{
     return 0
 }
 
+# 一般運算保留本層左值，具名暫存的右項從 operand_0 重新起算。
+fn slot()->int{
+    return host.emit("operand_") + host.factor_action("slot")
+}
+
+fn next_slot()->int{
+    return host.emit("operand_") + host.factor_action("next_slot")
+}
+
+fn declare()->int{
+    return host.emit("int64_t ") + slot() + host.emit(" = ")
+}
+
+fn destination(named:int)->int{
+    if(named != 0){return host.factor_action("local")}
+    return slot()
+}
+
+# 先將右項完整求值，才將錯誤位置切回運算子。每次續讀前都已關閉暫存區塊。
+fn binary(product:int)->int{
+    const named:int = host.operator_mode("tail")
+    var status:int = host.emit("{\n")
+    if(named != 0){
+        status = status + host.operator_operand("product")
+    }else if(product != 0){
+        status = status + host.operator_operand("next_product")
+    }else{
+        status = status + host.operator_operand("next_factor")
+    }
+    status = status + host.factor_action("site") + destination(named) + host.emit(" = seed_")
+    status = status + host.factor_action("operation") + host.emit("(") + destination(named) + host.emit(",")
+    if(named != 0){status = status + slot()}
+    else{status = status + next_slot()}
+    return status + host.emit("); }\n") + host.operator_close()
+}
+
 fn factor()->int{
     if(host.operator_take("-") != 0){
-        if(host.factor_action("minimum") != 0){return 0}
-        return host.factor_action("nested") + host.factor_action("negate")
+        if(host.factor_action("minimum") != 0){return declare() + host.emit("INT64_MIN;\n")}
+        const nested:int = host.operator_operand("next_factor") + host.factor_action("site")
+        return nested + declare() + host.emit("seed_sub(0,") + next_slot() + host.emit(");\n")
     }
     var status:int = 0
     if(host.operator_take("(") != 0){
         status = host.factor_action("sum") + host.factor_action("close_group")
+        status = status + declare() + next_slot() + host.emit(";\n")
     }else{
-        status = host.factor_action("atom")
+        status = declare() + host.operator_operand("atom") + host.emit(";\n")
     }
     if(host.operator_take("**") != 0){
-        if(host.operator_open("pow") != 0){
-            status = status + host.operator_operand("factor") + host.operator_close()
-        }
+        if(host.operator_open("pow") != 0){status = status + binary(0)}
     }
     return status
 }
@@ -80,7 +116,7 @@ fn main()->int{
         if(host.operator_mode("resume") == 0){status = host.operator_operand("factor")}
         while(left > 0){
             if(product_op() == 0){return status}
-            status = status + host.operator_operand("factor") + host.operator_close()
+            status = status + binary(0)
             left = left - 1
         }
         return 2
@@ -91,7 +127,7 @@ fn main()->int{
     }
     while(left > 0){
         if(sum_op() == 0){return status}
-        status = status + host.operator_operand("product") + host.operator_close()
+        status = status + binary(1)
         left = left - 1
     }
     return 2

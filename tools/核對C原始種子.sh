@@ -590,6 +590,7 @@ env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子字素�
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子記號輸出.py" "$work/seed/lexer" "$work/lexer-build" "$work/lexer-pack"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子延後簽章.py" "$work/standalone-parser" "$work/seed/compiler" "$work/seed/lexer"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子原生輸出.py" "$work/standalone-parser" "$work/seed/compiler"
+env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對原生介面.py" "$work/standalone-parser" "$work/seed/compiler"
 # 最小 C 種子只接入兩個流程單元，確認缺少原生建置能力時的命令判定。
 for unit in seed_options compile_driver; do
     "$work/seed/compiler" emit-c "$src/$unit.voil" > "$work/$unit-driver.c"
