@@ -1400,6 +1400,7 @@ static inline void begin_function(void) {
     }
     expect("(");
     Span parameter={0}, param_type={0};
+    SeedRecord *parameter_record=NULL;
     if(!take(")")) {
         if(shared_text.count) error("共享字串子集僅支援無參數函式");
         if(is(n,"main")) error("main 不接受參數");
@@ -1419,8 +1420,9 @@ static inline void begin_function(void) {
             param_type=(Span){"str",3};
             append(&text_locals,parameter);
         } else if(!take("int")) {
-            param_type=name();
-            if(rust || !record_type(param_type)) error("未支援的參數型別");
+            parameter_record=visible_record(name());
+            if(rust || !parameter_record) error("未支援的參數型別");
+            param_type=parameter_record->name;
             append(&record_bindings,parameter); append(&binding_types,param_type);
         }
         if(asynchronous) check_await(WAIT_TAIL,parameter);
@@ -1458,12 +1460,20 @@ static inline void begin_function(void) {
         if(rust) { fputs(", v_",out); write_span(parameter); fputs(": i64",out); }
         else if(is(param_type,"list[int]")) fputs(", Node *argument_0",out);
         else if(is(param_type,"str")) fputs(", Text *argument_0",out);
-        else if(param_type.n) fprintf(out,", SeedRecord%zu local_0",(size_t)(record_type(param_type)-records));
+#ifndef VOILES_FUNCTION_HEADERS
+        else if(parameter_record) fprintf(out,", SeedRecord%zu %s",(size_t)(parameter_record-records),
+                                         parameter_record->owns_text?"argument_0":"local_0");
+#endif
         else fputs(", int64_t local_0",out);
     }
     fputs(rust ? (seed_returns_bool ? ") -> Result<bool,Fault> {\ns.enter(depth)?;\n" : ") -> R {\ns.enter(depth)?;\n")
                : ") {\nseed_enter(s, depth);\n",out);
-    if(record_type(param_type) && record_type(param_type)->owns_text) error("資源結構參數尚未支援");
+#ifndef VOILES_FUNCTION_HEADERS
+    if(parameter_record && parameter_record->owns_text) {
+        size_t id=(size_t)(parameter_record-records);
+        fprintf(out,"__attribute__((cleanup(drop_%zu))) SeedRecord%zu local_0=argument_0;\n",id,id);
+    }
+#endif
     if(is(param_type,"list[int]")) fputs("AUTO_NODE local_0=argument_0;\n",out);
     if(is(param_type,"str")) fputs("AUTO_TEXT local_0=argument_0;\n",out);
 }
