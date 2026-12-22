@@ -586,7 +586,7 @@ static void join_collection(Span binding,int all_changed) {
 #ifdef VOILES_BORROWS
     size_t slot=declaration_index(&locals,binding);
     if(slot==SIZE_MAX) abort();
-    CollectionAccess query={binding,slot,JOIN_COLLECTION,all_changed};
+    CollectionAccess query={slot,JOIN_COLLECTION,all_changed};
     SeedMachine machine={.context=&query,.host=collection_fact};
     if(voiles_collection_entry(&machine)!=0) error("容器分支狀態無法合流");
 #else

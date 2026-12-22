@@ -20,12 +20,17 @@ fn read_prefix()->int{
     return status
 }
 
+fn enqueue()->int{
+    if(host.call_fact("caller") == 0 or host.call_fact("marked") != 0){return 0}
+    return host.mark_caller()
+}
+
 fn check_calls()->int{
     var marked:int = 0
     while(host.next_call() != 0){
         if(host.call_fact("awaited") != host.call_fact("async")){return 1}
         if(host.call_fact("reads_text") != 0 and host.call_fact("consumes") != 0){return 2}
-        if(host.call_fact("awaited") != 0){marked = marked + host.mark_caller()}
+        if(host.call_fact("awaited") != 0){marked = marked + enqueue()}
     }
     return 0
 }
@@ -35,7 +40,7 @@ fn propagate()->int{
     var marked:int = 0
     var edge:int = host.next_incoming()
     while(edge >= 0){
-        if(edge != 0){marked = marked + host.mark_caller()}
+        if(edge != 0){marked = marked + enqueue()}
         edge = host.next_incoming()
     }
     if(edge == -1){return 0}
@@ -45,7 +50,9 @@ fn propagate()->int{
 fn check_borrows()->int{
     while(host.next_call() != 0){
         if(host.call_fact("awaited") != 0 or host.call_fact("target_waits") != 0){
-            if(host.call_fact("active_view") != 0 or host.call_fact("future_read") != 0){return 3}
+            if(host.call_fact("active_view") != 0){return 3}
+            # 宣告表只追加。跳過不會等待的呼叫，下一處安全點再補讀新增的別名。
+            if(host.call_fact("future_read") != 0){return 3}
         }
     }
     return 0

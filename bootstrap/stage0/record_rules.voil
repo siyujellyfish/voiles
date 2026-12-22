@@ -23,6 +23,8 @@ fn main()->int{
     if(host.record_fact("move") != 0){
         if(host.record_fact("same_type") == 0){return 3}
         if(host.record_fact("borrowed") != 0){return 4}
+        if(host.record_fact("moved") != 0){return 8}
+        if(host.record_fact("unfinished") != 0){return 9}
         return 0
     }
     if(host.record_fact("method") != 0){

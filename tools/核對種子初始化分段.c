@@ -178,6 +178,42 @@ static void check_name_search(void) {
 }
 
 /* 反向搜尋以快照上限為準。相同拼字但不同宣告不可遮住目標事件。 */
+/* 入口長度歸零，出口最後一筆才涉及外層。一般返回可略過，迴圈仍須檢查。 */
+static void check_exit_changes(void) {
+    assert(!node_changes.count && !locals.count && !loop_depth);
+    append(&locals,entries[0]);
+    for(size_t i=1;i<LARGE;i++) record_node_state(entries[i],1);
+    record_node_state(entries[0],1);
+    size_t end=node_changes.count;
+    node_changes.count=0;
+    Names kept={0};
+    branch_changes(&kept,end,1);
+    assert(!kept.count);
+#ifdef VOILES_OWNERSHIP
+    OwnershipQuery q={.scan=1,.end=end,.exits=1,.tracking=1,.changes=&kept};
+    SeedMachine machine={.context=&q,.host=ownership_fact};
+    assert(run_indexed_unit(voiles_ownership_entry,machine,&q.next,&q.limit,end,BOUNDARY)==SKIP_CHANGES);
+    assert(!q.next && !kept.count);
+#endif
+    size_t floor=collection_move_floor;
+    collection_move_floor=1;
+    loop_depth=1;
+    assert(ownership_rule((OwnershipQuery){.slot=0,.end=end,.exits=1,.tracking=1})==REJECT_CHANGE);
+    collection_move_floor=0;
+    branch_changes(&kept,end,1);
+    assert(!kept.count);
+    branch_changes(&kept,end,0);
+    expect_order(kept,entries,1);
+    assert(!node_changes.count && node_moved_at(entries[0],end));
+    loop_depth=0;
+    collection_move_floor=floor;
+    release_names(&locals); release_names(&kept);
+    free(node_changes.items);
+    node_changes.items=NULL;
+    node_changes.capacity=0;
+    puts("提前返回略過整臂，迴圈仍檢查外層移交通過");
+}
+
 static void check_move_search(void) {
     assert(!node_changes.count);
     char copy[24];
@@ -197,6 +233,17 @@ static void check_move_search(void) {
     assert(!node_moved_at(entries[0],end));
     assert(node_moved_at(entries[0],end-1));
     assert(!node_moved_at(other,end));
+    /* 由末筆往回查，恢復事件剛好位於分段前後。不可再往前取舊的移交事件。 */
+    node_changes.count=0;
+    record_node_state(entries[0],1);
+    record_node_state(entries[0],0);
+    for(size_t i=0;i<LARGE;i++) record_node_state(other,1);
+    const size_t gaps[]={0,BOUNDARY-1,BOUNDARY,BOUNDARY+1,LARGE-1,LARGE};
+    for(size_t i=0;i<sizeof gaps/sizeof *gaps;i++) {
+        assert(!node_moved_at(entries[0],2+gaps[i]));
+        assert(node_moved_at(other,2+gaps[i])==(gaps[i]!=0));
+    }
+    assert(node_moved_at(entries[0],1));
     free(node_changes.items);
     node_changes.items=NULL;
     node_changes.count=node_changes.capacity=0;
@@ -592,7 +639,7 @@ static void check_access_events(Span n,int actual,int target) {
             } else if(actual!=target || borrowed) expected=5;
             else if(mode==MOVE_DECLARATION && (flags&4)) expected=4;
             else if(mode==MOVE_ARGUMENT && (flags&8)) expected=4;
-            CollectionAccess q={n,0,mode,target};
+            CollectionAccess q={0,mode,target};
             SeedMachine machine={.context=&q,.host=collection_fact};
             assert(voiles_collection_entry(&machine)==expected);
             int changed=!expected && mode!=COPY_OPTIONAL;
@@ -639,6 +686,27 @@ static void check_optional_shadow(void) {
     assert(!optional_int_name(read) && !optional_mask(read));
     register_optional(b,8);
     assert(optional_mask(read)==8);
+    assert(optional_mask_at(0)==5 && optional_mask_at(1)==8);
+#ifdef VOILES_BORROWS
+    /* 外層的存取已經綁定，不能套用同名內層的候選或借用狀態。 */
+    CollectionAccess q={0,READ_OPTIONAL,1};
+    SeedMachine machine={.context=&q,.host=collection_fact};
+    assert(voiles_collection_entry(&machine)==0);
+    q.target=8;
+    assert(voiles_collection_entry(&machine)==5);
+    append(&borrowed_nodes,b);
+    q=(CollectionAccess){1,MOVE_RETURN,8};
+    assert(voiles_collection_entry(&machine)==5 && !node_changes.count);
+    q=(CollectionAccess){0,MOVE_RETURN,5};
+    assert(voiles_collection_entry(&machine)==0 && node_moved(a) && !node_moved(b));
+    assert(readable_optional(read,8));
+    restore_optional(0);
+    assert(!node_moved(a) && node_changes.count==2);
+    release_names(&borrowed_nodes);
+    free(node_changes.items);
+    node_changes.items=NULL;
+    node_changes.count=node_changes.capacity=0;
+#endif
     --locals.count;
     assert(optional_mask(read)==5);
     release_names(&locals);
@@ -862,6 +930,58 @@ static void check_call_edges(void) {
     release_names(&functions);
 }
 /* 跨三段保留宣告身分及最後讀取位置。移交只淘汰同一持有者仍在作用域內的借用。 */
+/* 持有者已離域，原槽位被另一個同名宣告重用。查找、讀取、再借與移交均不得改指新值。 */
+static int reject_stale_owner(const char *kind) {
+    char spelling_copy[]="owner";
+    append(&locals,(Span){spelling_copy,5});
+    append(&locals,entries[0]);
+    append(&text_locals,entries[0]);
+    append(&aliases,entries[0]);
+    append(&owners,(Span){"owner",5});
+    last_alias_read=calloc(1,sizeof *last_alias_read);
+    assert(last_alias_read);
+    if(!strcmp(kind,"owner-slot")) (void)owner_slot(1);
+    else if(!strcmp(kind,"owner-read")) (void)text_id(entries[0]);
+    else if(!strcmp(kind,"owner-borrow")) (void)borrow_source(1,0);
+    else if(!strcmp(kind,"owner-move")) transfer_text(1);
+    else return 2;
+    return 99;
+}
+
+static void check_imported_owners(void) {
+    assert(!reading_imported_entry && !imported_text_count && !shared_text.count);
+    assert(!locals.count && !imported_aliases.count && !imported_symbols.count);
+    const size_t positions[]={0,BOUNDARY-1,BOUNDARY,LARGE-1};
+    fill(&shared_text,LARGE);
+    fill(&imported_symbols,LARGE);
+    fill(&imported_aliases,LARGE);
+    imported_text_count=LARGE;
+    for(size_t i=0;i<sizeof positions/sizeof *positions;i++) {
+        size_t k=positions[i];
+        Span alias=entries[k];
+        assert(imported_text_slot(alias)==SIZE_MAX);
+        reading_imported_entry=1;
+        imported_text_count=k;
+        assert(imported_text_slot(alias)==SIZE_MAX);
+        imported_text_count=k+1;
+        assert(imported_text_slot(alias)==k && text_name(alias) && text_id(alias)==k);
+        char local[24];
+        memcpy(local,alias.p,alias.n+1);
+        Span shadow={local,alias.n};
+        append(&locals,shadow);
+        assert(imported_text_slot(alias)==SIZE_MAX && !text_name(alias));
+        append(&text_locals,shadow);
+        assert(text_name(alias) && text_id(alias)==0);
+        locals.count=text_locals.count=0;
+        assert(text_id(alias)==k);
+        reading_imported_entry=0;
+    }
+    imported_text_count=0;
+    release_names(&locals); release_names(&text_locals); release_names(&shared_text);
+    release_names(&imported_aliases); release_names(&imported_symbols);
+    puts("匯入字串持有者、可見前綴、同名遮蔽及離域還原通過");
+}
+
 static void check_text_ownership(void) {
     assert(!locals.count && !aliases.count && !owners.count && !invalid_aliases.count);
     assert(!parameters.count && !consuming.count && !functions.count && !node_changes.count);
@@ -895,6 +1015,7 @@ static void check_text_ownership(void) {
         append(&locals,alias);
         append(&text_locals,alias);
         parsed_calls=11+i;
+        assert(owner_slot(3+i)==(i==1 ? 1 : 0));
         assert(text_id(alias)==(i==1 ? 1 : 0));
         assert(last_alias_read[positions[i]]==parsed_calls);
         assert(borrow_source(3+i,0)<0);
@@ -985,6 +1106,45 @@ static void check_method_boundaries(void) {
 }
 
 /* 讓檢查階段與佇列本身跨越多段，而不是只測試建圖。 */
+/* 直接等待時還沒有借用。間接等待前隔著多段同步呼叫，只查當時已宣告的前綴。 */
+static void check_indirect_reads(void) {
+    assert(!functions.count && !async_functions.count && !call_checks.count && !last_alias_read);
+    const size_t direct=2047, indirect=4096, count=indirect+2;
+    fill(&functions,3);
+    append(&async_functions,entries[1]);
+    call_checks.items=calloc(count,sizeof *call_checks.items);
+    last_alias_read=calloc(LARGE,sizeof *last_alias_read);
+    assert(call_checks.items && last_alias_read);
+    call_checks.count=call_checks.capacity=count;
+    for(size_t i=0;i<count;i++) {
+        call_checks.items[i]=(CallCheck){.caller=SIZE_MAX,.target=entries[2],
+            .alias_limit=i<=direct ? 0 : i<indirect ? BOUNDARY : i==indirect ? LARGE-1 : LARGE};
+    }
+    call_checks.items[direct]=(CallCheck){.caller=0,.target=entries[1],.awaited=1};
+    call_checks.items[indirect].target=entries[0];
+    last_alias_read[LARGE-1]=count;
+    for(int scenario=0;scenario<5;scenario++) {
+        CallNode nodes[3]={0};
+        CallGraph g={.nodes=nodes,.node_count=3};
+        last_alias_read[BOUNDARY]=indirect+(scenario==1);
+        last_alias_read[LARGE-2]=indirect+(scenario==2);
+        call_checks.items[indirect].active_view=scenario==3;
+        call_checks.items[indirect].alias_limit=scenario==4 ? LARGE : LARGE-1;
+        build_call_edges(&g);
+        int result=check_graph(&g);
+        assert(result==(scenario ? 3 : 0));
+        if(scenario) assert(g.current==indirect);
+        assert(nodes[0].waits && !nodes[1].waits && !nodes[2].waits && g.back==1);
+#ifdef VOILES_CALL_CHECKS
+        if(scenario==3) assert(!g.aliases_seen);
+#endif
+    }
+    free(last_alias_read); last_alias_read=NULL;
+    free(call_checks.items); memset(&call_checks,0,sizeof call_checks);
+    release_names(&async_functions); release_names(&functions);
+    puts("跨段間接等待、後續讀取及別名宣告上限通過");
+}
+
 static void check_graph_passes(void) {
     fill(&functions,2);
     append(&async_functions,entries[1]);
@@ -1625,6 +1785,49 @@ static void check_mixed_header(size_t count) {
     text_result=saved_result;
     seed_returns_bool=saved_bool;
     free(input);
+}
+
+/* 型別、借用、已移交、缺欄依序檢查。兩個同名來源的狀態不可互相污染。 */
+static void check_record_move_order(void) {
+    assert(!records && !record_count && !record_bindings.count && !binding_types.count);
+    assert(!locals.count && !borrowed_nodes.count && !node_changes.count && !partials && !partial_count);
+    char first[]="row",second[]="row";
+    Span names[]={{first,3},{second,3}};
+    SeedRecord types[]={{.name=entries[0]},{.name=entries[1]}};
+    records=types;
+    record_count=2;
+    Partial state[2]={{.owner=names[0]},{.owner=names[1]}};
+    partials=state;
+    partial_count=2;
+    for(size_t id=0;id<2;id++) {
+        append(&locals,names[id]);
+        append(&record_bindings,names[id]);
+        append(&binding_types,types[0].name);
+    }
+    for(size_t id=0;id<2;id++) {
+        for(unsigned flags=0;flags<16;flags++) {
+            Span n=names[id];
+            borrowed_nodes.count=node_changes.count=state[id].pending.count=0;
+            if(flags&2) append(&borrowed_nodes,n);
+            if(flags&4) record_node_state(n,1);
+            if(flags&8) append(&state[id].pending,entries[2]);
+            RecordQuery q={.op=MOVE_RECORD,.type=&types[flags&1],.id=id};
+            int expected=(flags&1) ? 3 : (flags&2) ? 4 : (flags&4) ? 8 : (flags&8) ? 9 : 0;
+            assert(record_rule(q)==expected);
+            assert(!record_rule((RecordQuery){.op=MOVE_RECORD,.type=types,.id=1-id}));
+            assert(node_changes.count==!!(flags&4));
+        }
+        release_names(&state[id].pending);
+    }
+    records=NULL;
+    partials=NULL;
+    record_count=partial_count=0;
+    release_names(&record_bindings); release_names(&binding_types);
+    release_names(&locals); release_names(&borrowed_nodes);
+    free(node_changes.items);
+    node_changes.items=NULL;
+    node_changes.count=node_changes.capacity=0;
+    puts("結構移交優先序、同名宣告與缺欄隔離 32 組通過");
 }
 
 /* 不經來源表規模限制，直接驗證建構分段與最後完整性檢查。 */
@@ -2786,6 +2989,7 @@ int main(int argc,char **argv) {
     if(argc==2 && !strncmp(argv[1],"mixed-",6)) return reject_mixed_header(argv[1]);
     if(argc==2 && !strncmp(argv[1],"header-",7)) return reject_header(argv[1]);
     if(argc==2 && !strncmp(argv[1],"arg-",4)) return reject_call_argument(argv[1]);
+    if(argc==2 && !strncmp(argv[1],"owner-",6)) return reject_stale_owner(argv[1]);
     if(argc==2 && !strncmp(argv[1],"move-",5)) return move_rejection(argv[1]);
     if(argc==2 && !strncmp(argv[1],"type-",5)) return collection_rejection(argv[1]);
     if(argc==2 && !strncmp(argv[1],"site-",5)) return diagnostic_rejection(argv[1]);
@@ -2805,6 +3009,7 @@ int main(int argc,char **argv) {
     check_name_search();
     check_visible_binding();
     check_move_search();
+    check_exit_changes();
 #ifdef VOILES_LOOPS
     check_loop_pass();
 #endif
@@ -2825,10 +3030,12 @@ int main(int argc,char **argv) {
     check_collection_sites();
     check_call_edges();
     check_alias_prefix();
+    check_imported_owners();
     check_text_ownership();
     check_method_boundaries();
     check_flow_scans();
     check_graph_passes();
+    check_indirect_reads();
     check_growing_queue(1024);
     check_growing_queue(1025);
     check_growing_queue(2049);
@@ -2845,6 +3052,7 @@ int main(int argc,char **argv) {
     check_text_arguments(0);
     check_mixed_header(2049);
     check_mixed_header(2050);
+    check_record_move_order();
     check_record_construction();
     check_record_layout();
     check_output_batches();

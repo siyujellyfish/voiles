@@ -140,8 +140,7 @@ static int optional_rule(OptionalQuery q) {
     SeedMachine machine={.host=optional_host,.context=&q};
     return (int)voiles_optional_rules_entry(&machine);
 }
-static int optional_mask(Span n) {
-    size_t id=visible_slot(n);
+static int optional_mask_at(size_t id) {
     Span declaration=id==SIZE_MAX ? (Span){0} : locals.items[id];
     return optional_rule((OptionalQuery){.scan=OPTIONAL_LOOKUP,.declaration=declaration});
 }
@@ -149,9 +148,10 @@ static void register_optional(Span n,int mask) {
     if(optional_rule((OptionalQuery){.scan=OPTIONAL_REGISTER,.mask=mask,.declaration=n})) abort();
 }
 #else
-static int optional_mask(Span n) {
-    if(!optional_int_name(n)) return 0;
-    Span d=locals.items[local_index(n)];
+static int optional_mask_at(size_t id) {
+    if(id==SIZE_MAX) return 0;
+    Span d=locals.items[id];
+    if(!declaration_in(&optional_ints,d)) return 0;
     return declaration_in(&optional_integer_values,d) | (declaration_in(&optional_boolean_values,d)<<1) |
            (declaration_in(&optional_strings,d)<<2) | (declaration_in(&optional_decimals,d)<<3);
 }
@@ -163,6 +163,9 @@ static void register_optional(Span n,int mask) {
     if(mask&8) append(&optional_decimals,n);
 }
 #endif
+static int optional_mask(Span n) {
+    return optional_mask_at(visible_slot(n));
+}
 static int return_candidate(int test,int alternative,int mask) {
 #ifdef VOILES_OPTIONAL_RULES
     return optional_rule((OptionalQuery){.test=test,.alternative=alternative,.mask=mask});
@@ -312,7 +315,8 @@ enum CollectionMode {
 };
 #ifdef VOILES_BORROWS
 extern int64_t voiles_collection_entry(SeedMachine *);
-typedef struct { Span name; size_t slot; int access, target; } CollectionAccess;
+/* 查找後只保留該槽位，候選、借用和移交不可分別再次按拼字查找。 */
+typedef struct { size_t slot; int access, target; } CollectionAccess;
 
 static int64_t collection_fact(void *context,const char *op,const char *fact) {
     CollectionAccess *query=context;
@@ -326,9 +330,10 @@ static int64_t collection_fact(void *context,const char *op,const char *fact) {
         return 0;
     }
     if(strcmp(op,"collection_fact")) abort();
-    if(!strcmp(fact,"actual")) return optional_mask(query->name);
+    if(!strcmp(fact,"actual")) return optional_mask_at(query->slot);
     if(!strcmp(fact,"target") || !strcmp(fact,"all_changed")) return query->target;
-    if(!strcmp(fact,"outside_block")) return nesting>1 && query->slot<scope_base[nesting-1].ints;
+    if(!strcmp(fact,"nested")) return nesting>1;
+    if(!strcmp(fact,"outside_block") && nesting>1) return query->slot<scope_base[nesting-1].ints;
     if(!strcmp(fact,"kind")) return declared_collection(locals.items[query->slot]);
     if(!strcmp(fact,"access")) return query->access;
     if(!strcmp(fact,"outside_move_scope")) return query->slot<collection_move_floor;
@@ -344,11 +349,11 @@ static int64_t collection_fact(void *context,const char *op,const char *fact) {
 static int readable_optional(Span n,int candidate) {
     size_t slot=local_index(n);
 #ifdef VOILES_BORROWS
-    CollectionAccess query={n,slot,READ_OPTIONAL,candidate};
+    CollectionAccess query={slot,READ_OPTIONAL,candidate};
     SeedMachine machine={.context=&query,.host=collection_fact};
     return voiles_collection_entry(&machine)==0;
 #else
-    return !node_moved(locals.items[slot]) && (!candidate || (optional_mask(n)&candidate));
+    return !node_moved(locals.items[slot]) && (!candidate || (optional_mask_at(slot)&candidate));
 #endif
 }
 
@@ -397,7 +402,7 @@ static void reject_collection_return(void) {
 
 static int collection_access_result(size_t id,int mode,int target) {
 #ifdef VOILES_BORROWS
-    CollectionAccess query={locals.items[id],id,mode,target};
+    CollectionAccess query={id,mode,target};
     SeedMachine machine={.context=&query,.host=collection_fact};
     return (int)voiles_collection_entry(&machine);
 #else
@@ -482,8 +487,8 @@ static void candidate_diagnostic(int result,const char *declaration) {
     if(result) error("Optional 候選型別或所有權不符");
 }
 #ifdef VOILES_BORROWS
-static void candidate_access(Span n,size_t slot,int access,int mask,const char *declaration) {
-    CollectionAccess query={n,slot,access,mask};
+static void candidate_access(size_t slot,int access,int mask,const char *declaration) {
+    CollectionAccess query={slot,access,mask};
     SeedMachine machine={.context=&query,.host=collection_fact};
     int result=(int)voiles_collection_entry(&machine);
     candidate_diagnostic(result,declaration);
@@ -514,9 +519,9 @@ static void optional_value_at(int mask,enum OptionalUse use,const char *declarat
                 case OPTIONAL_ITEM: abort();
             }
         }
-        candidate_access(n,slot,access,mask,declaration);
+        candidate_access(slot,access,mask,declaration);
 #else
-        int source=optional_mask(n);
+        int source=optional_mask_at(slot);
         int result=0;
         if(node_moved(locals.items[slot])) result=1;
         else if(!moving && ((source&~mask) || (source&4))) result=5;
@@ -551,7 +556,7 @@ static void optional_value_at(int mask,enum OptionalUse use,const char *declarat
 static void optional_value(int mask,enum OptionalUse use) { optional_value_at(mask,use,NULL); }
 static void restore_optional(size_t slot) {
 #ifdef VOILES_BORROWS
-    CollectionAccess query={locals.items[slot],slot,RESTORE_OPTIONAL,0};
+    CollectionAccess query={slot,RESTORE_OPTIONAL,0};
     SeedMachine machine={.context=&query,.host=collection_fact};
     if(voiles_collection_entry(&machine)!=0) error("Optional 無法重新初始化");
 #else

@@ -30,7 +30,6 @@ static void default_value(Span type) {
 static void emit_record_move(size_t id,SeedRecord *record) {
     Span n=locals.items[id];
     check_record((RecordQuery){.op=MOVE_RECORD,.type=record,.id=id});
-    require_live_record(n); require_complete(n);
     transfer_binding(n);
     fprintf(out,"move_%zu(&local_%zu)",(size_t)(record-records),id);
 }

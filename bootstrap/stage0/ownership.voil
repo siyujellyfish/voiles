@@ -1,7 +1,6 @@
 import host
 
 fn branch()->int{
-    if(host.ownership_fact("exits") != 0 and host.ownership_fact("loop") == 0){return 0}
     if(host.ownership_fact("visible") == 0){return 0}
     const moved:int = host.ownership_fact("after")
     if(moved == host.ownership_fact("before")){return 0}
@@ -34,7 +33,13 @@ fn selection()->int{
 }
 
 fn main()->int{
-    if(host.ownership_fact("scan") != 0){return scan_changes()}
-    if(host.ownership_fact("branch") != 0){return branch()}
-    return selection()
+    if(host.ownership_fact("branch") == 0){return selection()}
+    # 一般提前離開不參與合流。迴圈仍可能續行，須保留外層移交檢查。
+    const scan:int = host.ownership_fact("scan")
+    if(host.ownership_fact("exits") != 0 and host.ownership_fact("loop") == 0){
+        if(scan != 0){return 3}
+        return 0
+    }
+    if(scan != 0){return scan_changes()}
+    return branch()
 }

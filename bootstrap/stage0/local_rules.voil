@@ -86,6 +86,12 @@ fn load_shared()->int{
 
 fn main()->int{
     const kind:int = host.local_fact("lookup")
+    # 0 未命中，1 已恢復持有，2 已移交。命中恢復事件也必須立即停止往前查。
+    if(kind == 3){
+        if(lookup(kind) == 0){return 0}
+        if(host.local_fact("moved") != 0){return 2}
+        return 1
+    }
     if(kind == 5){return load_globals()}
     if(kind == 6){return load_shared()}
     if(kind == 8){
