@@ -5,7 +5,7 @@ typedef enum { INT_DECLARE, INT_COMMIT, INT_READ, INT_ATOM } IntegerMode;
 typedef struct {
     IntegerMode mode;
     const char *declaration;
-    Span n;
+    Span n, owner;
     size_t slot;
     enum StandardResult standard;
 } IntegerFrame;
@@ -26,22 +26,22 @@ static int integer_fact(IntegerFrame *f,const char *key) {
         if(f->slot==SIZE_MAX && imported_text_slot(n)!=SIZE_MAX) return SLOT_TEXT;
         return slot_type(f->slot);
     }
-    if(!strcmp(key,"imported")) return reading_imported_entry;
+    if(!strcmp(key,"imported")) return reading_imported_entry && !local_shared_int(n);
     if(!strcmp(key,"alias")) {
         size_t alias=imported_int_index(n);
         if(alias==SIZE_MAX) return 0;
         f->n=imported_symbols.items[alias];
         return 1;
     }
-    if(!strcmp(key,"shared")) return contains(&shared_ints,n);
+    if(!strcmp(key,"shared")) return f->owner.n ? exported_index(f->owner,&shared_ints,n)!=SIZE_MAX : contains(&shared_ints,n);
     if(!strcmp(key,"private")) return n.p[0]=='_';
     if(!strcmp(key,"module_function")) {
-        return first_name_prefix(&functions,n,imported_count)!=SIZE_MAX;
+        return exported_index(f->owner,&functions,n)!=SIZE_MAX;
     }
     if(!strcmp(key,"text_result")) return contains(&text_results,n);
     if(!strcmp(key,"shared_text")) return contains(&shared_text,n);
     if(!strcmp(key,"module_text")) {
-        size_t slot=first_name_prefix(&shared_text,n,imported_text_count);
+        size_t slot=exported_index(f->owner,&shared_text,n);
         if(slot==SIZE_MAX) return 0;
         f->slot=slot;
         return 1;
@@ -54,7 +54,11 @@ static int integer_fact(IntegerFrame *f,const char *key) {
         return f->standard!=NOT_STANDARD;
     }
     if(!strcmp(key,"standard_int")) return f->standard==STANDARD_INT;
-    if(!strcmp(key,"module")) return qualified_module.n && same(n,qualified_module);
+    if(!strcmp(key,"module")) {
+        if(!is_qualifier(n)) return 0;
+        f->owner=n;
+        return 1;
+    }
     if(!strcmp(key,"uses_text")) return uses_text;
     if(!strcmp(key,"factory")) return factory(n)!=NULL;
     abort();

@@ -908,7 +908,7 @@ static int optional_call_allowed(int result,int mask,int imported) {
 extern int64_t voiles_node_calls_entry(SeedMachine *);
 typedef struct {
     int probe,optional,target,qualified;
-    Span name;
+    Span name, owner;
     SeedSignature *sig;
 } NodeInvocation;
 
@@ -925,7 +925,7 @@ static int64_t node_invoke_host(void *context,const char *op,const char *key) {
             return f->name.n!=0;
         }
         if(!strcmp(key,"name")) f->name=name();
-        else if(!strcmp(key,"member")) { f->name=name(); f->qualified=1; }
+        else if(!strcmp(key,"member")) { f->owner=f->name; f->name=name(); f->qualified=1; }
         else if(!strcmp(key,"multi")) multi_call(f->sig);
         else if(!strcmp(key,"remember")) remember_call(f->name,0);
         else abort();
@@ -934,10 +934,10 @@ static int64_t node_invoke_host(void *context,const char *op,const char *key) {
     if(strcmp(op,"invoke_fact")) abort();
     if(!strcmp(key,"probe")) return f->probe;
     if(!strcmp(key,"optional")) return f->optional;
-    if(!strcmp(key,"module")) return qualified_module.n && same(f->name,qualified_module);
+    if(!strcmp(key,"module")) return is_qualifier(f->name);
     if(!strcmp(key,"qualified")) return f->qualified;
     if(!strcmp(key,"private")) return f->name.p[0]=='_';
-    if(!strcmp(key,"exported")) return first_name_prefix(&functions,f->name,imported_count)!=SIZE_MAX;
+    if(!strcmp(key,"exported")) return exported_index(f->owner,&functions,f->name)!=SIZE_MAX;
     f->sig=signature_of(f->name);
     if(!strcmp(key,"optional_result")) return f->sig && optional_signature_mask(f->sig->result);
     if(!strcmp(key,"optional_allowed")) {
@@ -982,17 +982,18 @@ static int at_collection_call(void) {
     Span n=peek_word();
     const char *saved=cursor;
     cursor=n.p+n.n;
-    if(qualified_module.n && same(n,qualified_module) && take(".")) (void)name();
+    if(is_qualifier(n) && take(".")) (void)name();
     int found=n.n && at("(");
     cursor=saved;
     return found;
 }
 static void collection_call(int kind) {
     Span target=name();
-    int qualified=qualified_module.n && same(target,qualified_module) && take(".");
+    int qualified=is_qualifier(target) && take(".");
     if(qualified) {
+        Span owner=target;
         target=name();
-        size_t i=first_name_prefix(&functions,target,imported_count);
+        size_t i=exported_index(owner,&functions,target);
         if(target.p[0]=='_' || i==SIZE_MAX) error("未知或私有清單函式");
     }
     SeedSignature *sig=signature_of(target);

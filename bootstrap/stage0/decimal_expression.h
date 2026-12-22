@@ -49,7 +49,7 @@ static int real_fact(RealFrame *f,const char *key) {
     if(!strcmp(key,"local")) return decimal_name(f->name);
     if(!strcmp(key,"function")) return contains(&decimal_functions,f->name);
     if(!strcmp(key,"field")) return record_operand("float");
-    if(!strcmp(key,"shadowed")) return qualified_module.n && is(qualified_module,"float");
+    if(!strcmp(key,"shadowed")) return is_qualifier((Span){"float",5});
     if(!strcmp(key,"duplicate")) return same(f->first,f->name);
     abort();
 }

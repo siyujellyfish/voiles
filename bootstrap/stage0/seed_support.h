@@ -525,6 +525,7 @@ static int slot_type(size_t id) {
     return local_rule((LocalQuery){.kind=TYPE_OF_SLOT,.index=id,.name=locals.items[id]});
 }
 #include "binding_state.h"
+#include "module_scope.h"
 static int local_allowed(LocalRule kind,Span n) {
     LocalQuery q={.kind=kind,.name=n,.index=visible_slot(n)};
     return local_rule(q);
@@ -967,7 +968,7 @@ static inline void local_value(Span n) {
             fputs("shared_",out); write_span(imported_symbols.items[alias]); return;
         }
     }
-    if(!reading_imported_entry && contains(&shared_ints,n)) {
+    if(local_shared_int(n)) {
         fputs("shared_",out); write_span(n); return;
     }
     if(single_source_io) { cursor=n.p; error("靜態錯誤: 找不到已宣告且可讀取的具名變數"); }
@@ -977,13 +978,16 @@ static inline void local_value(Span n) {
 /* Resolve the source spelling before emitting the canonical record type. */
 static SeedRecord *visible_record(Span root) {
     if(reading_imported_entry) {
-        if(qualified_module.n && same(root,qualified_module) && take(".")) {
+        if(is_qualifier(root) && take(".")) {
             Span member=name();
-            SeedRecord *r=record_type(member);
+            SeedRecord *r=module_record(root,member);
             return r && (size_t)(r-records)<imported_records && member.p[0]!='_' ? r : NULL;
         }
         size_t i=first_name_index(&imported_aliases,root);
-        if(i!=SIZE_MAX) return record_type(imported_symbols.items[i]);
+        if(i!=SIZE_MAX) {
+            Span n=imported_symbols.items[i];
+            return active_module ? module_record(active_module->owners.items[i],n) : record_type(n);
+        }
     }
     SeedRecord *r=record_type(root);
     return r && (!reading_imported_entry || (size_t)(r-records)>=imported_records) ? r : NULL;
@@ -1043,7 +1047,7 @@ static Names async_functions;
 static inline void checked_call(Span target,int boolean,int awaited,int qualified) {
     if(imported_count && !qualified) {
         size_t slot=first_name_index(&imported_aliases,target);
-        if(slot!=SIZE_MAX) target=imported_symbols.items[slot];
+        if(slot!=SIZE_MAX) target=imported_function(slot);
         else if(first_name_prefix(&functions,target,imported_count)!=SIZE_MAX)
             error("不可直接呼叫未匯入的模組函式");
     }
@@ -1131,19 +1135,19 @@ static inline void atom(void) {
         if(standard_result(n)!=STANDARD_INT) error("一般整數運算需要 int 標準函式");
         emit_standard(n); return;
     }
-    if(qualified_module.n && same(n,qualified_module) && take(".")) {
+    if(is_qualifier(n) && take(".")) {
         Span symbol=name();
         if(symbol.p[0]=='_') error("私有模組成員");
         if(at("(")) {
-            size_t i=first_name_prefix(&functions,symbol,imported_count);
+            size_t i=exported_index(n,&functions,symbol);
             if(i==SIZE_MAX || contains(&text_results,symbol)) error("需要模組整數函式");
             checked_call(symbol,0,0,1);
         } else if(contains(&shared_text,symbol)) {
-            size_t id=first_name_prefix(&shared_text,symbol,imported_text_count);
+            size_t id=exported_index(n,&shared_text,symbol);
             if(id==SIZE_MAX) error("未知模組字串");
             text_byte_slot(id);
         } else {
-            if(!contains(&shared_ints,symbol)) error("未知共享整數");
+            if(exported_index(n,&shared_ints,symbol)==SIZE_MAX) error("未知共享整數");
             fputs("shared_",out); write_span(symbol);
         }
     } else if(!rust && (is(n,"len") || is(n,"stdout")) && starts("(") && uses_text) {
@@ -1386,7 +1390,7 @@ static inline void begin_function(void) {
         check_await(WAIT_ENTRY,n);
         append(&async_functions,n);
     }
-    if ((imported_count && contains(&imported_aliases,n)) || record_type(n) || contains(&functions,n)) error("重複函式");
+    if (import_name_taken(n) || record_type(n) || contains(&functions,n)) error("重複函式");
     append(&functions,n);
     locals.count=0;
     if(!rust && !host_imported) {
@@ -1470,6 +1474,7 @@ static inline void begin_function(void) {
                : ") {\nseed_enter(s, depth);\n",out);
 #ifndef VOILES_FUNCTION_HEADERS
     if(parameter_record && parameter_record->owns_text) {
+        owned_record_parameter=1;
         size_t id=(size_t)(parameter_record-records);
         fprintf(out,"__attribute__((cleanup(drop_%zu))) SeedRecord%zu local_0=argument_0;\n",id,id);
     }

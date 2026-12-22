@@ -16,7 +16,7 @@ enum { IS_DICT=1, TEXT_KEY, BOOL_KEY, BOOL_VALUE, ELEMENT_MASK, NESTED_LIST, PRO
 typedef struct {
     int query, kind, key, nested, optional, boolean;
     SeedRecord *record;
-    Span type;
+    Span type, owner;
     size_t slot;
 } ContainerType;
 static int builtin_collection(Span type);
@@ -46,12 +46,12 @@ static int64_t container_host(void *context,const char *op,const char *key) {
         abort();
     }
     if(t->query!=PROBE_COLLECTION) abort();
-    if(!strcmp(key,"qualified")) return qualified_module.n && same(peek_word(),qualified_module);
+    if(!strcmp(key,"qualified")) return is_qualifier(t->owner=peek_word());
     if(!strcmp(key,"name")) { (void)name(); return 0; }
     if(!strcmp(key,"private")) { Span n=peek_word(); return n.n && n.p[0]=='_'; }
     if(!strcmp(key,"imported")) return reading_imported_entry;
     if(!strcmp(key,"record")) {
-        t->record=record_type(peek_word());
+        t->record=is_qualifier(t->owner) ? module_record(t->owner,peek_word()) : record_type(peek_word());
         return t->record ? RECORD_LIST_BASE+(int)(t->record-records) : 0;
     }
     if(!strcmp(key,"owns_text") && t->record) return t->record->owns_text;
@@ -247,11 +247,12 @@ static int scan_collection_type(void) {
     } else if(!take("list") || !take("[")) goto fail;
     if(!dict) {
         Span n=peek_word();
-        if(qualified_module.n && same(n,qualified_module)) {
+        Span owner=n;
+        if(is_qualifier(owner)) {
             (void)name(); expect("."); n=peek_word();
             if(n.n && n.p[0]=='_') error("私有結構");
         } else if(reading_imported_entry && record_type(n)) goto fail;
-        SeedRecord *r=record_type(n);
+        SeedRecord *r=is_qualifier(owner) ? module_record(owner,n) : record_type(n);
         if(r) {
             (void)name(); expect("]");
             if(r->owns_text) error("結構清單目前限純值欄位");

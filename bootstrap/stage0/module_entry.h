@@ -1,6 +1,3 @@
-/* A single sibling module stays alive until all source spans are released. */
-static char *module_data, *module_path;
-
 #ifdef VOILES_SHARED_DECLARATIONS
 #include "event_unit.h"
 extern int64_t voiles_shared_declarations_entry(SeedMachine *);
@@ -107,7 +104,7 @@ static int entry_fact(ListEntry *e,const char *key) {
     if(!strcmp(key,"flag")) return at_bool_binding();
     if(!strcmp(key,"duplicate_list")) return same(e->binding,e->bytes);
     if(!strcmp(key,"record")) {
-        e->record=record_type(name());
+        e->record=module_record(e->module,name());
         return e->record!=NULL;
     }
     if(!strcmp(key,"private_record")) return e->record->name.p[0]=='_';
@@ -214,7 +211,7 @@ static void entry_flags(void) {
 
 static SeedRecord *entry_call(Span module,Span bytes) {
     expect("list"); expect("["); entry_reference(module); expect(".");
-    SeedRecord *record=record_type(name());
+    SeedRecord *record=module_record(module,name());
     if(!record || record->name.p[0]=='_') error("未知或私有結構");
     expect("]"); expect("="); entry_reference(module); expect(".");
     Span fn=name();
@@ -360,8 +357,7 @@ static int module_rule(Span symbol,Span alias) {
 static int module_rule(Span symbol,Span alias) {
     if(alias.n) return symbol.p[0]=='_' || is(alias,"main") || contains(&imported_aliases,alias);
     if(contains(&functions,(Span){"main",4})) return 2;
-    if(!imported_symbols.count) return 0;
-    if(list_functions.count || decimal_functions.count) return 3;
+    if(imported_symbols.count && (list_functions.count || decimal_functions.count)) return 3;
     for(size_t i=0;i<imported_symbols.count;i++) {
         Span n=imported_symbols.items[i];
         if(!contains(&functions,n) && !record_type(n) &&
@@ -390,18 +386,36 @@ static void check_module(Span symbol,Span alias) {
 typedef struct {
 #ifdef VOILES_IMPORTS
     EventBudget budget;
-    const char *pass;
+    int records;
 #endif
+    size_t current, ordered, next, binding;
     Span module, symbol;
-    const char *site, *entry_file, *entry_source, *body;
-    char *path;
+    const char *site;
+    SeedModule *known, *cycle;
 } ImportFrame;
+
+/* 索引在擴容後仍有效。DFS 完成後才把 active_module 指向固定的表。 */
+static size_t add_module(Span n,const char *path,const char *data,size_t parent) {
+    size_t id=module_names.count, capacity=module_names.capacity;
+    append(&module_names,n);
+    if(capacity!=module_names.capacity) {
+        if(module_names.capacity>SIZE_MAX/sizeof *modules) error("模組過多");
+        SeedModule *p=realloc(modules,module_names.capacity*sizeof *p);
+        if(!p) error("記憶體不足");
+        modules=p;
+    }
+    modules[id]=(SeedModule){.path=path,.data=data,.body=data,.parent=parent};
+    return id;
+}
+
+static void use_module(size_t i) {
+    file=modules[i].path;
+    source=modules[i].data;
+    cursor=modules[i].body;
+}
 
 static void open_import(ImportFrame *frame) {
     Span module=frame->module;
-    frame->entry_file=file;
-    frame->entry_source=source;
-    frame->body=cursor;
     const char *slash=strrchr(file,'/');
     size_t prefix=slash ? (size_t)(slash-file)+1 : 0;
     char *path=malloc(prefix+module.n+sizeof ".voil");
@@ -410,49 +424,97 @@ static void open_import(ImportFrame *frame) {
     memcpy(path+prefix,module.p,module.n);
     memcpy(path+prefix+module.n,".voil",sizeof ".voil");
     import_file=file; import_source=source; import_site=frame->site;
-    file=frame->path=path;
-    source=cursor=module_data=load(path);
+    char *data=load(path);
     import_file=NULL;
+    modules[frame->current].body=cursor;
+    modules[frame->current].child=module_names.count;
+    frame->current=add_module(module,path,data,frame->current);
+    use_module(frame->current);
 }
 
-static int import_action(ImportFrame *frame,const char *key) {
-    if(!strcmp(key,"module")) frame->module=name();
-    else if(!strcmp(key,"named")) {
-        frame->symbol=frame->module;
-        frame->module=name();
-    } else if(!strcmp(key,"next")) {
+static void select_module(ImportFrame *f) {
+    size_t id=modules[f->next].order;
+    active_module=&modules[id];
+    use_module(id);
+    imported_symbols.count=0;
+    imported_aliases=active_module->aliases;
+    f->binding=0;
+    imported_records=record_count;
+    imported_count=active_module->functions_begin=functions.count;
+    imported_text_count=active_module->texts_begin=shared_text.count;
+    active_module->ints_begin=shared_ints.count;
+    reading_imported_entry=imported_records || imported_count || imported_text_count || shared_ints.count;
+    diagnostic=(DiagnosticSite){0};
+}
+
+static void bind_import(size_t i) {
+    Span n=active_module->symbols.items[i], owner=active_module->owners.items[i];
+    SeedRecord *r=module_record(owner,n);
+    if(r) n=r->name;
+    else if(exported_index(owner,&functions,n)==SIZE_MAX &&
+            exported_index(owner,&shared_ints,n)==SIZE_MAX &&
+            exported_index(owner,&shared_text,n)==SIZE_MAX) {
+        cursor=n.p;
+        error("未知模組成員");
+    }
+    append(&imported_symbols,n);
+}
+
+static int import_action(ImportFrame *f,const char *key) {
+    if(!strcmp(key,"module")) {
+        space(); f->site=cursor;
         expect("import");
-        frame->symbol=name();
-        expect("from");
-        entry_reference(frame->module);
-    } else if(!strcmp(key,"alias") || !strcmp(key,"original")) {
-        Span alias=!strcmp(key,"alias") ? name() : frame->symbol;
-        check_module(frame->symbol,alias);
-        append(&imported_symbols,frame->symbol);
-        append(&imported_aliases,alias);
-    } else if(!strcmp(key,"open")) open_import(frame);
+        f->module=name();
+    } else if(!strcmp(key,"named")) {
+        f->symbol=f->module;
+        f->module=name();
+    } else if(!strcmp(key,"alias") || !strcmp(key,"original") || !strcmp(key,"qualified")) {
+        SeedModule *m=&modules[f->current];
+        int qualified=!strcmp(key,"qualified");
+        Span alias=qualified ? f->module : !strcmp(key,"alias") ? name() : f->symbol;
+        if(contains(&m->qualifiers,alias) || contains(&m->aliases,alias)) error("無效或重複的匯入名稱");
+        if(qualified) append(&m->qualifiers,alias);
+        else {
+            check_module(f->symbol,alias);
+            append(&m->aliases,alias);
+            append(&m->symbols,f->symbol);
+            append(&m->owners,f->module);
+        }
+        f->known=module_for(f->module);
+    } else if(!strcmp(key,"cycle")) {
+        size_t line,column;
+        voiles_position(source,f->site,&line,&column);
+        fprintf(stderr,"%s:%zu:%zu: 循環匯入：%s",file,line,column,f->known->path);
+        f->cycle=f->known;
+    } else if(!strcmp(key,"link")) {
+        f->cycle=&modules[f->cycle->child];
+        fprintf(stderr," → %s",f->cycle->path);
+    } else if(!strcmp(key,"open")) open_import(f);
+    else if(!strcmp(key,"finish")) {
+        SeedModule *m=&modules[f->current];
+        m->body=cursor;
+        m->finished=1;
+        modules[f->ordered++].order=f->current;
+        f->current=m->parent;
+        if(f->current!=SIZE_MAX) use_module(f->current);
+    } else if(!strcmp(key,"select")) select_module(f);
+    else if(!strcmp(key,"bind")) bind_import(f->binding++);
     else if(!strcmp(key,"shared")) {
         read_shared_integers();
         read_shared_text();
-        imported_text_count=shared_text.count;
     } else if(!strcmp(key,"record")) seed_record();
-    else if(!strcmp(key,"signatures")) {
-        imported_records=record_count;
-        scan_scalar_signatures();
-    } else if(!strcmp(key,"parse")) parse_program();
+    else if(!strcmp(key,"signatures")) scan_scalar_signatures();
+    else if(!strcmp(key,"parse")) parse_program();
     else if(!strcmp(key,"validate")) check_module((Span){0},(Span){0});
-    else if(!strcmp(key,"remember")) imported_count=functions.count;
-    else if(!strcmp(key,"restore")) {
-        file=frame->entry_file;
-        source=frame->entry_source;
-        cursor=frame->body;
-        module_path=frame->path;
-        reading_imported_entry=1;
-    } else if(!strcmp(key,"qualified")) {
-        qualified_module=frame->module;
-        imported_count=functions.count;
+    else if(!strcmp(key,"advance")) {
+        active_module->functions_end=functions.count;
+        active_module->texts_end=shared_text.count;
+        active_module->ints_end=shared_ints.count;
+        active_module=NULL;
+        ++f->next;
     } else if(!strcmp(key,"entry")) {
-        entry_main(frame->module);
+        if(module_names.count!=2 || active_module->qualifiers.count!=1) error("清單入口需要單一相鄰模組");
+        entry_main(active_module->qualifiers.items[0]);
         return 1;
     } else abort();
     return 0;
@@ -462,59 +524,91 @@ static int import_action(ImportFrame *frame,const char *key) {
 #include "seed_runtime.h"
 extern int64_t voiles_imports_entry(SeedMachine *);
 static int64_t import_dispatch(void *context,const char *op,const char *key) {
+    ImportFrame *f=context;
     if(!strcmp(op,"at")) return at(key);
     if(!strcmp(op,"import_take")) return take(key);
-    ImportFrame *frame=context;
     if(!strcmp(op,"import_action")) {
-        if(strcmp(key,"bindings") && strcmp(key,"records")) return import_action(frame,key);
-        if(frame->pass) abort();
-        frame->pass=key;
-        SeedMachine machine={.context=frame,.host=import_dispatch};
-        int64_t result=run_event_unit(voiles_imports_entry,machine,&frame->budget);
-        frame->pass=NULL;
-        return result;
+        if(strcmp(key,"records")) return import_action(f,key);
+        ImportFrame records={.records=1};
+        SeedMachine machine={.context=&records,.host=import_dispatch};
+        return run_event_unit(voiles_imports_entry,machine,&records.budget);
     }
     if(strcmp(op,"import_fact")) abort();
-    if(!strcmp(key,"bindings") || !strcmp(key,"records")) return frame->pass && !strcmp(key,frame->pass);
-    if(!strcmp(key,"more")) return take_event(&frame->budget);
+    if(!strcmp(key,"records")) return f->records;
+    if(!strcmp(key,"more")) return take_event(&f->budget);
+    if(!strcmp(key,"cycle")) return f->cycle!=NULL;
+    if(!strcmp(key,"link")) return f->cycle!=&modules[f->current];
+    if(!strcmp(key,"discover")) return f->current!=SIZE_MAX;
+    if(!strcmp(key,"known")) return f->known!=NULL;
+    if(!strcmp(key,"finished")) return f->known->finished;
+    if(!strcmp(key,"pending")) return f->next<f->ordered;
+    if(!strcmp(key,"select")) return active_module==NULL;
+    if(!strcmp(key,"binding")) return f->binding<active_module->aliases.count;
     if(!strcmp(key,"named")) return imported_symbols.count!=0;
+    if(!strcmp(key,"root")) return active_module==modules;
     if(!strcmp(key,"lists")) return list_functions.count!=0;
     abort();
 }
-static int read_import(ImportFrame *frame) {
-    SeedMachine machine={.context=frame,.host=import_dispatch};
-    return (int)voiles_imports_entry(&machine);
+static int read_import(ImportFrame *f) {
+    SeedMachine machine={.context=f,.host=import_dispatch};
+    return (int)run_event_unit(voiles_imports_entry,machine,&f->budget);
 }
 #else
-static int read_import(ImportFrame *frame) {
-    import_action(frame,"module");
-    if(take("from")) {
-        import_action(frame,"named");
-        import_action(frame,take("as")?"alias":"original");
-        while(at("import")) {
-            import_action(frame,"next");
-            import_action(frame,take("as")?"alias":"original");
+static int read_import(ImportFrame *f) {
+    while(f->current!=SIZE_MAX) {
+        if(!at("import")) { import_action(f,"finish"); continue; }
+        import_action(f,"module");
+        if(take("from")) {
+            import_action(f,"named");
+            import_action(f,take("as")?"alias":"original");
+        } else import_action(f,"qualified");
+        if(!f->known) import_action(f,"open");
+        else if(!f->known->finished) {
+            import_action(f,"cycle");
+            while(f->cycle!=&modules[f->current]) import_action(f,"link");
+            return -1;
         }
     }
-    import_action(frame,"open");
-    if(at("import")) return -1;
-    import_action(frame,"shared");
-    while(at("struct")) import_action(frame,"record");
-    import_action(frame,"signatures");
-    import_action(frame,"parse");
-    import_action(frame,"validate");
-    if(imported_symbols.count) import_action(frame,"remember");
-    import_action(frame,"restore");
-    if(imported_symbols.count) return 0;
-    return import_action(frame,list_functions.count?"entry":"qualified");
+    while(f->next<f->ordered) {
+        import_action(f,"select");
+        while(f->binding<active_module->aliases.count) import_action(f,"bind");
+        if(imported_symbols.count) import_action(f,"validate");
+        if(active_module==modules) return list_functions.count ? import_action(f,"entry") : 0;
+        import_action(f,"shared");
+        while(at("struct")) import_action(f,"record");
+        import_action(f,"signatures");
+        import_action(f,"parse");
+        import_action(f,"validate");
+        import_action(f,"advance");
+    }
+    return 0;
 }
 #endif
 
 static int parse_imported_entry(void) {
     space();
-    ImportFrame frame={.site=cursor};
-    if(!take("import") || at("host")) { cursor=frame.site; return 0; }
+    const char *start=cursor;
+    int imports=take("import") && !at("host");
+    cursor=start;
+    if(!imports) return 0;
+    const char *base=strrchr(file,'/');
+    base=base ? base+1 : file;
+    size_t length=strlen(base);
+    if(length>=5 && !strcmp(base+length-5,".voil")) length-=5;
+    add_module((Span){base,length},file,source,SIZE_MAX);
+    ImportFrame frame={0};
     int result=read_import(&frame);
-    if(result<0) error("種子只支援單層匯入");
+    if(result==-1) { fprintf(stderr," → %s\n",frame.known->path); exit(1); }
+    if(result<0) abort();
     return result;
+}
+
+static void release_modules(void) {
+    for(size_t i=0;i<module_names.count;i++) {
+        SeedModule *m=&modules[i];
+        if(i) { free((void *)m->path); free((void *)m->data); }
+        free(m->qualifiers.items); free(m->aliases.items);
+        free(m->symbols.items); free(m->owners.items);
+    }
+    free(module_names.items); free(modules);
 }

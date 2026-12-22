@@ -183,7 +183,7 @@ static int compound_return(void) {
     if(!take("+=")) { cursor=saved; return 0; }
     diagnostic.role=VALUE_EFFECT;
     require_initialized(target);
-    if(!reading_imported_entry && contains(&shared_ints,target) && !contains(&locals,target) && !bool_name(target)) {
+    if(local_shared_int(target) && !contains(&locals,target) && !bool_name(target)) {
         fputs("int64_t previous=shared_",out); write_span(target); fputs(";\n",out);
         native_sum(0); emit_arithmetic_site(operation);
         fputs("operand_0=seed_add(previous,operand_0); shared_",out); write_span(target);

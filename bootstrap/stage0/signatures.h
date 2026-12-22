@@ -1,3 +1,10 @@
+static int same_argument_type(Span a,Span b) {
+    if(a.n!=b.n || !a.n) return a.n==b.n;
+    if(a.p==b.p) return 1;
+    if(!same(a,b)) return 0;
+    return !active_module || record_type(a)==record_type(b);
+}
+
 /* 各表按解析順序遍歷，完整走完一張表時自動重置。 */
 #ifdef VOILES_SIGNATURES
 #include "event_unit.h"
@@ -69,7 +76,7 @@ static int64_t signature_host(void *context,const char *op,const char *key) {
     if(!strcmp(key,"same_name")) return same(named_arguments.items[i],parameters.items[j]);
     if(!strcmp(key,"same_type")) {
         Span a=argument_types.items[i], b=parameter_types.items[j];
-        return a.n==b.n && (!a.n || same(a,b));
+        return same_argument_type(a,b);
     }
     abort();
 }
@@ -105,7 +112,7 @@ static int verify_signatures(void) {
         if(!rust && named_arguments.items[i].n && !same(named_arguments.items[i],parameters.items[j]))
             return 4;
         Span expected=parameter_types.items[j], actual=argument_types.items[i];
-        if(expected.n!=actual.n || (expected.n && !same(expected,actual))) return 5;
+        if(!same_argument_type(expected,actual)) return 5;
     }
     for(size_t i=0;i<calls.count;i++) if(contains(&decimal_functions,calls.items[i])) return 6;
     for(size_t i=0;i<nullary_calls.count;i++)

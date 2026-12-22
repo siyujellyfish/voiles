@@ -15,6 +15,8 @@ static int dispatch_fact(MethodDispatch *d,const char *key) {
     if(!strcmp(key,"bool") || !strcmp(key,"int")) return is(d->key.type,key);
     if(!strcmp(key,"argument")) return d->key.type.n!=0;
     if(!strcmp(key,"found")) {
+        if(d->mode!=METHOD_DECLARE && d->record->source!=source && d->key.name.p[0]=='_')
+            error("私有結構方法");
         d->index=find_method(d->key);
         return d->index!=method_count;
     }

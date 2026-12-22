@@ -17,7 +17,7 @@ static int64_t method_host(void *context,const char *op,const char *key) {
     }
     if(strcmp(op,"method_fact") || !q->next) abort();
     Method *m=&methods[q->next-1];
-    if(!strcmp(key,"receiver")) return same(m->record,q->key.record);
+    if(!strcmp(key,"receiver")) return m->record.p==q->key.record.p;
     if(!strcmp(key,"name")) return same(m->name,q->key.name);
     if(!strcmp(key,"empty")) return !q->key.type.n;
     if(!strcmp(key,"nullary")) return !m->type.n;
@@ -36,7 +36,7 @@ static size_t find_method(Method key) {
 static size_t find_method(Method key) {
     for(size_t i=0;i<method_count;i++) {
         Method m=methods[i];
-        if(same(key.record,m.record) && same(key.name,m.name) &&
+        if(key.record.p==m.record.p && same(key.name,m.name) &&
            (key.type.n ? m.type.n && same(key.type,m.type) : !m.type.n)) return i;
     }
     return method_count;
@@ -235,6 +235,7 @@ static void record_method(SeedRecord *r) {
 
 static size_t resolve_method(SeedRecord *r,Span n) {
     expect("(");
+    if(r->source!=source && n.p[0]=='_') error("私有結構方法");
     int boolean=at("true") || at("false") || bool_name(peek_word());
     Method key={.record=r->name,.name=n};
     if(!at(")")) key.type=boolean?(Span){"bool",4}:(Span){"int",3};

@@ -118,13 +118,6 @@ static inline int contains(const Names *names,Span n) {
 static inline size_t first_name_prefix(const Names *table,Span target,size_t limit) {
     return first_name_filtered(table,target,limit,NULL,NULL);
 }
-static int imported_int_filter(size_t index,void *context) {
-    (void)context;
-    return contains(&shared_ints,imported_symbols.items[index]);
-}
-static size_t imported_int_index(Span n) {
-    return first_name_filtered(&imported_aliases,n,imported_aliases.count,imported_int_filter,NULL);
-}
 static size_t visible_slot(Span n) {
     return binding_index(&locals,n,locals.count,BY_NAME);
 }

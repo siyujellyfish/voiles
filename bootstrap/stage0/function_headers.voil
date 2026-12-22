@@ -135,6 +135,7 @@ fn record_parameter()->int{
     if(host.function_fact("owns_text") == 0){
         return status + host.emit(" local_0) {\nseed_enter(s, depth);\n")
     }
+    status = status + host.function_step("unwind")
     status = status + host.emit(" argument_0) {\nseed_enter(s, depth);\n")
     status = status + host.emit("__attribute__((cleanup(drop_") + host.function_step("record_id")
     status = status + host.emit("))) SeedRecord") + host.function_step("record_id")

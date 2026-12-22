@@ -23,7 +23,7 @@ static int instance_fact(InstanceFrame *f,const char *key) {
     if(!strcmp(key,"partial")) return f->pending.count!=0;
     if(!strcmp(key,"same")) return record_type(local_record_type(locals.items[f->from]))==f->type;
     if(!strcmp(key,"imported")) return reading_imported_entry && (size_t)(f->type-records)<imported_records;
-    if(!strcmp(key,"module")) return same(name(),qualified_module);
+    if(!strcmp(key,"module")) return record_qualifier(name(),f->type);
     if(!strcmp(key,"element")) return same(name(),f->type->name);
     if(!strcmp(key,"more")) return f->field<f->type->fields.count;
     if(!strcmp(key,"bool") || !strcmp(key,"float")) return is(f->type->types.items[f->field],key);

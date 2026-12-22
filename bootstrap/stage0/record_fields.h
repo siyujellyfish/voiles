@@ -20,7 +20,7 @@ static int member_fact(MemberFrame *m,const char *key) {
     if(!strcmp(key,"member_value")) return diagnostic.role==VALUE_MEMBER;
     if(!strcmp(key,"record_value")) return diagnostic.role==VALUE_RECORD;
     if(!strcmp(key,"rust")) return rust;
-    if(!strcmp(key,"duplicate_type")) return record_type(m->n) || contains(&functions,m->n);
+    if(!strcmp(key,"duplicate_type")) return import_name_taken(m->n) || record_type(m->n) || contains(&functions,m->n);
     if(!strcmp(key,"method")) return starts("fn");
     if(!strcmp(key,"duplicate_field")) return contains(&m->r->fields,m->n);
     if(!strcmp(key,"public")) return program_diagnostics && !single_source_io;

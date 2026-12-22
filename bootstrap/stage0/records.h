@@ -10,7 +10,7 @@ static size_t record_count, imported_records;
 static Names record_bindings, binding_types;
 static Names parameter_types, argument_types, factories, factory_types;
 static SeedRecord *returned_record;
-static int uses_text;
+static int uses_text, owned_record_parameter;
 static void record_method(SeedRecord *record);
 static inline int at(const char *token);
 static unsigned nesting;
@@ -36,9 +36,30 @@ static SeedRecord *factory(Span fn);
 static Span record_name(const void *data,size_t i) {
     return ((const SeedRecord *)data)[i].name;
 }
+static int record_in_source(size_t i,void *context) {
+    return records[i].source==context;
+}
+static SeedRecord *source_record(const char *data,Span type) {
+    size_t i=first_name_scan(record_count,type,record_name,records,record_in_source,(void *)data);
+    return i==SIZE_MAX ? NULL : &records[i];
+}
 static SeedRecord *record_type(Span type) {
+    if(!type.n || !record_count) return NULL;
+    /* 已綁定的形參、區域值和產碼原型都保存宣告本身的跨度。 */
+    if(active_module) {
+        size_t id=first_identity_scan(record_count,type,record_name,records);
+        return id==SIZE_MAX ? source_record(source,type) : &records[id];
+    }
     size_t i=first_name_scan(record_count,type,record_name,records,NULL,NULL);
     return i==SIZE_MAX ? NULL : &records[i];
+}
+static SeedRecord *module_record(Span module,Span type) {
+    if(!active_module) return record_type(type);
+    SeedModule *m=module_for(module);
+    return m ? source_record(m->data,type) : NULL;
+}
+static int record_qualifier(Span module,const SeedRecord *r) {
+    return is_qualifier(module) && module_record(module,r->name)==r;
 }
 static Span local_record_type(Span declaration) {
     size_t i=declaration_index(&record_bindings,declaration);
@@ -73,7 +94,7 @@ static void default_value(Span type);
 static void seed_record(void) {
     if(rust) error("結構種子目前只支援 C 輸出");
     expect("struct"); Span n=name();
-    if(record_type(n) || contains(&functions,n)) error("重複結構名稱");
+    if(import_name_taken(n) || record_type(n) || contains(&functions,n)) error("重複結構名稱");
     SeedRecord *r=allocate_record(n);
     expect("{");
     while(!take("}")) {

@@ -21,9 +21,11 @@ fn main()->int{
         return 0
     }
     if(host.module_fact("has_main") != 0){return 2}
-    if(host.module_fact("named") == 0){return 0}
-    if(host.module_fact("list_functions") != 0 or host.module_fact("decimal_functions") != 0){return 3}
-    if(host.module_next("symbols") != 0){return 4}
+    if(host.module_fact("named") != 0){
+        if(host.module_fact("list_functions") != 0 or host.module_fact("decimal_functions") != 0){return 3}
+        if(host.module_next("symbols") != 0){return 4}
+    }
+    # 在讀下一份來源前封閉目前檔案的呼叫，避免由後面的同名函式補足。
     if(host.module_next("calls") != 0){return 5}
     if(host.module_next("bool_calls") != 0){return 6}
     return 0
