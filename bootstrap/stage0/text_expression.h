@@ -110,6 +110,7 @@ static void run_string(StringFrame frame) {
         case -9: value_failure("模板結果需要 const"); break;
         case -10: error("重複區域名稱"); break;
         case -11: error("不支援的字串跳脫"); break;
+        case -12: error("索引負號後需要整數常值"); break;
         default: abort();
     }
 }

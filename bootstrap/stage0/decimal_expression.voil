@@ -31,10 +31,15 @@ fn atom()->int{
     var status:int = host.real_step("name") + host.real_step("initialized")
     if(host.real_fact("local") != 0){return status + host.real_step("local")}
     if(host.real_fact("function") == 0){return -3}
-    status = status + host.expect("(") + host.real_write("v_") + host.real_step("symbol")
-    status = status + host.real_write("(s,depth+1,") + host.real_step("expression")
-    status = status + host.expect(",") + host.real_write(",") + host.real_step("expression")
-    return status + host.expect(")") + host.real_write(")")
+    # C 不保證引數求值順序。先依來源順序完成兩項，再檢查被呼叫函式的錯誤。
+    status = status + host.expect("(") + host.real_write("({ int64_t left=") + host.real_step("expression")
+    status = status + host.expect(",") + host.real_write("; int64_t right=") + host.real_step("expression")
+    status = status + host.expect(")") + host.real_write("; ")
+    const imported:int = host.real_fact("host")
+    if(imported == 0){status = status + host.real_write("SEED_CHECK(")}
+    status = status + host.real_write("v_") + host.real_step("symbol") + host.real_write("(s,depth+1,left,right)")
+    if(imported == 0){status = status + host.real_write(")")}
+    return status + host.real_write("; })")
 }
 
 fn product()->int{

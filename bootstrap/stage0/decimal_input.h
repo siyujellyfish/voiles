@@ -179,9 +179,13 @@ static void decimal_atom(void) {
         else {
             if(!contains(&decimal_functions,n)) error("需要 float 運算元");
             expect("(");
-            fputs("v_",out); write_span(n); fputs("(s,depth+1,",out);
-            decimal_expression(); expect(","); fputs(",",out);
-            decimal_expression(); expect(")"); fputs(")",out);
+            fputs("({ int64_t left=",out);
+            decimal_expression(); expect(","); fputs("; int64_t right=",out);
+            decimal_expression(); expect(")"); fputs("; ",out);
+            if(!host_imported) fputs("SEED_CHECK(",out);
+            fputs("v_",out); write_span(n); fputs("(s,depth+1,left,right)",out);
+            if(!host_imported) fputs(")",out);
+            fputs("; })",out);
         }
     }
     --decimal_depth;

@@ -2,7 +2,11 @@ import host
 
 fn index()->int{
     var status:int = host.expect("[")
-    if(host.string_take("-") != 0){status = status + host.string_write("-")}
+    # 負號只屬於整數常值。具名索引直接讀取已保存的有號值。
+    if(host.string_take("-") != 0){
+        if(host.string_fact("digit") == 0){return -12}
+        status = status + host.string_write("-")
+    }
     if(host.string_fact("digit") != 0){
         status = status + host.string_step("integer")
     }else{

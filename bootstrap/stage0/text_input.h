@@ -262,8 +262,12 @@ static void text_byte_slot(size_t id);
 #else
 static void text_index(void) {
     expect("[");
-    if(take("-")) fputs("-",out);
+    int negative=take("-");
     space();
+    if(negative) {
+        if(!digit(*cursor)) error("索引負號後需要整數常值");
+        fputs("-",out);
+    }
     if(digit(*cursor)) integer_literal();
     else {
         Span n=name();

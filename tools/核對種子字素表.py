@@ -1,4 +1,5 @@
 """用實際來源逐筆核對字素區間，錯誤資料不可產出部分標頭。"""
+from hashlib import sha256
 from pathlib import Path
 import re
 import subprocess
@@ -38,7 +39,16 @@ def verify(generator, source, result=None, row=None):
 root = Path(__file__).resolve().parents[1]
 src = root / 'bootstrap/stage0'
 compiler = Path(sys.argv[1]).resolve(strict=True)
-data = (root / 'src/grapheme_data.rs').read_text(encoding='utf-8')
+# 固定儲存庫內 Unicode 15.1.0 的衍生表與對應授權，升級時連同官方向量一併核對。
+source = (root / 'src/grapheme_data.rs').read_bytes()
+notice = (root / 'src/Unicode-License.txt').read_bytes()
+if sha256(source).hexdigest() != '1774d94afe20debb8762cb3dad794093e6ac0ab5db9b83b3c4da988d6a7ac285':
+    raise AssertionError('Unicode 15.1.0 資料表與固定版本不符')
+if sha256(notice).hexdigest() != '489bef018d50a1adeec1bd7d142f1f7b061b1de9b65d60225dcd26179708de48':
+    raise AssertionError('Unicode 15.1.0 授權與固定版本不符')
+if (compiler.parent / 'Unicode-License.txt').read_bytes() != notice:
+    raise AssertionError('編譯器隨附的 Unicode 授權與來源不同')
+data = source.decode('utf-8')
 header = (compiler.parent / 'seed_tables.h').read_text(encoding='utf-8')
 assert header == expected(data)
 with tempfile.TemporaryDirectory() as temp:

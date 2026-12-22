@@ -1,8 +1,23 @@
 import host
 
+# 索引或鍵只求值一次。取值失敗時先傳遞錯誤，不建立別名。
+fn lookup()->int{
+    if(host.selection_action("dictionary") == 0){
+        const index:int = host.selection_action("index") + host.emit("AUTO_NODE selected=SEED_CHECK(select_index(local_")
+        return index + host.selection_action("slot") + host.emit(",operand_0,SEED_SITE));\n")
+    }
+    var status:int = host.selection_action("key") + host.emit("AUTO_NODE selected=SEED_CHECK(select_key(local_")
+    status = status + host.selection_action("slot")
+    if(host.selection_action("text_key") != 0){return status + host.emit(",0,key,SEED_SITE));\n")}
+    return status + host.emit(",key,NULL,SEED_SITE));\n")
+}
+
 fn bind_element()->int{
     const kind:int = host.selection_action("select")
-    if(kind == 1){return host.selection_action("boolean")}
+    if(kind == 1){
+        const flag:int = host.selection_action("boolean") + host.emit("int64_t b_")
+        return flag + host.selection_action("name") + host.emit("=scalar(selected,SEED_SITE);\n")
+    }
     var status:int = host.selection_action("borrow")
     if(kind == 2){
         status = status + host.selection_action("record")
@@ -11,19 +26,19 @@ fn bind_element()->int{
         }
         return status
     }
-    if(kind == 3){return status + host.selection_action("optional") + host.selection_action("node")}
-    if(kind == 4){return status + host.selection_action("list") + host.selection_action("node")}
-    if(kind == 5){return status + host.selection_action("integer")}
+    if(kind == 3 or kind == 4){
+        if(kind == 3){status = status + host.selection_action("optional")}
+        else{status = status + host.selection_action("list")}
+        return status + host.emit("Node *local_") + host.selection_action("base") + host.emit("=selected;\n")
+    }
+    if(kind == 5){
+        return status + host.emit("int64_t local_") + host.selection_action("base") + host.emit("=scalar(selected,SEED_SITE);\n")
+    }
     return -2
 }
 
 fn main()->int{
-    var status:int = 0
-    if(host.selection_action("dictionary") != 0){
-        status = host.selection_action("key")
-    }else{
-        status = host.selection_action("index")
-    }
+    var status:int = lookup()
     if(host.selection_action("alias") == 0){return -1}
     status = status + bind_element()
     if(status != 0){return status}

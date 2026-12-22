@@ -156,6 +156,49 @@ with tempfile.TemporaryDirectory() as directory:
             check_body('return ' + expression, execute=False)
             check_body('return ' + expression + '+', valid=False, execute=False)
 
+    # 兩個引數都會失敗時，先求值的左項決定錯誤位置。函式返回後必須立即傳遞錯誤，
+    # 不能等到下一次運算，否則直接返回或離開 try 都可能跳過處理器。
+    decimals = ('fn divide(a:float,b:float)->float{\n    return a/b\n}\n'
+                'fn reverse(a:float,b:float)->float{\n    return b/a\n}\n'
+                'fn relay(a:float,b:float)->float{return divide(a,b)}\n')
+    left = 'divide(1.0,0.0)'
+    right = 'reverse(0.0,1.0)'
+    for public in (False, True):
+        for expr in (left, 'relay(1.0,0.0)', 'divide(' + left + ',1.0)',
+                     'divide(1.0,' + right + ')', 'divide(' + left + ',' + right + ')'):
+            check_body('try{const n:float=' + expr + '\nreturn 0}except EvaluationError{return 42}',
+                       header=decimals, public=public)
+        check_body('try{if(' + left + '!=0.0){return 0}else{return 1}}except EvaluationError{return 42}',
+                   header=decimals, public=public)
+        check_body('try{const n:float=divide(divide(12.0,2.0),reverse(2.0,4.0))\n'
+                   'if(n!=3.0){return 0}else{return 42}}except EvaluationError{return 1}',
+                   header=decimals, public=public)
+
+    for first, second, line in ((left, right, 2), (right, left, 5)):
+        body = 'const n:float=divide(' + first + ',' + second + ')\nreturn 0'
+        check_body(body, header=decimals, public=True, execute=False)
+        actual = subprocess.run([rebuilt, 'run', path], env=dict(os.environ, VOILES_PUBLIC_CLI='1'),
+                                capture_output=True, encoding='utf-8', timeout=20)
+        if (actual.returncode, actual.stdout, actual.stderr) != (1, '', f'{path}:{line}:5: 執行期錯誤：運算失敗\n'):
+            raise AssertionError((body, actual))
+
+    # 索引及鍵各只求值一次。中途失敗時應退出 with，釋放已取得的值並保留原容器。
+    selections = [
+        'var a:list[int]=[0,41]\nvar ids:list[int]=[8,1]\nwith a[ids.pop()] as x{return x+len(ids)}',
+        'var d:dict{int,int}={1:41}\nvar ids:list[int]=[8,1]\nwith d[ids.pop()] as x{return x+len(ids)}',
+        'var d:dict{bool,bool}={false:true,true:false}\nwith d[false] as x{if(x){return 42}else{return 0}}',
+        'var d:dict{str,int}={"a":0,"a\\0b":1}\nconst k:str="a\\0b"\nd.set(k,42)\nwith d[k] as x{return x}',
+        'var d:dict{str,list[int]}={"甲":[40,2]}\nwith d["甲"] as row{with row[0] as x{with row[1] as y{return x+y}}}',
+        'var a:list[Optional[int]]=[none,42]\nwith a[1] as x{if(x!=none){return x}}\nreturn 0',
+        'var a:list[int]=[42]\ntry{with a[1] as x{return 0}}except EvaluationError{return a.pop()}',
+        'var a:list[int]=[42]\ntry{with a[-1] as x{return 0}}except EvaluationError{return a.pop()}',
+        'var d:dict{str,int}={"甲":42}\ntry{with d["乙"] as x{return 0}}except EvaluationError{with d["甲"] as x{return x}}',
+        'var d:dict{int,int}={1:42}\ntry{with d[1/0] as x{return 0}}except EvaluationError{with d[1] as x{return x}}',
+    ]
+    for public in (False, True):
+        for body in selections:
+            check_body(body, public=public)
+
     def check_condition(expr, **options):
         check_body('if(' + expr + '){return 42}else{return 0}', **options)
 
