@@ -23,13 +23,20 @@ IFS= read -r version < "$root/VERSION"
 case "$version" in
     ''|*[!A-Za-z0-9.+-]*) echo "無效的 VERSION" >&2; exit 1 ;;
 esac
-cc -std=c11 -O2 -Wall -Wextra -Werror "$src/seed.c" -o "$work/seed"
+# 最初的翻譯器只讀解析器子集。seed.c 僅供獨立對照測試。
+mkdir "$work/initial"
+cp "$src/primer.c" "$src/parser_ops.def" "$work/initial/"
+(cd "$work/initial" && cc -std=c11 -O2 -Wall -Wextra -Werror primer.c -o "$work/seed")
+link_parser() (
+    cd "$1"
+    cc -std=c11 -O2 -Wall -Wextra -Werror -I"$src" "-DVOILES_VERSION=\"$version\"" parser.c "$src/stage.c" -o voiles
+)
 previous=$work/seed
 for generation in 1 2; do
     dir=$work/$generation
     mkdir "$dir"
     "$previous" emit-c "$src/parser.voil" > "$dir/parser.c"
-    (cd "$dir" && cc -std=c11 -O2 -Wall -Wextra -Werror -I"$src" "-DVOILES_VERSION=\"$version\"" parser.c "$src/stage.c" -o voiles)
+    link_parser "$dir"
     previous=$dir/voiles
 done
 cmp "$work/1/parser.c" "$work/2/parser.c"
@@ -179,6 +186,13 @@ for spec in $units; do
 done
 cmp "$work/digits.c" "$work/rebuilt/digits.c"
 cmp "$work/parser.c" "$work/rebuilt/parser.c"
+# 由後代的精簡記號路徑重建解析器，再用它讀回自己的來源與編譯器入口。
+link_parser "$work/rebuilt"
+cmp "$work/2/voiles" "$work/rebuilt/voiles"
+"$work/rebuilt/voiles" emit-c "$src/parser.voil" > "$work/roundtrip-parser.c"
+cmp "$work/parser.c" "$work/roundtrip-parser.c"
+"$work/rebuilt/voiles" emit-c "$root/bootstrap/compiler.voil" > "$work/roundtrip-compiler.c"
+cmp "$work/compiler.c" "$work/roundtrip-compiler.c"
 cmp "$work/compiler.c" "$work/rebuilt/compiler.c"
 link_compiler "$work/rebuilt"
 cmp "$work/compiler" "$work/rebuilt/compiler"
@@ -205,5 +219,5 @@ cp "$root/src/Unicode-License.txt" "$out/Unicode-License.txt"
 cp "$root/src/struct_stage/native_os.c" "$root/src/struct_stage/native_collection.c" "$root/src/struct_stage/native_scalar.c" "$root/src/struct_stage/native_decimal.c" "$root/src/struct_stage/native_text.c" "$out/"
 cp "$src/seed_runtime.h" "$src/seed_machine.h" "$out/"
 mv "$work/rebuilt/compiler" "$out/compiler" || { rm -f -- "$out/seed_runtime.h"; exit 1; }
-mv "$work/2/voiles" "$out/voiles" || { rm -f -- "$out/compiler" "$out/seed_runtime.h"; exit 1; }
+mv "$work/rebuilt/voiles" "$out/voiles" || { rm -f -- "$out/compiler" "$out/seed_runtime.h"; exit 1; }
 mv "$work/rebuilt/lexer" "$out/lexer" || { rm -f -- "$out/voiles" "$out/compiler" "$out/seed_runtime.h"; exit 1; }

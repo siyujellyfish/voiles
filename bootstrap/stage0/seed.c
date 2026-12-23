@@ -1,4 +1,4 @@
-/* 僅供首代建置；後續解析器由 parser.voil 產生。 */
+/* 保留完整 C 路徑供獨立對照測試。正式引導由 primer.c 翻譯 parser.voil。 */
 #include "seed_support.h"
 
 static void body(void) {
