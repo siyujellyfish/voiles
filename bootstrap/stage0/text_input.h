@@ -33,6 +33,32 @@ static int loop_continues[192];
 static Names multi_parameters, text_results, parameters, consuming, named_arguments;
 static int text_result;
 static inline void scalar_call(Span target,int boolean);
+static inline void checked_call(Span target,int boolean,int awaited,int qualified);
+
+static int returns_text(Span n) {
+    size_t slot=first_name_index(&imported_aliases,n);
+    if(slot!=SIZE_MAX) n=imported_function(slot);
+    return contains(&text_results,n);
+}
+
+/* 預讀只識別實際呼叫，區域字串的 move 或借用不能當成函式名稱。
+   限定呼叫必須查所指模組自己的匯出，不得只在全域表找到同名函式。 */
+static int text_call_ahead(void) {
+    const char *saved=cursor;
+    Span n=peek_word();
+    if(!n.n) return 0;
+    cursor=n.p+n.n;
+    int result=0;
+    if(is_qualifier(n) && take(".")) {
+        Span member=peek_word();
+        if(member.n && member.p[0]!='_' && exported_index(n,&functions,member)!=SIZE_MAX) {
+            cursor=member.p+member.n;
+            result=at("(") && contains(&text_results,member);
+        }
+    } else if(at("(")) result=returns_text(n);
+    cursor=saved;
+    return result;
+}
 static unsigned result_depth;
 
 #ifndef VOILES_BORROWS
@@ -498,8 +524,13 @@ static void text_expression(void) {
     else if(at("f") && peek_word().p[1]=='"') { expect("f"); text_literal(1); }
     else {
         Span origin=name();
-        if(at("(")) {
-            if(!contains(&text_results,origin)) value_failure("需要已宣告的字串函式");
+        if(is_qualifier(origin) && take(".")) {
+            Span member=name();
+            if(member.p[0]=='_' || exported_index(origin,&functions,member)==SIZE_MAX ||
+               !at("(") || !contains(&text_results,member)) value_failure("需要已宣告的字串函式");
+            checked_call(member,0,0,1);
+        } else if(at("(")) {
+            if(!returns_text(origin)) value_failure("需要已宣告的字串函式");
             scalar_call(origin,0);
         } else {
             size_t id=text_id(origin);

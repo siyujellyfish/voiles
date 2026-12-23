@@ -613,6 +613,7 @@ env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子持有�
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子結構參數.py" "$work/standalone-parser" "$work/seed/compiler" "$work/seed/lexer"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子模組移交.py" "$work/standalone-parser" "$work/seed/compiler"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子等待清理.py" "$work/standalone-parser" "$work/seed/compiler"
+env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子公開簽章.py" "$work/standalone-parser" "$work/seed/compiler"
 
 # 兩代各自核對續讀、跨表釋放和入口資源的所有權。
 "$work/seed/compiler" emit-c "$src/release_tables.voil" >"$work/release.c"

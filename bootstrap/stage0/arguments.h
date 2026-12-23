@@ -107,6 +107,7 @@ typedef struct {
     SeedSignature sig;
     Span parameter, type;
     const char *saved;
+    int text_parameter;
 } HeaderScan;
 typedef struct {
     HeaderScan *frame;
@@ -144,6 +145,7 @@ static int64_t header_scan_host(void *context,const char *op,const char *key) {
     if(!strcmp(key,"symbol")) return scan_seed_symbol("字串未結束");
     if(!strcmp(key,"begin")) {
         f->saved=cursor;
+        f->text_parameter=0;
         *sig=(SeedSignature){.function=name(),.scalar=1};
         append(&source_function_names,sig->function);
         return 0;
@@ -164,7 +166,9 @@ static int64_t header_scan_host(void *context,const char *op,const char *key) {
     }
     if(!strcmp(key,"name")) { f->parameter=name(); return 1; }
     if(!strcmp(key,"duplicate")) return contains(&sig->names,f->parameter);
+    if(!strcmp(key,"text_parameter")) return f->text_parameter;
     if(!strcmp(key,"append")) {
+        if(is(f->type,"str")) f->text_parameter=1;
         append(&sig->names,f->parameter);
         append(&sig->types,f->type);
         return 1;
@@ -198,6 +202,7 @@ static void scan_scalar_signatures(void) {
    argument emission. Resource signatures keep their existing path. */
 static int scan_scalar_header(void) {
     const char *saved=cursor;
+    int text_parameter=0;
     SeedSignature sig={.function=name(),.scalar=1};
     append(&source_function_names,sig.function);
     if(!take("(")) goto skip;
@@ -208,6 +213,7 @@ static int scan_scalar_header(void) {
         if(take("int")) kind=(Span){"int",3};
         else if(take("float")) kind=(Span){"float",5};
         else if(take("bool")) kind=(Span){"bool",4};
+        else if(take("str")) { kind=(Span){"str",3}; text_parameter=1; }
         else {
             kind=scan_signature_type();
             if(!kind.n) goto skip;
@@ -225,7 +231,10 @@ static int scan_scalar_header(void) {
         sig.result=scan_signature_type();
         if(!sig.result.n) goto skip;
     }
-    if(!sig.names.count && !node_signature_type(sig.result) && !is(sig.result,"none")) goto skip;
+    if(text_parameter || (!sig.names.count && !node_signature_type(sig.result) && !is(sig.result,"none"))) {
+        if(is(sig.result,"str") && at("{")) append(&text_results,sig.function);
+        goto skip;
+    }
     if(collection_type_kind(sig.result)>=RECORD_LIST_BASE && sig.types.count>1 &&
        is(sig.types.items[0],"list[int]")) goto skip;
     if(!at("{")) goto skip;

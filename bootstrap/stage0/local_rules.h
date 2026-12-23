@@ -44,6 +44,7 @@ static int64_t local_fact(void *context,const char *op,const char *key) {
     if(!strcmp(key,"local_member")) return declaration_in(q->lookup,slot);
     if(!strcmp(key,"pending_slot")) return declaration_in(&uninitialized,slot);
     if(!strcmp(key,"outer")) return nesting && q->index<scope_base[nesting-1].ints;
+    if(!strcmp(key,"parameter_scope")) return nesting==1 && !single_source_io && !host_imported;
     if(!strcmp(key,"text")) return declaration_in(&text_locals,slot);
     if(!strcmp(key,"decimal")) return declaration_in(&decimal_locals,slot);
     if(!strcmp(key,"optional")) return declaration_in(&optional_ints,slot);
@@ -101,6 +102,7 @@ static int local_rule(LocalQuery q) {
     if(bool_name(q.name)) return 0;
     if(q.index==SIZE_MAX) return 1;
     if(!nesting || q.index>=scope_base[nesting-1].ints) return 0;
+    if(nesting==1 && !single_source_io && !host_imported) return 0;
     if(q.kind==DECLARE_COLLECTION) return slot_type(q.index)>0;
     return q.kind==DECLARE_INT && !rust && slot_type(q.index)==SLOT_INT &&
            !declaration_in(&borrowed_nodes,locals.items[q.index]);

@@ -1077,7 +1077,7 @@ static inline void checked_call(Span target,int boolean,int awaited,int qualifie
         Span type={0};
         space();
         if(digit(*cursor)) integer_literal();
-        else if(!rust && (at("\"") || contains(&text_results,peek_word()))) {
+        else if(!rust && (at("\"") || text_call_ahead())) {
             uses_text=1;
             type=(Span){"str",3};
             text_expression();
@@ -1178,7 +1178,7 @@ static inline void atom(void) {
         expect(")"); fputs(rust?")?":")",out);
     } else if(!starts("(")) local_value(n);
     else {
-        if(contains(&text_results,n) || factory(n)) value_failure("結果不可當作整數");
+        if(returns_text(n) || factory(n)) value_failure("結果不可當作整數");
         scalar_call(n,0);
     }
 }

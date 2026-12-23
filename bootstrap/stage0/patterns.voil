@@ -38,6 +38,7 @@ fn main()->int{
         if(wildcard != 0){return -1}
         if(host.pattern_action("has_labels") != 0){status = status + host.pattern_action("else")}
         wildcard = host.pattern_action("wildcard")
+        if(wildcard != 0 and host.pattern_action("is_bool") != 0 and host.pattern_action("pair") != 0){return -4}
         if(wildcard == 0){
             status = label()
             if(status < 0){return status}

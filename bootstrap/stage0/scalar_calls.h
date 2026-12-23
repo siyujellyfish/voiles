@@ -34,7 +34,7 @@ static int invoke_fact(ScalarCall *f,const char *key) {
     if(!strcmp(key,"none")) return is(f->signature->result,"none");
     if(!strcmp(key,"node")) return node_signature_type(f->signature->result);
     if(!strcmp(key,"digit")) return digit(*cursor);
-    if(!strcmp(key,"text_result")) return contains(&text_results,peek_word());
+    if(!strcmp(key,"text_result")) return text_call_ahead();
     if(!strcmp(key,"collection")) return collection_kind(f->arg);
     if(!strcmp(key,"text")) return text_name(f->arg);
     if(!strcmp(key,"record")) return f->type.n!=0;

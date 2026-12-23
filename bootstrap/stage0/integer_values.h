@@ -38,7 +38,7 @@ static int integer_fact(IntegerFrame *f,const char *key) {
     if(!strcmp(key,"module_function")) {
         return exported_index(f->owner,&functions,n)!=SIZE_MAX;
     }
-    if(!strcmp(key,"text_result")) return contains(&text_results,n);
+    if(!strcmp(key,"text_result")) return f->owner.n ? contains(&text_results,n) : returns_text(n);
     if(!strcmp(key,"shared_text")) return contains(&shared_text,n);
     if(!strcmp(key,"module_text")) {
         size_t slot=exported_index(f->owner,&shared_text,n);
