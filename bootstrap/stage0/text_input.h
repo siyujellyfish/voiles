@@ -283,7 +283,7 @@ static int text_name(Span n) {
     return imported_text_slot(n)!=SIZE_MAX || local_in(&text_locals,n);
 }
 
-static size_t text_id(Span n) {
+static size_t text_source_id(Span n) {
 #ifdef VOILES_BORROWS
     BorrowVisit visit={.mode=READ_TEXT,.name=n};
     switch(run_binding(&visit)) {
@@ -309,6 +309,24 @@ static size_t text_id(Span n) {
     if(alias!=SIZE_MAX) last_alias_read[alias]=parsed_calls;
     return owner_slot(id);
 #endif
+}
+
+static void text_conflict(void);
+
+/* HC14-A 以宣告身分核對持有者。借用來源解析本身不讀取內容。
+   同句先讀別名再讀原值必須立即拒絕。反過來或跨句使用舊別名，
+   由既有失效紀錄回報第一次讀取持有者的語句。 */
+static size_t text_id(Span n) {
+    size_t id=text_source_id(n);
+    if(!public_cli || single_source_io || !aliases.count || id<shared_text.count) return id;
+    Span owner=locals.items[id];
+    if(visible_slot(n)!=id) {
+        if(!declaration_in(&borrowed_text_reads,owner)) append(&borrowed_text_reads,owner);
+    } else {
+        if(declaration_in(&borrowed_text_reads,owner)) text_conflict();
+        invalidate_borrows(id);
+    }
+    return id;
 }
 
 #ifdef VOILES_TEXT_EXPRESSION
@@ -608,7 +626,7 @@ static void text_binding(void) {
         text_literal(formatted);
     } else if(at_borrow()) {
         Span origin=name();
-        size_t id=text_id(origin);
+        size_t id=text_source_id(origin);
         expect("."); expect("borrow"); expect("("); expect(")");
         if(borrow_source(local_index(origin),mutable)<0)
             error("借用來源不可變或已是借用");

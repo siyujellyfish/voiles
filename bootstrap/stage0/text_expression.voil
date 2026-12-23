@@ -118,7 +118,7 @@ fn expression()->int{
 }
 
 fn alias()->int{
-    var status:int = host.string_step("origin") + host.string_step("resolve")
+    var status:int = host.string_step("origin") + host.string_step("loan_source")
     status = status + host.expect(".") + host.expect("borrow") + host.expect("(") + host.expect(")")
     if(host.string_fact("source") < 0){return -7}
     if(host.string_fact("conflict") != 0){return -8}

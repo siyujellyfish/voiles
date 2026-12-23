@@ -796,7 +796,7 @@ int main(int argc,char **argv) {
     free(delayed_names.items); free(delayed_sites.items);
     free(last_alias_read); free(named_arguments.items);
     free(shared_text.items); free(aliases.items); free(owners.items); free(invalid_aliases.items); free(invalidations);
-    free(text_locals.items);
+    free(text_locals.items); free(borrowed_text_reads.items);
     free(decimal_functions.items); free(decimal_locals.items);
     free(tokens); free(list_results.items); free(list_flags);
     free(list_functions.items); free(writable_ints.items);

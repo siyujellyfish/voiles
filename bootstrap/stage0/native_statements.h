@@ -996,15 +996,15 @@ static int64_t statement_host(void *context,const char *op,const char *key) {
     if(!strcmp(key,"typed")) diagnostic.typed_local=1;
     else if(!strcmp(key,"try_flag")) return optional_flag_binding();
     else if(!strcmp(key,"standard")) { emit_standard(name()); fputs(";\n",out); }
-    else if(!strcmp(key,"match")) native_match();
+    else if(!strcmp(key,"match")) checked_flow_exit(native_match());
     else if(!strcmp(key,"none")) { diagnostic.role=VALUE_EFFECT; emit_none_call(); fputs(";\n",out); }
     else if(!strcmp(key,"delayed")) declare_delayed();
-    else if(!strcmp(key,"with")) native_with();
+    else if(!strcmp(key,"with")) checked_flow_exit(native_with());
     else if(!strcmp(key,"optional")) optional_binding();
     else if(!strcmp(key,"collection")) collection_binding();
     else if(!strcmp(key,"method")) collection_method();
-    else if(!strcmp(key,"try")) native_try();
-    else if(!strcmp(key,"if")) flow_if();
+    else if(!strcmp(key,"try")) checked_flow_exit(native_try());
+    else if(!strcmp(key,"if")) checked_flow_exit(flow_if());
     else if(!strcmp(key,"loop")) native_loop();
     else if(!strcmp(key,"text")) text_binding();
     else if(!strcmp(key,"decimal")) decimal_binding();
@@ -1028,15 +1028,15 @@ static void native_simple_body(void) {
     }
     if(at_bool_binding() || at_collection_binding() || at_optional_binding()) diagnostic.typed_local=1;
     if(optional_flag_binding()) return;
-    if(at("match")) native_match();
+    if(at("match")) checked_flow_exit(native_match());
     else if(at_none_call()) { diagnostic.role=VALUE_EFFECT; emit_none_call(); fputs(";\n",out); }
     else if(delayed_declaration()) declare_delayed();
-    else if(at("with")) native_with();
+    else if(at("with")) checked_flow_exit(native_with());
     else if(at_optional_binding()) optional_binding();
     else if(at_collection_binding()) collection_binding();
     else if(collection_kind(peek_word())) collection_method();
-    else if(at("try")) native_try();
-    else if(at("if")) flow_if();
+    else if(at("try")) checked_flow_exit(native_try());
+    else if(at("if")) checked_flow_exit(flow_if());
     else if(at("while") || at("for")) native_loop();
     else if(at_text_binding()) text_binding();
     else if(at_decimal_binding()) decimal_binding();

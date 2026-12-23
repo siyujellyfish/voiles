@@ -2,7 +2,8 @@ from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from bootstrap import build
+from bootstrap import build, build_native
+from p28_native_parity import PublicParity
 from p29_public_matrix import verify_public_matrix
 
 seed = Path(sys.argv[1]).resolve(strict=True)
@@ -31,9 +32,8 @@ with TemporaryDirectory() as tmp:
     repo = Path(__file__).resolve().parents[1]
     assert (stage.parent / "compiler.rs").read_bytes() == (repo / "bootstrap/compiler_seed.inc").read_bytes()
 
-    def invoke(cli, *args):
-        p = subprocess.run([cli, *args], capture_output=True, encoding="utf-8", timeout=30)
-        return p.returncode, p.stdout, p.stderr
+    candidate = build_native(root / "native-cli")
+    invoke = PublicParity(next_stage, candidate, root / "native-products")
 
     verify_public_matrix((seed, stage, next_stage), root)
 
@@ -4492,3 +4492,5 @@ fn main(){
         assert all(code == 1 and not output and diagnostic for code, output, diagnostic in results), results
         public.write_text(invalid, encoding="utf-8")
         assert invoke(next_stage, "check", public)[0] == 1
+
+    invoke.finish()

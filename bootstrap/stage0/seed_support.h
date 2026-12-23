@@ -12,7 +12,7 @@ static int seed_returns_bool, program_diagnostics;
 static int rust, host_imported, public_cli, single_source_io;
 static const char *return_site;
 static FILE *out;
-static Names functions, calls, locals, mutable_slots;
+static Names functions, calls, locals, mutable_slots, borrowed_text_reads;
 static Span pending_local;
 static Names shared_ints;
 static Span qualified_module;
@@ -313,6 +313,7 @@ static inline void statement_site(void) {
     space();
     if(last_emitted_site==cursor) return;
     last_emitted_site=cursor;
+    borrowed_text_reads.count=0;
     diagnostic.field_error=NULL;
     const char *end=cursor;
     if(first(*end)) end=scan_source_span(end,0);

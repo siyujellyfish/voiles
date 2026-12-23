@@ -1,0 +1,61 @@
+"""在 P28 寫入下一份來源前，將公開命令與執行產物交給原生 CLI 對照。"""
+from collections import Counter
+import os
+from pathlib import Path
+import subprocess
+
+
+def invoke(cli, *args):
+    p = subprocess.run([cli, *args], capture_output=True, encoding="utf-8", timeout=30)
+    return p.returncode, p.stdout, p.stderr
+
+
+class PublicParity:
+    modes = ("check", "run", "build", "pack")
+
+    def __init__(self, reference, candidate, products):
+        self.reference = reference
+        self.candidate = candidate
+        self.products = products
+        self.products.mkdir()
+        self.pending = {}
+        self.counts = Counter()
+        self.errors = []
+
+    def compare(self, mode, context, expected, actual):
+        self.counts[mode] += 1
+        # 成功時兩串流都須一致。錯誤文字及位置另有 CLI 逐字回歸。
+        if (expected[:2] != actual[:2] or bool(expected[2]) != bool(actual[2])
+                or (expected[0] == 0 and expected[2] != actual[2])):
+            self.errors.append((mode, context, expected, actual))
+
+    def __call__(self, cli, *args):
+        result = invoke(cli, *args)
+        if cli in self.pending:
+            product, context = self.pending.pop(cli)
+            self.compare("產物", context, result, invoke(product, *args))
+        elif cli == self.reference and args and args[0] in self.modes:
+            mode, source, *rest = args
+            context = Path(source).read_text(encoding="utf-8")[:500]
+            if mode in ("build", "pack"):
+                flag, output = rest
+                assert flag == "-o" and output not in self.pending, args
+                product = self.products / f"{mode}-{self.counts[mode]}"
+                actual = invoke(self.candidate, mode, source, flag, product)
+                if result[0] == 0:
+                    if product.is_file() and os.access(product, os.X_OK):
+                        self.pending[output] = product, (mode, context)
+                    else:
+                        self.errors.append((mode, context, "缺少可執行產物", actual))
+                elif os.path.lexists(product):
+                    self.errors.append((mode, context, "拒絕後仍有產物", actual))
+            else:
+                actual = invoke(self.candidate, *args)
+            self.compare(mode, context, result, actual)
+        return result
+
+    def finish(self):
+        print("P28 原生對照", dict(self.counts), "差異", len(self.errors), flush=True)
+        assert not self.errors, self.errors[:12]
+        assert not self.pending, list(self.pending)
+        assert all(self.counts[key] for key in (*self.modes, "產物")), self.counts

@@ -1,3 +1,16 @@
+/* 公開模組沿用 scalar_flow::branch_block 的退出規則。只在整條語句
+   完成後檢查，else if 中的一段返回不代表外層各臂都已退出。 */
+static int checked_flow_exit(int closed) {
+    if(closed && public_cli && !single_source_io && !host_imported) {
+        space();
+        if(*cursor && !at("}")) {
+            finish_declaration();
+            error("靜態錯誤: 控制轉移後不可再有語句");
+        }
+    }
+    return closed;
+}
+
 /* 每個區塊獨立保存 Optional 證明，僅交給首個緊鄰的 if。 */
 static int flow_action(Span *proof,const char *key) {
     if(!strcmp(key,"site")) {
@@ -7,13 +20,13 @@ static int flow_action(Span *proof,const char *key) {
 #endif
         return 0;
     }
-    if(!strcmp(key,"match")) return native_match();
-    if(!strcmp(key,"with")) return native_with();
-    if(!strcmp(key,"try")) return native_try();
+    if(!strcmp(key,"match")) return checked_flow_exit(native_match());
+    if(!strcmp(key,"with")) return checked_flow_exit(native_with());
+    if(!strcmp(key,"try")) return checked_flow_exit(native_try());
     if(!strcmp(key,"if")) {
         optional_present_proof=*proof;
         *proof=(Span){0};
-        return flow_if();
+        return checked_flow_exit(flow_if());
     }
     if(!strcmp(key,"break")) { expect("break"); fputs("break;\n",out); return 1; }
     if(!strcmp(key,"continue")) {
