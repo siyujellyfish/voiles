@@ -240,7 +240,7 @@ static int at_decimal_binding(void) {
 }
 
 static void decimal_binding(void) {
-    diagnostic.role=VALUE_DECIMAL;
+    diagnostic.role=VALUE_SCALAR;
 #ifdef VOILES_LOCAL_HEADERS
     LocalHeader h={.kind=DECL_FLOAT};
     int mutable=local_header(&h)==2;

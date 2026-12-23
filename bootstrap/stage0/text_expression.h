@@ -83,7 +83,7 @@ static int64_t string_host(void *context,const char *op,const char *key) {
     else if(!strcmp(key,"member")) f->n=name();
     else if(!strcmp(key,"qualified")) checked_call(f->n,0,0,1);
     else if(!strcmp(key,"resolve")) f->id=text_id(f->origin);
-    else if(!strcmp(key,"loan_source")) f->id=text_source_id(f->origin);
+    else if(!strcmp(key,"loan_source")) f->id=text_source_id(f->origin,1);
     else if(!strcmp(key,"move")) transfer_text(local_index(f->origin));
     else if(!strcmp(key,"index")) text_index();
     else if(!strcmp(key,"id")) fprintf(out,"%zu",f->id);
@@ -111,7 +111,7 @@ static void run_string(StringFrame frame) {
         case -4: error("字串運算過深"); break;
         case -5: value_failure("需要已宣告的字串函式"); break;
         case -6: error("需要可變字串"); break;
-        case -7: error("借用來源不可變或已是借用"); break;
+        case -7: reject_borrow_source(0); break;
         case -8: text_conflict(); break;
         case -9: value_failure("模板結果需要 const"); break;
         case -10: error("重複區域名稱"); break;

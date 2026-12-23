@@ -7,6 +7,7 @@ typedef struct {
     const char *saved;
     size_t expired, moves;
     Names *changes, remaining;
+    TextRestore reason;
     BranchFrame branch;
 } BranchBody;
 
@@ -79,9 +80,9 @@ static int run_branch_body(BranchBody frame) {
     free(frame.branch.yes.items);
     free(frame.branch.no.items);
     if(result==-1) error("字串縮限返回需結束區塊");
-    if(result==-2) error("區塊離開前必須恢復外層持有狀態");
+    if(result==-2) reject_unrestored(frame.reason);
     if(result!=0 && result!=1) abort();
     return (int)result;
 }
-static int flow_branch(Names *changes) { return run_branch_body((BranchBody){.changes=changes}); }
+static int flow_branch(Names *changes,TextRestore reason) { return run_branch_body((BranchBody){.changes=changes,.reason=reason}); }
 static int flow_if(void) { return run_branch_body((BranchBody){.conditional=1}); }

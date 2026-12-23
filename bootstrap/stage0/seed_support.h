@@ -708,6 +708,7 @@ static inline void bool_binding(void) {
     } else if(!local_allowed(WRITE_BOOL,n)) error("需要可變 bool");
 #endif
     expect("=");
+    if(declaration) diagnostic.role=VALUE_SCALAR;
     single_expression(declaration ? "bool_initial" : "bool_assign");
     if(rust || declaration) { fputs(rust ? "v_" : "b_",out); write_span(n); }
     fputs(rust ? " = " : (declaration ? "; {\n" : "{\n"),out);
