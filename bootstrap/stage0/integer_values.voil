@@ -40,9 +40,14 @@ fn read()->int{
     const kind:int = host.int_fact("type")
     if(kind == -4){return -4}
     if(kind > 0){
-        if(kind != 1){return -5}
-        status = status + host.int_step("writable_slot") + host.expect(".") + host.expect("pop")
-        return status + host.expect("(") + host.expect(")") + host.int_step("pop")
+        if(kind != 1 and kind != 2){return -5}
+        status = status + host.int_step("writable_slot") + host.expect(".")
+        if(kind == 1 and host.int_take("pop") != 0){
+            return status + host.expect("(") + host.expect(")") + host.int_step("pop")
+        }
+        if(kind == 1){status = status + host.expect("append")}
+        else{status = status + host.expect("set")}
+        return status + host.expect("(") + host.int_step("update") + host.expect(")")
     }
     if(kind == -2){
         if(host.int_take(".") == 0){return status + host.int_step("byte")}

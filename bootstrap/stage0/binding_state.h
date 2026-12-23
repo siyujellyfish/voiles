@@ -166,7 +166,7 @@ static void record_node_state(Span binding,int moved) {
     node_changes.items[node_changes.count++]=(NodeChange){binding,moved};
 }
 
-/* 保留分支、迴圈對字串及結構移交的既有限制，重新賦值不算新移交。 */
+/* 結構保留原有移交限制，字串按區塊另計尚未復原的外層宣告。 */
 static size_t restricted_moves;
 static void transfer_binding(Span binding) {
     record_node_state(binding,1);

@@ -84,6 +84,7 @@ static int64_t integer_host(void *context,const char *op,const char *key) {
     else if(!strcmp(key,"bind")) append(&locals,pending_local);
     else if(!strcmp(key,"initialized")) require_initialized(n);
     else if(!strcmp(key,"writable_slot")) f->slot=collection_slot(n,1);
+    else if(!strcmp(key,"update")) collection_update_value(f->slot,slot_type(f->slot));
     else if(!strcmp(key,"pop")) fprintf(out,"SEED_CHECK(pop_number(local_%zu,SEED_SITE))",f->slot);
     else if(!strcmp(key,"byte")) text_byte(n);
     else if(!strcmp(key,"parse")) fprintf(out,"parse_int(local_%zu,SEED_SITE)",text_id(n));

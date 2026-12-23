@@ -28,6 +28,18 @@ static void report_expired_alias(size_t index,const char *reason) {
     error(reason);
 }
 static int writable_slot(size_t index);
+/* 保護臂可能在回填之前故障。最內層 try 的入口涵蓋所有外層宣告。 */
+static size_t protected_text_floor;
+static int outer_text_slot(size_t id) {
+    return nesting>1 && id<scope_base[nesting-1].ints;
+}
+static int text_moved_on_entry(size_t id) {
+    return node_moved_at(locals.items[id],scope_base[nesting-1].node_moves);
+}
+static void finish_text_move(void) {
+    if(!scope_base[nesting-1].pending_text) abort();
+    --scope_base[nesting-1].pending_text;
+}
 static unsigned loop_depth;
 static int loop_continues[192];
 static Names multi_parameters, text_results, parameters, consuming, named_arguments;
@@ -99,7 +111,9 @@ static int64_t binding_operation(BorrowVisit *visit,const char *op,const char *k
         else if(!strcmp(key,"last_read")) last_alias_read[visit->current]=parsed_calls;
         else if(!strcmp(key,"consume")) append(&consuming,functions.items[functions.count-1]);
         else if(!strcmp(key,"invalidate")) invalidate_borrows(id);
-        else if(!strcmp(key,"move")) transfer_binding(locals.items[id]);
+        else if(!strcmp(key,"move")) record_node_state(locals.items[id],1);
+        else if(!strcmp(key,"pending")) ++scope_base[nesting-1].pending_text;
+        else if(!strcmp(key,"restored")) finish_text_move();
         else if(!strcmp(key,"slot")) fprintf(out,"%zu",id);
         else if(!strcmp(key,"restore")) record_node_state(locals.items[id],0);
         else abort();
@@ -112,6 +126,9 @@ static int64_t binding_operation(BorrowVisit *visit,const char *op,const char *k
     if(!strcmp(key,"text")) return declaration_in(&text_locals,locals.items[id]);
     if(!strcmp(key,"replace")) return diagnostic.role==VALUE_REPLACE;
     if(!strcmp(key,"moved")) return node_moved(locals.items[id]);
+    if(!strcmp(key,"protected")) return id<protected_text_floor;
+    if(!strcmp(key,"outer")) return outer_text_slot(id);
+    if(!strcmp(key,"moved_on_entry")) return text_moved_on_entry(id);
     if(!strcmp(key,"expired")) {
         visit->current=declaration_index(&invalid_aliases,locals.items[id]);
         return visit->current!=SIZE_MAX;
@@ -186,6 +203,7 @@ static int run_binding(BorrowVisit *visit) {
     SeedMachine machine={.context=visit,.host=borrow_operation};
     int result=(int)voiles_borrow_entry(&machine);
     if(result==-5) value_failure("借用來源已離開作用域");
+    if(result==-6) value_failure("保護區塊不可移交外層字串");
     return result;
 }
 
@@ -210,7 +228,10 @@ static void restore_text(size_t id) {
 #ifdef VOILES_BORROWS
     if(run_binding(&(BorrowVisit){.owner=id,.mode=RESTORE_TEXT})) abort();
 #else
-    if(node_moved(locals.items[id])) record_node_state(locals.items[id],0);
+    if(node_moved(locals.items[id])) {
+        if(outer_text_slot(id) && !text_moved_on_entry(id)) finish_text_move();
+        record_node_state(locals.items[id],0);
+    }
 #endif
 }
 
@@ -219,11 +240,13 @@ static void transfer_text(size_t id) {
     if(run_binding(&(BorrowVisit){.owner=id,.mode=TRANSFER_TEXT})<0)
         value_failure("不可移交借用或共享字串");
 #else
+    if(id<protected_text_floor) value_failure("保護區塊不可移交外層字串");
     if(owner_slot(id)!=id || id<shared_text.count) value_failure("不可移交借用或共享字串");
     if(declaration_in(&parameters,locals.items[id]) || declaration_in(&multi_parameters,locals.items[id]))
         append(&consuming,functions.items[functions.count-1]);
     invalidate_borrows(id);
-    transfer_binding(locals.items[id]);
+    if(outer_text_slot(id)) ++scope_base[nesting-1].pending_text;
+    record_node_state(locals.items[id],1);
     fprintf(out,"take(&local_%zu)",id);
 #endif
 }

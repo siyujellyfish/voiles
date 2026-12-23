@@ -111,6 +111,27 @@ with tempfile.TemporaryDirectory() as directory:
             if actual != (0, '42\n', ''):
                 raise AssertionError((body, actual))
 
+    # 同一算式內的更新必須按來源順序發生，替換鍵值不能增加字典大小。
+    xs = 'var xs:list[int]=[1]\n'
+    table = 'var d:dict{str,int}={"甲":1}\n'
+    check_body(xs + 'return xs.append(40)+xs.pop()', public=True)
+    check_body(xs + 'return add(a=xs.append(40),b=xs.pop())',
+               header='fn add(a:int,b:int)->int{return a+b}\n', public=True)
+    check_body(table + 'return d.set("甲",9)+d.set("乙",2)+39', public=True)
+    check_body(table + 'var n:int=d.set("甲",41)\nwith d["甲"] as x{return n+x}', public=True)
+    check_body(xs + 'try{return xs.append(1/0)}except EvaluationError{return len(xs)+41}', public=True)
+    for body in (
+        xs + 'return xs.append(true)',
+        xs + 'return xs.append(xs.pop())',
+        xs + 'with xs[0] as x{return xs.append(x)}',
+        table + 'return d.set(1,2)',
+        table + 'return d.set("甲",true)',
+        table + 'with d["甲"] as x{return d.set("甲",x)}',
+        'const xs:list[int]=[1]\nreturn xs.append(1)',
+        'const d:dict{str,int}={}\nreturn d.set("乙",2)',
+    ):
+        check_body(body, valid=False, public=True)
+
     # 一般入口指向實際失敗的運算子，公開入口沿用語句起點。
     # 同一個失敗若在 try 內，必須能交給 EvaluationError。
     overflow = '自舉編譯整數溢位'

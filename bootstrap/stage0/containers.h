@@ -732,6 +732,17 @@ static void collection_insert(size_t id,int kind,int literal) {
     parse_item(&f);
 }
 
+/* 更新式與語句共用鍵值解析及產碼。求值期間禁止移交或修改同一容器。
+   鍵、值都成功寫入後才讀取長度，替換既有鍵時長度不增加。 */
+static void collection_update_value(size_t id,int kind) {
+    size_t base=selections.count;
+    append(&selections,locals.items[id]);
+    fputs("({\n",out);
+    collection_insert(id,kind,0);
+    fprintf(out,"(int64_t)local_%zu->size; })",id);
+    selections.count=base;
+}
+
 static int at_collection_binding(void) {
     return declaration_probe()==DECL_CONTAINER;
 }

@@ -1024,9 +1024,15 @@ static void check_text_ownership(void) {
     assert(!visit_borrows(0,SHARED_BORROW) && visit_borrows(0,MUTABLE_BORROW));
     append(&mutable_slots,entries[LARGE-1]);
     assert(visit_borrows(0,SHARED_BORROW));
+    assert(!nesting);
+    nesting=2;
+    scope_base[1].ints=locals.count;
+    scope_base[1].node_moves=node_changes.count;
+    scope_base[1].pending_text=0;
     transfer_text(0);
     expect_order(consuming,functions.items,1);
-    assert(restricted_moves==moves+1 && node_moved(owner) && !node_moved(hidden));
+    assert(restricted_moves==moves && scope_base[1].pending_text==1);
+    assert(node_moved(owner) && !node_moved(hidden));
     assert(ftell(out)==(long)strlen("take(&local_0)"));
     rewind(out);
     char result[32];
@@ -1036,7 +1042,9 @@ static void check_text_ownership(void) {
     assert(!visit_borrows(0,MUTABLE_BORROW) && visit_borrows(1,MUTABLE_BORROW));
     restore_text(0);
     restore_text(0);
-    assert(!node_moved(owner) && node_changes.count==2 && restricted_moves==moves+1);
+    assert(!node_moved(owner) && node_changes.count==2 && restricted_moves==moves);
+    assert(!scope_base[1].pending_text);
+    scope_base[1].ints=nesting=0;
     invalidate_borrows(0);
     expect_order(invalid_aliases,expired,2);
     assert(text_id(entries[BOUNDARY])==1);
