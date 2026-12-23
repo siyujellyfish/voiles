@@ -40,7 +40,6 @@ static void finish_text_move(void) {
     if(!scope_base[nesting-1].pending_text) abort();
     --scope_base[nesting-1].pending_text;
 }
-static unsigned loop_depth;
 static int loop_continues[192];
 static Names multi_parameters, text_results, parameters, consuming, named_arguments;
 static int text_result;

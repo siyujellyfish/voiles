@@ -82,13 +82,13 @@ static int64_t assign_host(void *context,const char *op,const char *key) {
     else if(!strcmp(key,"literal")) text_literal(0);
     else if(!strcmp(key,"source_slot")) fprintf(out,"%zu",text_id(name()));
     else if(!strcmp(key,"owner_slot")) fprintf(out,"%zu",f->owner);
-    else if(!strcmp(key,"expression")) text_expression();
+    else if(!strcmp(key,"expression")) { diagnostic.role=VALUE_TEXT_ASSIGN; text_expression(); }
     else if(!strcmp(key,"revive")) restore_text(id);
     else if(!strcmp(key,"optional"))
         run_candidate((CandidateFrame){.assignment=1,.target=id,.mask=optional_mask(n),.use=OPTIONAL_ITEM});
     else if(!strcmp(key,"field")) record_write(id);
     else if(!strcmp(key,"decimal")) decimal_expression();
-    else if(!strcmp(key,"single")) single_expression("assign");
+    else if(!strcmp(key,"single")) { diagnostic.role=VALUE_ASSIGN; single_expression("assign"); }
     else if(!strcmp(key,"target")) f->n=name();
     else if(!strcmp(key,"commit")) mark_initialized(n);
     else abort();

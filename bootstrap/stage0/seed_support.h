@@ -72,6 +72,7 @@ static inline int word(char c) { return first(c) || digit(c); }
 static inline int same(Span a,Span b) { return a.n==b.n && !memcmp(a.p,b.p,a.n); }
 static inline int is(Span a,const char *s) { return same(a,(Span){s,strlen(s)}); }
 static const char *last_emitted_site, *condition_site;
+static unsigned loop_depth;
 #include "diagnostic.h"
 #ifdef VOILES_LOCAL_RULES
 static size_t fixed_name_id(Span,const char *const *,size_t);
@@ -329,6 +330,8 @@ static inline void statement_site(void) {
         diagnostic.control_flow=1;
 #endif
     if(!public_cli) return;
+    if(!single_source_io && !loop_depth && (starts("break") || starts("continue")))
+        statement_error(diagnostic,value_messages[VALUE_EFFECT].plain);
     SitePosition position=emitted_position(cursor);
     fputs("\n#undef SEED_SITE\n#define SEED_SITE \"",out);
     emit_site_path(out,file);
@@ -381,6 +384,12 @@ static inline void finish_declaration(void) {
 }
 static inline void expect(const char *s) {
     if(!take(s)) {
+        if(public_cli && !single_source_io && !host_imported) {
+            if(diagnostic.role==VALUE_TEXT_ASSIGN && !strcmp(s,"[")) value_failure(s);
+            if(diagnostic.role==VALUE_RETURN &&
+               (!strcmp(s,")") || !strcmp(s,",") || !strcmp(s,"to_int") || !strcmp(s,"[")))
+                value_failure(s);
+        }
         if(expected_value()) value_failure(s);
         error(s);
     }
@@ -680,7 +689,7 @@ static int local_header(LocalHeader *h) {
     SeedMachine machine={.context=h,.host=header_host};
     int result=(int)voiles_local_headers_entry(&machine);
     if(result==-1) error("const");
-    if(result==-2) error("需要可變 bool");
+    if(result==-2) reject_bool_write();
     if(result==-3) error(h->kind==DECL_OPTIONAL?"重複 Optional 名稱":"重複區域名稱");
     if(result==-4) error("未支援 Optional 候選集合");
     if(result==-5) { cursor=h->n.p; error("靜態錯誤: const 宣告不可再次賦值"); }
@@ -705,7 +714,7 @@ static inline void bool_binding(void) {
         if(!local_allowed(DECLARE_UNIQUE,n)) error("重複區域名稱");
         expect(":"); expect("bool");
         fputs(rust ? (mutable ? "let mut " : "let ") : "_Bool ",out);
-    } else if(!local_allowed(WRITE_BOOL,n)) error("需要可變 bool");
+    } else if(!local_allowed(WRITE_BOOL,n)) reject_bool_write();
 #endif
     expect("=");
     if(declaration) diagnostic.role=VALUE_SCALAR;
@@ -1028,12 +1037,13 @@ static inline void begin_local(void) {
     if(mutable && !rust) append(&mutable_slots,pending_local);
     if(!local_allowed(DECLARE_INT,pending_local)) {
         if(single_source_io) { cursor=declaration; error("靜態錯誤: 同一作用域重複宣告變數"); }
-        error("重複區域名稱");
+        reject_duplicate_int();
     }
     space();
     if(single_source_io && !at(":")) error("語法錯誤: 一般變數宣告必須標註型別");
     expect(":"); expect("int");
     if(single_source_io && !mutable && !at("=")) { cursor+=strspn(cursor," \t"); error("語法錯誤: const 宣告時必須立即初始化"); }
+    if(public_cli && !host_imported && !mutable && !at("=")) error("語法錯誤: const 宣告必須立即初始化");
     expect("="); single_expression("initial");
     if(rust) {
         fputs(mutable?"let mut v_":"let v_",out); write_span(pending_local); fputs(": i64 = ",out);
@@ -1048,6 +1058,25 @@ static inline void end_local(void) {
 static Names unary_functions, unary_calls, nullary_calls, seed_bool_functions, seed_bool_calls;
 static size_t imported_count;
 static Names async_functions;
+/* 簽章表依語法順序登記，呼叫圖則在引數解析完才登記。
+   巢狀呼叫或同一匯入別名的不同使用點不能拿函式名稱回推位置。 */
+typedef struct { SourceSpan origin; const char *message; } ReturnSite;
+static ReturnSite *scalar_sites, *unary_sites, *nullary_sites;
+
+static void register_call(Names *table,Span target) {
+    size_t old=table->capacity;
+    append(table,target);
+    if(!public_cli || single_source_io || table==&seed_bool_calls) return;
+    ReturnSite **rows=table==&calls ? &scalar_sites : table==&unary_calls ? &unary_sites : &nullary_sites;
+    if(old!=table->capacity) {
+        if(table->capacity>SIZE_MAX/sizeof(ReturnSite)) error("呼叫表過大");
+        ReturnSite *next=realloc(*rows,table->capacity*sizeof *next);
+        if(!next) error("記憶體不足");
+        *rows=next;
+    }
+    (*rows)[table->count-1]=(ReturnSite){diagnostic.origin,
+        !host_imported && diagnostic.role==VALUE_RETURN ? value_message(diagnostic) : NULL};
+}
 #include "call_checks.h"
 #include "arguments.h"
 #ifdef VOILES_SCALAR_CALLS
@@ -1061,7 +1090,7 @@ static inline void checked_call(Span target,int boolean,int awaited,int qualifie
             error("不可直接呼叫未匯入的模組函式");
     }
     int reads_text=0;
-    append(boolean ? &seed_bool_calls : &calls,target);
+    register_call(boolean ? &seed_bool_calls : &calls,target);
     expect("(");
     SeedSignature *sig=signature_of(target);
     if(!rust && !host_imported) fputs("SEED_CHECK(",out);
@@ -1077,10 +1106,10 @@ static inline void checked_call(Span target,int boolean,int awaited,int qualifie
     if(boolean && rust) fputs("{\n",out);
     fputs("v_",out); write_span(target); fputs("(s, depth + 1",out);
     space();
-    if(take(")")) append(&nullary_calls,target);
+    if(take(")")) register_call(&nullary_calls,target);
     else {
         size_t call_index=unary_calls.count;
-        append(&unary_calls,target);
+        register_call(&unary_calls,target);
         append(&argument_types,(Span){0});
         append(&named_arguments,rust ? (Span){0} : argument_label());
         fputs(", ",out);
@@ -1137,9 +1166,9 @@ static inline void atom(void) {
         Span target=name();
         if(is_qualifier(target) && take(".")) {
             Span symbol=name();
-            if(symbol.p[0]=='_') error("私有模組成員");
+            if(symbol.p[0]=='_') reject_return_call("私有模組成員");
             if(!at("(") || exported_index(target,&functions,symbol)==SIZE_MAX || contains(&text_results,symbol))
-                error("需要模組整數函式");
+                reject_return_call("需要模組整數函式");
             checked_call(symbol,0,1,1);
         } else checked_call(target,0,1,0);
         (void)visit_borrows(0,AWAIT_BORROW);
@@ -1154,10 +1183,10 @@ static inline void atom(void) {
     }
     if(is_qualifier(n) && take(".")) {
         Span symbol=name();
-        if(symbol.p[0]=='_') error("私有模組成員");
+        if(symbol.p[0]=='_') reject_return_call("私有模組成員");
         if(at("(")) {
             size_t i=exported_index(n,&functions,symbol);
-            if(i==SIZE_MAX || contains(&text_results,symbol)) error("需要模組整數函式");
+            if(i==SIZE_MAX || contains(&text_results,symbol)) reject_return_call("需要模組整數函式");
             checked_call(symbol,0,0,1);
         } else if(contains(&shared_text,symbol)) {
             size_t id=exported_index(n,&shared_text,symbol);

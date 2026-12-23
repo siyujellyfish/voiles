@@ -37,7 +37,7 @@ def verify(seed, compiler, root):
         p = subprocess.run(args, env=env, capture_output=True, encoding='utf-8', timeout=45)
         return p.returncode, p.stdout, p.stderr
 
-    def compare(source, reason=None):
+    def compare(source, reason=None, *, detail=None):
         write('main', source)
         first = run(seed, 'emit-c', entry)
         second = run(compiler, 'emit-c', entry)
@@ -46,6 +46,13 @@ def verify(seed, compiler, root):
         code, c, err = first
         if reason is not None:
             assert code == 1 and not c and reason in err, (source, reason, code, err)
+            if detail:
+                raw = env.copy()
+                raw.pop('VOILES_PUBLIC_CLI')
+                for binary in (seed, compiler):
+                    result = subprocess.run([binary, 'emit-c', entry], env=raw, capture_output=True,
+                                            encoding='utf-8', timeout=45)
+                    assert result.returncode == 1 and not result.stdout and detail in result.stderr, result
         else:
             assert code == 0 and c and not err, (source, code, err)
         return c
@@ -76,13 +83,14 @@ def verify(seed, compiler, root):
     execute('import receiver\n' + OWNER + BODY)
     execute('import receiver\nimport dep\n' + BODY.replace('B', 'dep.Box'))
     write('other', BOX.replace('42', '3'))
-    compare(ENTRY.replace('from dep', 'from other'), '實參型別不符')
+    compare(ENTRY.replace('from dep', 'from other'),
+            'main.voil:5:1: 靜態錯誤: 需要已驗證的 int 返回值', detail='實參型別不符')
     compare(ENTRY.replace('import receiver', 'import receiver\nimport other').replace('B()', 'other.Box()'),
             '靜態錯誤: 結構型別、具名欄位或建構值無效')
     execute(OWNER + 'import other\nimport receiver\n' + BODY)
     compare(ENTRY.replace('receiver.take', 'take'), '不可直接呼叫')
     compare(ENTRY.replace('import receiver', 'import receiver\nimport other').replace('receiver.take', 'other.take'),
-            '需要模組整數函式')
+            'main.voil:6:1: 靜態錯誤: 需要已驗證的 int 返回值', detail='需要模組整數函式')
     compare(ENTRY.replace('from dep', 'from receiver'), '未知模組成員')
     compare(ENTRY.replace('move())', 'move()) + a.n'), 'main.voil:5:1: 靜態錯誤: 需要已驗證的 int 返回值')
     write('dep', BOX.replace('var n:', 'var _n:'))

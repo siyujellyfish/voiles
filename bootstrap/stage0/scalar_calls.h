@@ -49,16 +49,16 @@ static int64_t invoke_host(void *context,const char *op,const char *key) {
     if(!strcmp(op,"expect")) { expect(key); return 0; }
     if(!strcmp(op,"invoke_write")) { fputs(key,out); return 0; }
     if(strcmp(op,"invoke_step")) abort();
-    if(!strcmp(key,"register")) append(f->boolean ? &seed_bool_calls : &calls,f->target);
+    if(!strcmp(key,"register")) register_call(f->boolean ? &seed_bool_calls : &calls,f->target);
     else if(!strcmp(key,"multi")) f->reads_text=multi_call(f->signature);
     else if(!strcmp(key,"remember")) {
         size_t index=remember_call(f->target,f->awaited);
         call_checks.items[index].reads_text=f->reads_text;
     } else if(!strcmp(key,"target")) write_span(f->target);
-    else if(!strcmp(key,"nullary")) append(&nullary_calls,f->target);
+    else if(!strcmp(key,"nullary")) register_call(&nullary_calls,f->target);
     else if(!strcmp(key,"unary")) {
         f->index=unary_calls.count;
-        append(&unary_calls,f->target);
+        register_call(&unary_calls,f->target);
         append(&argument_types,(Span){0});
         append(&named_arguments,(Span){0});
     } else if(!strcmp(key,"label")) named_arguments.items[f->index]=argument_label();

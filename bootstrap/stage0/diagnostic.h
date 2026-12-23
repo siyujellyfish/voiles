@@ -3,7 +3,7 @@
 typedef enum {
     VALUE_OTHER, VALUE_RETURN, VALUE_TEXT, VALUE_SCALAR, VALUE_TEXT_RESULT,
     VALUE_RECORD_RESULT, VALUE_RECORD, VALUE_MEMBER, VALUE_REPLACE,
-    VALUE_LOWER, VALUE_UPPER, VALUE_EFFECT, VALUE_APPEND
+    VALUE_LOWER, VALUE_UPPER, VALUE_EFFECT, VALUE_ASSIGN, VALUE_TEXT_ASSIGN, VALUE_APPEND
 } ValueRole;
 typedef struct {
     const char *path, *input;
@@ -29,6 +29,8 @@ static const struct { const char *plain,*flow; } value_messages[]={
     [VALUE_LOWER]={"靜態錯誤: 區間下界需要 int"},
     [VALUE_UPPER]={"靜態錯誤: 區間上界需要 int"},
     [VALUE_EFFECT]={"靜態錯誤: 此模組語句缺少共享存取證明"},
+    [VALUE_ASSIGN]={"靜態錯誤: 純量賦值型別不符", "靜態錯誤: 賦值型別不符"},
+    [VALUE_TEXT_ASSIGN]={"靜態錯誤: 需要獨立字串值", "靜態錯誤: 需要字串右值"},
     [VALUE_APPEND]={"靜態錯誤: 容器操作的權限或參數型別不符"},
 };
 
@@ -136,3 +138,17 @@ static void value_failure_at(DiagnosticSite d,const char *reason) {
     error(reason);
 }
 static void value_failure(const char *reason) { value_failure_at(diagnostic,reason); }
+static void reject_return_call(const char *reason) {
+    if(public_cli && !host_imported && diagnostic.role==VALUE_RETURN) value_failure(reason);
+    error(reason);
+}
+static void reject_local(const char *reason,const char *message) {
+    if(public_cli && !host_imported) statement_error(diagnostic,message);
+    error(reason);
+}
+static void reject_duplicate_int(void) {
+    reject_local("重複區域名稱","靜態錯誤: 重複區域宣告");
+}
+static void reject_bool_write(void) {
+    reject_local("需要可變 bool","靜態錯誤: 缺少可寫區域純量");
+}

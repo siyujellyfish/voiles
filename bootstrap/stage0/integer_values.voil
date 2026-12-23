@@ -13,7 +13,10 @@ fn declare()->int{
     status = status + host.int_step("space")
     if(host.int_fact("single") != 0 and host.at(":") == 0){return -2}
     status = status + host.expect(":") + host.expect("int")
-    if(host.int_fact("single") != 0 and mutable == 0 and host.at("=") == 0){return -3}
+    if(mutable == 0 and host.at("=") == 0){
+        if(host.int_fact("single") != 0){return -3}
+        if(host.int_fact("public") != 0){return -17}
+    }
     status = status + host.expect("=") + host.int_step("initial")
     if(host.int_fact("rust") != 0){
         if(mutable != 0){status = status + host.int_write("let mut v_")}
