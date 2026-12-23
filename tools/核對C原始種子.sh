@@ -13,6 +13,8 @@ cp "$root/VERSION" "$work/source/"
 cp -R "$root/bootstrap/lexer" "$root/bootstrap/stage0" "$work/source/bootstrap/"
 cp "$root/bootstrap/compiler.voil" "$root/bootstrap/digits.voil" "$work/source/bootstrap/"
 cp "$root/tools/bootstrap-stage0.sh" "$work/source/tools/"
+# 乾淨引導不能從測試用的完整 C 對照取得任何功能。
+rm "$work/source/bootstrap/stage0/seed.c"
 for tool in cc as ld sh cmp mktemp mkdir mv dirname rm rmdir cp; do
     ln -s "$(command -v "$tool")" "$work/bin/$tool"
 done
@@ -313,6 +315,8 @@ env -i PATH="$work/bin" PYTHONUTF8=1 "$(command -v python3)" "$root/tools/核對
 
 # 移走小型解析器後，編譯器仍可直接產生 C、建置及靜態封裝。
 mv "$work/seed/voiles" "$work/standalone-parser"
+env -i PATH="$work/bin" PYTHONUTF8=1 "$(command -v python3)" "$root/tools/核對初代種子.py" "$work/standalone-parser" "$work/seed/compiler"
+env -i PATH="$work/bin" PYTHONUTF8=1 "$(command -v python3)" "$root/tools/盤點編譯器來源.py" "$work/standalone-parser" "$work/seed/compiler" "$work/seed/lexer"
 for mode in build pack; do
     env -i PATH="$work/bin" "$work/seed/compiler" "$mode" "$work/grouped.voil" -o "$work/compiler-$mode"
     status=0

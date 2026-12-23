@@ -4,6 +4,8 @@ voiles 是採明確型別、所有權與借用規則的程式語言。主線可�
 
 ## 從主線建置並執行
 
+最初的翻譯器只用 `bootstrap/stage0/primer.c` 和 `parser_ops.def` 編成，專供翻譯 `parser.voil`。後續引導仍需要解析器宿主、執行期和其他原始碼。建置會比對直接讀取來源與使用精簡記號重建的解析器，並用重建結果重新編譯解析器和編譯器入口。請保留完整的原始碼目錄。
+
 Linux 上執行 `sh tools/bootstrap-stage0.sh target/seed-cc`，即可從原始碼與系統 `cc` 建出小型 voiles 種子。產物 `target/seed-cc/voiles` 的 `emit-c` 接受種子子集，可重新編譯 `bootstrap/stage0/parser.voil`；種子子集的一般程式也可直接透過 `build` 或 `pack` 產生原生執行檔，例如 `target/seed-cc/voiles pack main.voil -o ./app`。種子也支援 bool 常值與區域綁定、可變賦值、布林條件與 not／and／or 短路求值，以及無參數 bool 函式的返回與呼叫。來源編譯器也可重新生成兩個 voiles 編譯器來源的 C，重新連結出的編譯器與前一代逐位元組一致。種子支援無參數及單一 int 形參的 int／bool 函式、十進位整數、已初始化的 int 區域宣告及讀取、加減法、整數相等與大小比較及雙臂返回；完整語言仍由下方 CLI 提供。
 
 種子的 C 後端可編譯 `bootstrap/digits.voil` 的整數欄位結構、具名建構與移交。自舉時會重新產生並連結這份數字核心，供來源編譯器解析十進位字面值。執行 `target/seed-cc/compiler build bootstrap/lexer/main.voil -o ./lexer` 可從同目錄的掃描器模組建出獨立詞法器。使用 `./lexer bootstrap/compiler.voil --compact` 輸出省略換行記號的位元組區間。移除 `--compact` 可保留頂層換行。兩種模式若遇到輸出空間不足或讀取端提前關閉管線，詞法器會在標準錯誤顯示「無法寫入輸出」並以 1 結束。請在確認詞法器成功後才使用記號檔。

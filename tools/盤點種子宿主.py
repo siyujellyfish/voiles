@@ -277,7 +277,8 @@ def inventory(root, cc, check=False):
     sources = source_map(directory)
     common, rebuilt, units, tables = build_flags(root, directory)
     modes = {
-        'seed': [('seed.c', [])],
+        'seed': [('primer.c', [])],
+        'reference': [('seed.c', [])],
         'parser': [('stage.c', common)],
         'compiler': [('compiler_host.c', rebuilt), ('position_host.c', rebuilt)],
         'tables': [('text_tables.c', [])],
