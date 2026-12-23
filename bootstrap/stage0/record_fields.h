@@ -101,7 +101,10 @@ static void run_member(MemberFrame frame) {
     if(result) error(errors[-result]);
 }
 
-static void seed_record(void) { run_member((MemberFrame){.mode=MEMBER_DECL}); }
+static void seed_record(void) {
+    run_member((MemberFrame){.mode=MEMBER_DECL});
+    finish_record_declaration();
+}
 static void member_arguments(SeedRecord *r,size_t id,Names *supplied,int element) {
     run_member((MemberFrame){.mode=MEMBER_ARGS,.r=r,.id=id,.supplied=supplied,.element=element});
 }

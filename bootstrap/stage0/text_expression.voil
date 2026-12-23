@@ -93,6 +93,11 @@ fn expression()->int{
         return host.expect("f") + host.string_step("formatted")
     }
     var status:int = host.string_step("origin")
+    if(host.string_fact("qualifier") != 0 and host.string_take(".") != 0){
+        status = status + host.string_step("member")
+        if(host.string_fact("exported") == 0 or host.at("(") == 0){return -5}
+        return status + host.string_step("qualified")
+    }
     if(host.at("(") != 0){
         if(host.string_fact("function") == 0){return -5}
         return status + host.string_step("call")

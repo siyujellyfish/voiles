@@ -33,7 +33,10 @@ static int string_fact(StringFrame *f,const char *key) {
     if(!strcmp(key,"depth")) return (int)result_depth;
     if(!strcmp(key,"standard")) return standard_call_ahead()==STANDARD_TEXT;
     if(!strcmp(key,"quoted")) return peek_word().p[1]=='"';
-    if(!strcmp(key,"function")) return contains(&text_results,f->origin);
+    if(!strcmp(key,"function")) return returns_text(f->origin);
+    if(!strcmp(key,"qualifier")) return is_qualifier(f->origin);
+    if(!strcmp(key,"exported")) return f->n.p[0]!='_' &&
+        exported_index(f->origin,&functions,f->n)!=SIZE_MAX && contains(&text_results,f->n);
     if(!strcmp(key,"writable")) return writable_slot(local_index(f->origin));
     if(!strcmp(key,"owner")) return f->id==local_index(f->origin);
     if(!strcmp(key,"public")) return public_cli;
@@ -77,6 +80,8 @@ static int64_t string_host(void *context,const char *op,const char *key) {
     else if(!strcmp(key,"literal")) text_literal(0);
     else if(!strcmp(key,"formatted")) text_literal(1);
     else if(!strcmp(key,"call")) scalar_call(f->origin,0);
+    else if(!strcmp(key,"member")) f->n=name();
+    else if(!strcmp(key,"qualified")) checked_call(f->n,0,0,1);
     else if(!strcmp(key,"resolve")) f->id=text_id(f->origin);
     else if(!strcmp(key,"move")) transfer_text(local_index(f->origin));
     else if(!strcmp(key,"index")) text_index();

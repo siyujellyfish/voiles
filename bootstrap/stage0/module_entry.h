@@ -471,6 +471,7 @@ static int import_action(ImportFrame *f,const char *key) {
     } else if(!strcmp(key,"alias") || !strcmp(key,"original") || !strcmp(key,"qualified")) {
         SeedModule *m=&modules[f->current];
         int qualified=!strcmp(key,"qualified");
+        if(public_cli && !strcmp(key,"original")) error("具名匯入需要 as 別名");
         Span alias=qualified ? f->module : !strcmp(key,"alias") ? name() : f->symbol;
         if(contains(&m->qualifiers,alias) || contains(&m->aliases,alias)) error("無效或重複的匯入名稱");
         if(qualified) append(&m->qualifiers,alias);

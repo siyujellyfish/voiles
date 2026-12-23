@@ -3,7 +3,7 @@ import host
 fn parameter()->int{
     if(host.scan_step("name") == 0 or host.scan_take(":") == 0){return 0}
     if(host.scan_type("int") == 0 and host.scan_type("float") == 0 and host.scan_type("bool") == 0){
-        if(host.scan_type("node") == 0){return 0}
+        if(host.scan_type("str") == 0 and host.scan_type("node") == 0){return 0}
     }
     if(host.scan_step("duplicate") != 0){return -1}
     return host.scan_step("append")
@@ -33,7 +33,11 @@ fn header()->int{
     if(host.scan_take(")") == 0 or host.scan_take("->") == 0){return 0}
     if(result_type() == 0){return 0}
     const count:int = host.scan_step("count")
-    if(count == 0 and host.scan_step("node") == 0 and host.scan_step("none") == 0){return 0}
+    # 無參數及含 str 形參的函式仍走資源解析路徑，只先記錄返回型別。
+    if(host.scan_step("text_parameter") != 0 or (count == 0 and host.scan_step("node") == 0 and host.scan_step("none") == 0)){
+        if(host.scan_step("text") != 0 and host.at("{") != 0){return 2}
+        return 0
+    }
     if(count > 1 and host.scan_step("records") != 0 and host.scan_step("first_list") != 0){return 0}
     return host.at("{")
 }
@@ -43,6 +47,7 @@ fn declaration()->int{
     const accepted:int = header()
     if(accepted < 0){return accepted}
     if(accepted == 0){return host.scan_step("discard")}
+    if(accepted == 2){return host.scan_step("remember_text") + host.scan_step("discard")}
     if(host.scan_step("known") != 0){return -4}
     if(host.scan_step("text") != 0){status = status + host.scan_step("remember_text")}
     return status + host.scan_step("commit")

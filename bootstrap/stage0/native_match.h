@@ -167,6 +167,7 @@ static int parse_patterns(PatternFrame *p) {
         if(wildcard) return -1;
         if(p->count) pattern_action(p,"else");
         wildcard=pattern_action(p,"wildcard");
+        if(wildcard && boolean && p->count==2) return -4;
         if(!wildcard) {
             pattern_action(p,!boolean?"integer":at("true")?"true":"false");
             while(pattern_action(p,"search")) {
@@ -193,6 +194,7 @@ static int native_match(void) {
     if(result==-1) error("萬用模式必須是最後一臂");
     if(result==-2) value_failure("重複模式");
     if(result==-3) error("缺少模式");
+    if(result==-4) value_failure("布林模式已窮盡");
     expect("}"); free(frame.labels); free(frame.joined.items);
     if(result==2) fputs("__builtin_unreachable();\n",out);
     fputs("}\n",out);

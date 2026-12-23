@@ -89,6 +89,10 @@ static SeedRecord *allocate_record(Span n) {
     *r=(SeedRecord){.name=n,.file=file,.source=source};
     return r;
 }
+static void finish_record_declaration(void) {
+    if(public_cli && !skip_source_trivia() && *cursor)
+        error("語法錯誤: 頂層宣告之間必須換行");
+}
 #ifndef VOILES_RECORD_FIELDS
 static void default_value(Span type);
 static void seed_record(void) {
@@ -122,6 +126,7 @@ static void seed_record(void) {
         } else if(immutable) error("const 欄位需要預設值");
         append(&r->defaults,value);
     }
+    finish_record_declaration();
 }
 #endif
 #ifdef VOILES_NATIVE_RECORDS
