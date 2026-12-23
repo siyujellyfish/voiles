@@ -18,6 +18,10 @@ Linux 上執行 `sh tools/bootstrap-stage0.sh target/seed-cc`，即可從原始�
 
 另可用 `sh tools/bootstrap-cli.sh target/public-cli` 建置免 Rust、免 Python 的 Linux 候選版，再以 `target/public-cli/voiles` 執行上述五個公開命令。搬移時保留整個目錄。命令路由由 `bootstrap/cli/main.voil` 提供，單檔檢查與診斷仍在比對中。
 
+已有同版種子或候選版時，執行 `sh tools/bootstrap-cli.sh --from target/public-cli target/next-cli`，可只用上代的 `compiler`、`lexer` 和本次原始碼重建下一代候選版。輸出目錄須尚未建立。重建不執行初代 C 翻譯器或小型解析器，仍會以系統 cc 連結 C 宿主。執行 `python3 tools/核對編譯器重建.py target/public-cli` 可在隔離目錄逐代驗證。這條路徑只保證目前候選版的建置範圍。
+
+也可以從既有建置入口選用原生候選版。執行 `python3 tools/bootstrap.py --native target/native1` 從原始碼建置，再執行 `python3 tools/bootstrap.py --native --previous target/native1/voiles target/native2` 由前一代重建。這兩步都不需要 rustc。原生候選版必須整個目錄一起移動，勿只複製 voiles。
+
 以下命令從儲存庫根目錄執行，完整 CLI 目前需要系統 cc 與 stable Rust。bootstrap 工具會建立新的輸出目錄。
 
 ```sh

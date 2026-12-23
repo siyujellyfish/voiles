@@ -1,4 +1,4 @@
-"""以 Rust 種子或上一代 voiles 編出下一代工具鏈。每代使用獨立的新目錄。"""
+"""建立參考工具鏈或免 Rust 的原生候選版。每代使用獨立的新目錄。"""
 import argparse
 import os
 from pathlib import Path
@@ -8,7 +8,31 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def build(output, previous=None, *, standalone=False):
+def build_native(output, previous=None):
+    """上一代可指定整個目錄，或沿用 build 回傳的 voiles 路徑。"""
+    command = ["sh", ROOT / "tools/bootstrap-cli.sh"]
+    if previous is not None:
+        previous = previous.resolve(strict=True)
+        if previous.is_file() and previous.name == "voiles":
+            previous = previous.parent
+        if not previous.is_dir():
+            raise ValueError("原生上代須為工具鏈目錄或該目錄的 voiles")
+        for tool in ("compiler", "lexer"):
+            path = previous / tool
+            if not path.is_file() or not os.access(path, os.X_OK):
+                raise ValueError(f"原生上代缺少可執行的 {tool}")
+        command.extend(["--from", previous])
+    # 目的地須由建置腳本獨占建立。保留最後一段路徑，避免跟隨懸空連結。
+    output = output.absolute()
+    subprocess.run([*command, output], cwd=ROOT, check=True)
+    return output / "voiles"
+
+
+def build(output, previous=None, *, standalone=False, native=False):
+    if native:
+        if standalone:
+            raise ValueError("原生候選版須保留同目錄的編譯器及執行期")
+        return build_native(output, previous)
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=False)
     try:
@@ -91,6 +115,10 @@ def compile_stage(output, previous, standalone):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--previous", type=Path)
+    parser.add_argument("--previous", type=Path, help="上一代 voiles，原生模式也可指定整個目錄")
+    parser.add_argument("--native", action="store_true", help="用系統 cc 建置免 Rust 的原生 CLI 候選版")
     args = parser.parse_args()
-    build(args.output, args.previous.resolve(strict=True) if args.previous else None)
+    try:
+        build(args.output, args.previous.resolve(strict=True) if args.previous else None, native=args.native)
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        parser.exit(1, f"建置失敗：{error}\n")
