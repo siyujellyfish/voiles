@@ -128,7 +128,7 @@ static int pattern_action(PatternFrame *p,const char *key) {
     else if(!strcmp(key,"body")) {
         if(!at("{")) value_failure("{");
         fputs("{\n",out);
-        return flow_block();
+        return flow_block((TextRestore){0});
     } else if(!strcmp(key,"join")) {
         p->reachable=1;
         join_pending(&p->joined,&uninitialized,0,0);

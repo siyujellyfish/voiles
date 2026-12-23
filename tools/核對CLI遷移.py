@@ -36,6 +36,11 @@ CASES = [
     ("完整分支後不可達", ["check", "closed.voil"], ""),
     ("借用中讀取持有者", ["check", "owner-read.voil"], ""),
     ("借用失效起點", ["check", "expired.voil"], ""),
+    ("分支移交未恢復", ["check", "move-if.voil"], ""),
+    ("迴圈移交未恢復", ["check", "move-while.voil"], ""),
+    ("處理臂移交未恢復", ["check", "move-except.voil"], ""),
+    ("元素區塊移交未恢復", ["check", "move-with.voil"], ""),
+    ("常數字串可變借用", ["check", "borrow-const.voil"], ""),
     ("字串獨占借用衝突", ["check", "exclusive.voil"], ""),
     ("decimal64 超出範圍", ["check", "overflow.voil"], ""),
     ("未知例外型別", ["check", "except.voil"], ""),
@@ -62,6 +67,11 @@ for mode in ("build", "pack"):
     ])
 
 FILES = {
+    "move-if.voil": 'fn main()->int{var owner:str = "42"\nif(1==1){return 1}else{var taken:str = owner.move()}\nreturn owner.to_int()}',
+    "move-while.voil": 'fn main()->int{var item:str = "42"\nvar n:int = 0\nwhile(n<1){var taken:str = item.move()\nn = n+1}\nreturn 0}',
+    "move-except.voil": 'import helper\nfn main()->int{var item:str = "42"\ntry{var probe:int = 1/0}except EvaluationError{var taken:str = item.move()}\nreturn 0}',
+    "move-with.voil": 'fn main()->int{var xs:list[int] = [42]\nvar text:str = "42"\nwith xs[0] as item {var taken:str = text.move()\nreturn item}}',
+    "borrow-const.voil": 'import helper\nfn main()->int{const owner:str = "42"\nvar alias:str = owner.borrow()\nreturn alias.to_int()}',
     "main.voil": "fn main()->int{return 300}",
     "--main.voil": "fn main()->int{return 0}",
     "bad.voil": "fn main()->int{\n    return true\n}",

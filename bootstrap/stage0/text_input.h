@@ -229,6 +229,12 @@ static int borrow_source(size_t id,int exclusive) {
 #endif
 }
 
+static void reject_borrow_source(void) {
+    if(public_cli && !host_imported)
+        statement_error(diagnostic,"靜態錯誤: 字串借用需要有效且具相應權限的持有者");
+    error("借用來源不可變或已是借用");
+}
+
 static void restore_text(size_t id) {
 #ifdef VOILES_BORROWS
     if(run_binding(&(BorrowVisit){.owner=id,.mode=RESTORE_TEXT})) abort();
@@ -629,7 +635,7 @@ static void text_binding(void) {
         size_t id=text_source_id(origin);
         expect("."); expect("borrow"); expect("("); expect(")");
         if(borrow_source(local_index(origin),mutable)<0)
-            error("借用來源不可變或已是借用");
+            reject_borrow_source();
         if(visit_borrows(id,mutable ? MUTABLE_BORROW : SHARED_BORROW)) {
             text_conflict();
         }

@@ -233,7 +233,6 @@ static void native_assignment(void) {
 #endif
 
 static void native_simple(void);
-static int flow_block(void);
 #include "native_match.h"
 static unsigned handler_count, active_handler;
 static void set_handler(unsigned handler) {
@@ -250,11 +249,13 @@ typedef struct {
     Names entry, normal;
     Span kind;
     size_t base;
+    SourceSpan site;
 } HandlerFrame;
 
 static int handler_action(HandlerFrame *frame,const char *key) {
     if(!strcmp(key,"enter")) {
         statement_site();
+        frame->site=diagnostic.origin;
         expect("try");
         frame->outer=active_handler;
         frame->handler=++handler_count;
@@ -266,7 +267,7 @@ static int handler_action(HandlerFrame *frame,const char *key) {
     if(!strcmp(key,"body")) {
         size_t saved=protected_text_floor;
         protected_text_floor=locals.count;
-        int exits=collection_scope_block(locals.count);
+        int exits=collection_scope_block(locals.count,(TextRestore){0});
         protected_text_floor=saved;
         return exits;
     }
@@ -296,7 +297,8 @@ static int handler_action(HandlerFrame *frame,const char *key) {
     }
     if(!strcmp(key,"catch")) {
         fputs("fault_site=NULL;\n",out);
-        return collection_scope_block(frame->base);
+        return collection_scope_block(frame->base,
+            (TextRestore){frame->site,"靜態錯誤: except 處理臂的字串移交後必須在合流前重新初始化"});
     }
     if(!strcmp(key,"use_normal")) { restore_pending(frame->normal); return 0; }
     if(!strcmp(key,"merge")) { merge_pending(frame->normal,0,0); return 0; }
@@ -570,7 +572,7 @@ static int decimal_optional_comparison(Span proof) {
 #endif
 }
 
-static int flow_branch(Names *changes);
+static int flow_branch(Names *changes,TextRestore reason);
 
 /* 區塊已退回入口。僅保留外層宣告在出口與入口不同的狀態。 */
 static void branch_changes(Names *changes,size_t end,int exits) {
@@ -618,6 +620,7 @@ typedef struct {
     Names yes, no, entry_pending, then_pending;
     size_t entry_moves, next, limit;
     int pass;
+    TextRestore reason;
 } BranchFrame;
 
 /* 兩臂從同一組借用出發。保留來源順序，合流時只取每個外層別名的第一個失效點。 */
@@ -656,11 +659,12 @@ static void branch_pass(BranchFrame *b,int mode,size_t start,size_t end);
 
 static int branch_action(BranchFrame *b,const char *key) {
     if(!strcmp(key,"snapshot")) {
+        b->reason=(TextRestore){diagnostic.origin,"靜態錯誤: if 各分支的字串移交後必須在合流前重新初始化"};
         b->entry_pending=copy_pending();
         b->start=invalid_aliases.count;
         return 0;
     }
-    if(!strcmp(key,"then")) return b->then_exits=flow_branch(&b->yes);
+    if(!strcmp(key,"then")) return b->then_exits=flow_branch(&b->yes,b->reason);
     if(!strcmp(key,"switch_arm")) {
         b->then_pending=switch_pending(&b->entry_pending);
         return 0;
@@ -682,7 +686,7 @@ static int branch_action(BranchFrame *b,const char *key) {
         return 0;
     }
     if(!strcmp(key,"block")) {
-        b->else_exits=flow_branch(&b->no);
+        b->else_exits=flow_branch(&b->no,b->reason);
         return b->else_exits;
     }
     if(!strcmp(key,"loop")) return loop_depth!=0;
@@ -816,8 +820,8 @@ static inline int final_flag_if(void) {
     return 1;
 }
 
-static int flow_block(void) {
-    return flow_branch(NULL);
+static int flow_block(TextRestore reason) {
+    return flow_branch(NULL,reason);
 }
 
 #include "flow.h"
@@ -825,7 +829,7 @@ static int flow_block(void) {
 #ifdef VOILES_BRANCH_BODY
 #include "branch_body.h"
 #else
-static int flow_branch(Names *changes) {
+static int flow_branch(Names *changes,TextRestore reason) {
     int exits=0;
     Span proof=optional_return_proof, present_proof=optional_present_proof;
     int proof_type=optional_return_type;
@@ -855,7 +859,7 @@ static int flow_branch(Names *changes) {
     }
     if(!exits) exits=flow_sequence(present_proof);
     if(restricted_moves!=scope_base[nesting-1].moves || scope_base[nesting-1].pending_text!=0)
-        error("區塊離開前必須恢復外層持有狀態");
+        reject_unrestored(reason);
     size_t expired=invalid_aliases.count;
     size_t moves=node_changes.count;
     Names remaining=pending_after_scope(&entry_pending[nesting-1]);
@@ -872,6 +876,7 @@ typedef struct {
     Span index, optional;
     Names entry;
     int present, scan;
+    TextRestore reason;
 } LoopFrame;
 
 static int loop_action(LoopFrame *frame,const char *key) {
@@ -894,6 +899,7 @@ static int loop_action(LoopFrame *frame,const char *key) {
         fprintf(out,"limit=operand_0; } for(int64_t local_%zu=first;local_%zu<limit;++local_%zu){\n",base,base,base);
         append(&locals,frame->index);
     } else if(!strcmp(key,"condition")) {
+        frame->reason=(TextRestore){diagnostic.origin,"靜態錯誤: while 每輪的字串移交後必須在離開本體前重新初始化"};
         expect("while"); expect("(");
         fputs("{ for(;;) {\n",out);
         frame->optional=optional_condition(&frame->present);
@@ -909,7 +915,7 @@ static int loop_action(LoopFrame *frame,const char *key) {
         frame->expired=invalid_aliases.count;
         loop_continues[loop_depth++]=0;
         frame->entry=copy_pending();
-    } else if(!strcmp(key,"body")) return collection_scope_block(base);
+    } else if(!strcmp(key,"body")) return collection_scope_block(base,frame->reason);
     else if(!strcmp(key,"leave")) {
         restore_pending(frame->entry);
         --loop_depth;

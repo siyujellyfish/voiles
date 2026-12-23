@@ -966,11 +966,23 @@ static void collection_method(void) {
     }
 }
 
-static int flow_block(void);
-static int collection_scope_block(size_t floor) {
+/* 內層語句會更新 diagnostic。離域時仍應指向引入該區塊的語句。 */
+typedef struct {
+    SourceSpan site;
+    const char *message;
+} TextRestore;
+
+static void reject_unrestored(TextRestore reason) {
+    if(public_cli && !host_imported && scope_base[nesting-1].pending_text)
+        statement_error((DiagnosticSite){.origin=reason.site},reason.message);
+    error("區塊離開前必須恢復外層持有狀態");
+}
+
+static int flow_block(TextRestore reason);
+static int collection_scope_block(size_t floor,TextRestore reason) {
     size_t outer=collection_move_floor;
     collection_move_floor=floor;
-    int terminal=flow_block();
+    int terminal=flow_block(reason);
     collection_move_floor=outer;
     return terminal;
 }
@@ -981,6 +993,7 @@ typedef struct {
     size_t id, base, bool_base, field;
     int kind;
     Span alias;
+    SourceSpan site;
 } SelectionFrame;
 
 static int selection_binding(SelectionFrame *f,const char *key) {
@@ -1014,7 +1027,8 @@ static int selection_action(SelectionFrame *f,const char *key) {
         expect("]"); expect("as");
         f->alias=name();
         return local_allowed(DECLARE_UNIQUE,f->alias);
-    } else if(!strcmp(key,"body")) return collection_scope_block(f->base);
+    } else if(!strcmp(key,"body")) return collection_scope_block(f->base,
+        (TextRestore){f->site,"靜態錯誤: with 區塊的字串移交後必須在離開前重新初始化"});
     else if(!strcmp(key,"leave")) {
         locals.count=f->base;
         bool_consts.count=f->bool_base;
@@ -1084,7 +1098,7 @@ static int native_with(void) {
     statement_site();
     expect("with");
     Span n=name();
-    SelectionFrame frame={.id=collection_slot(n,0),.base=locals.count};
+    SelectionFrame frame={.id=collection_slot(n,0),.base=locals.count,.site=diagnostic.origin};
     expect("[");
     fputs("{\n",out);
     frame.kind=collection_kind(n);

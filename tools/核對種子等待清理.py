@@ -40,16 +40,32 @@ def verify_transfers(execute, compare):
     ):
         execute(program(body))
 
-    for body in (
-        'if(true){' + move + '}else{' + restore + '}',
-        'match(1){case 1{' + move + '}case _{t="42"}}',
-        'while(true){' + move + 'break}',
-        'while(true){' + move + 'continue}',
-        'try{var n:int=1/0}except EvaluationError{' + move + '}',
-        'var b:str="1"\nif(true){' + move + 'var v:str=b.move()\nb="42"\nb="42"}',
-        'if(true){' + move + 'if(false){t="42"}}',
+    raw = '區塊離開前必須恢復外層持有狀態'
+    branch = 'if 各分支的字串移交後必須在合流前重新初始化'
+    loop = 'while 每輪的字串移交後必須在離開本體前重新初始化'
+    handler = 'except 處理臂的字串移交後必須在合流前重新初始化'
+    selection = 'with 區塊的字串移交後必須在離開前重新初始化'
+    for body, line, message in (
+        ('if(true){' + move + '}else{' + restore + '}', 3, branch),
+        ('if(true){' + restore + '}else{' + move + '}', 3, branch),
+        ('while(true){' + move + 'break}', 3, loop),
+        ('while(true){' + move + 'continue}', 3, loop),
+        ('try{var n:int=1/0}except EvaluationError{' + move + '}', 3, handler),
+        ('var xs:list[int]=[40]\nwith xs[0] as x {' + move + '}', 4, selection),
+        ('var b:str="1"\nif(true){' + move + 'var v:str=b.move()\nb="42"\nb="42"}', 4, branch),
+        ('if(true){' + move + 'if(false){t="42"}}', 3, branch),
+        ('while(true){\nif(true){' + move + '}\nbreak}', 4, branch),
     ):
-        compare(program(owner + body + '\nt="42"\nreturn 42'), '區塊離開前必須恢復外層持有狀態')
+        compare(program(owner + body + '\nt="42"\nreturn 42'),
+                f'main.voil:{line}:1: 靜態錯誤: {message}\n', detail=raw)
+    compare(program(owner + 'match(1){case 1{' + move + '}case _{t="42"}}\nt="42"\nreturn 42'), raw)
+    for body, line in (
+        ('const t:str="0"\nvar a:str=t.borrow()', 3),
+        (owner + 'const a:str=t.borrow()\nconst b:str=a.borrow()', 4),
+    ):
+        compare(program(body + '\nreturn 42'),
+                f'main.voil:{line}:1: 靜態錯誤: 字串借用需要有效且具相應權限的持有者\n',
+                detail='借用來源不可變或已是借用')
     compare(program(owner + 'if(true){' + move + 'var n:int=t.to_int()\nt="42"}' + result),
             '字串已移交')
     compare(program(owner + 'if(true){' + move + 'var v:str=t.move()\nt="42"}' + result),
