@@ -22,7 +22,14 @@ READ = ' first:str=owner.borrow()\nvar before:int=first.to_int()\n'
 SECOND = ' second:str=owner.borrow()\n'
 CONSUME = '\nfn use(n:int,t:str)->int{var v:str=t.move()\nreturn n+v.to_int()}'
 LOAN = 'const view:str=owner.borrow()\n'
+PREDICATE = '\nfn main()->int{if(probe()){return 42}else{return 0}}'
+CHOICE = 'fn choose(flag:int)->str{var text:str="42"\n'
+ANSWER = '\nreturn text.move()}\nfn main()->int{var result:str=choose(1)\nreturn result.to_int()}'
 POSITIVE = (
+    'fn probe()->bool{try{return (2+1)==1/0}except EvaluationError{return true}}' + PREDICATE,
+    CHOICE + 'if(flag==1){return text.move()}else{text="0"}' + ANSWER,
+    CHOICE + 'if(flag==0){text="0"}else{return text.move()}' + ANSWER,
+    CHOICE + 'if(flag==0){return text.move()}else{text="42"}' + ANSWER,
     OWNER + LOAN + 'var n:int=view.to_int()\nreturn n+owner.to_int()}',
     OWNER + LOAN + 'const' + SECOND + 'return view.to_int()+second.to_int()}',
     'fn main()->int{if(false){return 1}\nreturn 42}',
@@ -46,6 +53,11 @@ POSITIVE = (
     BOX + '\r\nfn main()->int{return 42}',
 )
 NEGATIVE = (
+    'fn probe()->bool{try{return 42}except EvaluationError{return true}}' + PREDICATE,
+    CHOICE + 'if(flag==1){return 42}' + ANSWER,
+    CHOICE + 'if(flag==1){var tmp:str=text.move()\nreturn text.move()}' + ANSWER,
+    CHOICE + 'if(flag==1){var tmp:str=text.move()\nreturn tmp.move()}' + ANSWER,
+    CHOICE + 'try{return text.move()}except EvaluationError{text="0"}' + ANSWER,
     *(OWNER + kind + ' view:str=owner.borrow()\nvar n:int=' + expr + '\nreturn view.to_int()}'
       for kind in ('var', 'const') for expr in ('owner.to_int()', 'len(owner)')),
     OWNER + LOAN + 'return view.to_int()+owner.to_int()}',
