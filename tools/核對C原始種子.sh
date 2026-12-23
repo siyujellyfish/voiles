@@ -592,6 +592,7 @@ env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子記號�
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子延後簽章.py" "$work/standalone-parser" "$work/seed/compiler" "$work/seed/lexer"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子原生輸出.py" "$work/standalone-parser" "$work/seed/compiler"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對原生介面.py" "$work/standalone-parser" "$work/seed/compiler"
+env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子平台介面.py" "$work/seed"
 # 最小 C 種子只接入兩個流程單元，確認缺少原生建置能力時的命令判定。
 for unit in seed_options compile_driver; do
     "$work/seed/compiler" emit-c "$src/$unit.voil" > "$work/$unit-driver.c"
@@ -607,6 +608,14 @@ env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子持有�
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子結構參數.py" "$work/standalone-parser" "$work/seed/compiler" "$work/seed/lexer"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子模組移交.py" "$work/standalone-parser" "$work/seed/compiler"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$python" "$root/tools/核對種子等待清理.py" "$work/standalone-parser" "$work/seed/compiler"
+
+# 兩代各自核對續讀、跨表釋放和入口資源的所有權。
+"$work/seed/compiler" emit-c "$src/release_tables.voil" >"$work/release.c"
+env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror -Dvoiles_seed_entry=voiles_release_tables_entry -I"$src" -c "$work/release.c" -o "$work/release.o"
+env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror -I"$src" "$root/tools/核對種子續讀釋放.c" -o "$work/release-first"
+env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror -I"$src" -DVOILES_RELEASE_TABLES "$root/tools/核對種子續讀釋放.c" "$work/release.o" -o "$work/release-rebuilt"
+"$work/release-first"
+"$work/release-rebuilt"
 
 # 以真正的初代宿主及 voil 重建單元驗證跨分段邊界。
 "$work/seed/compiler" emit-c "$src/local_rules.voil" > "$work/pending_rules.c"

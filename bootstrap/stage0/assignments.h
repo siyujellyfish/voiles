@@ -1,4 +1,4 @@
-#include "seed_runtime.h"
+#include "seed_machine.h"
 extern int64_t voiles_assignments_entry(SeedMachine *);
 
 typedef enum { WRITE_DELAYED, WRITE_ASSIGN, WRITE_COMPOUND } WriteMode;

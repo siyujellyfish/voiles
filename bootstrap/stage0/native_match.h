@@ -145,7 +145,7 @@ static int pattern_action(PatternFrame *p,const char *key) {
 }
 
 #ifdef VOILES_PATTERNS
-#include "seed_runtime.h"
+#include "seed_machine.h"
 extern int64_t voiles_patterns_entry(SeedMachine *);
 static int64_t pattern_host(void *context,const char *op,const char *key) {
     if(!strcmp(op,"at")) return at(key);

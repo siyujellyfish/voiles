@@ -1,7 +1,7 @@
 /* Unicode 表的主機介面負責逐行讀取、游標與輸出緩衝。 */
 #define _POSIX_C_SOURCE 200809L
 #include <string.h>
-#include "seed_runtime.h"
+#include "seed_machine.h"
 
 typedef struct {
     char *line;

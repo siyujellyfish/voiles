@@ -4,24 +4,9 @@
 #ifndef SEED_SITE
 #define SEED_SITE "voiles"
 #endif
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
+#include "seed_machine.h"
 
 static const char *seed_site = SEED_SITE;
-
-typedef struct {
-    uint64_t steps;
-    void *context;
-    int64_t (*host)(void *, const char *, const char *);
-} SeedMachine;
-
-static inline void seed_enter(SeedMachine *machine, unsigned depth) {
-    if (depth >= 192 || ++machine->steps > 500000) {
-        fputs("自舉編譯預算耗盡\n", stderr);
-        exit(1);
-    }
-}
 
 static inline int64_t seed_add(int64_t left, int64_t right) {
     if ((right > 0 && left > INT64_MAX - right) ||
@@ -83,15 +68,6 @@ static inline int64_t seed_pow(int64_t a,int64_t b) {
         if(b) a=seed_mul(a,a);
     }
     return result;
-}
-
-static inline void *seed_reserve(void *data,size_t *capacity,size_t count,size_t width) {
-    if(count<*capacity) return data;
-    if(count>SIZE_MAX/width/2) exit(1);
-    *capacity=count ? count*2 : 8;
-    void *next=realloc(data,*capacity*width);
-    if(!next) exit(1);
-    return next;
 }
 
 static inline SeedInts seed_read_bytes(const char *path) {

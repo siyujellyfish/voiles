@@ -1,6 +1,6 @@
 /* One frame per statement or nested scope. The parser depth is independent
    of the call budget of an individual generated helper. */
-#include "seed_runtime.h"
+#include "seed_machine.h"
 extern int64_t voiles_list_body_entry(SeedMachine *);
 typedef struct {
     const char *mode, *saved;

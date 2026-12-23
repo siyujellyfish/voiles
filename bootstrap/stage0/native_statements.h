@@ -301,7 +301,7 @@ static int handler_action(HandlerFrame *frame,const char *key) {
 }
 
 #ifdef VOILES_HANDLERS
-#include "seed_runtime.h"
+#include "seed_machine.h"
 extern int64_t voiles_handlers_entry(SeedMachine *);
 static int64_t handler_host(void *context,const char *op,const char *key) {
     HandlerFrame *frame=context;
@@ -353,7 +353,7 @@ static Span flag_name, flag_value;
 static const char *flag_consumer;
 static int flag_present;
 #ifdef VOILES_FLAG_BINDING
-#include "seed_runtime.h"
+#include "seed_machine.h"
 extern int64_t voiles_flag_binding_entry(SeedMachine *);
 typedef struct { Span flag, value; size_t slot; const char *end; } FlagBinding;
 static int64_t flag_host(void *context,const char *op,const char *key) {
@@ -435,7 +435,7 @@ skip:
     cursor=saved; return 0;
 }
 #ifdef VOILES_CONDITIONS
-#include "seed_runtime.h"
+#include "seed_machine.h"
 typedef struct { const char *saved; Span value; int decimal; } ConditionFrame;
 extern int64_t voiles_conditions_entry(SeedMachine *);
 static int64_t condition_host(void *context,const char *op,const char *key) {
@@ -964,7 +964,7 @@ static void integer_binding(void) {
 }
 
 #ifdef VOILES_STATEMENTS
-#include "seed_runtime.h"
+#include "seed_machine.h"
 extern int64_t voiles_statements_entry(SeedMachine *);
 
 static int64_t statement_host(void *context,const char *op,const char *key) {

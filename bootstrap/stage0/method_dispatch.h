@@ -1,4 +1,4 @@
-#include "seed_runtime.h"
+#include "seed_machine.h"
 extern int64_t voiles_method_dispatch_entry(SeedMachine *);
 typedef enum { METHOD_DECLARE, METHOD_PROBE, METHOD_READ } DispatchMode;
 typedef struct {

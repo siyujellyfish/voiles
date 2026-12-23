@@ -281,6 +281,7 @@ def inventory(root, cc, check=False):
         'parser': [('stage.c', common)],
         'compiler': [('compiler_host.c', rebuilt), ('position_host.c', rebuilt)],
         'tables': [('text_tables.c', [])],
+        'runtime': [('seed_runtime.h', [])],
     }
     results = {}
     for mode, entries in modes.items():
@@ -295,7 +296,7 @@ def inventory(root, cc, check=False):
 
     print(f'stage0_inventory,units={units},files={len(sources)},'
           f'compiler_flags={len(rebuilt)},table_units={tables}')
-    print('file,source_lines,raw_loop_lines,seed,parser,compiler,tables')
+    print('file,source_lines,raw_loop_lines,' + ','.join(modes))
     totals = {mode: 0 for mode in modes}
     candidates = []
     for path, content in sources.items():

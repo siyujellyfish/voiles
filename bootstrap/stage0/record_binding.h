@@ -1,6 +1,6 @@
 /* Constructor lookup may consume a qualified name. Keep the source position
    after its first component for ordinary locals and explicit moves. */
-#include "seed_runtime.h"
+#include "seed_machine.h"
 extern int64_t voiles_record_binding_entry(SeedMachine *);
 typedef struct {
     SeedRecord *type, *constructor;

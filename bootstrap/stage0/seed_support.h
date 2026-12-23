@@ -595,7 +595,7 @@ static inline int bool_name(Span n) {
 enum { DECL_OTHER, DECL_INT, DECL_BOOL, DECL_FLOAT, DECL_TEXT, DECL_OPTIONAL,
        DECL_CONTAINER, DECL_TYPE_MASK=7, DECL_DELAYED=8 };
 #ifdef VOILES_DECLARATION_PROBE
-#include "seed_runtime.h"
+#include "seed_machine.h"
 extern int64_t voiles_declaration_probe_entry(SeedMachine *);
 static int64_t declaration_probe_host(void *context,const char *op,const char *key) {
     (void)context;
@@ -652,7 +652,7 @@ static inline void boolean_expression(void);
 static int scan_optional_candidates(void);
 
 #ifdef VOILES_LOCAL_HEADERS
-#include "seed_runtime.h"
+#include "seed_machine.h"
 extern int64_t voiles_local_headers_entry(SeedMachine *);
 typedef struct { int kind, mask; Span n; } LocalHeader;
 static int64_t header_host(void *context,const char *op,const char *key) {
@@ -861,7 +861,7 @@ static inline uint64_t unsigned_literal(void) {
 #if defined(VOILES_SOURCE_DRIVER) || defined(VOILES_TEXT_EXPRESSION) || defined(VOILES_COLLECTION_ITEMS) || defined(VOILES_COLLECTION_SYNTAX) || \
     defined(VOILES_OPERATORS) || defined(VOILES_DECIMAL_EXPRESSION) || defined(VOILES_BOOLEAN_LOGIC) || defined(VOILES_SINGLE_EXPR) || \
     defined(VOILES_BINDINGS) || defined(VOILES_FLOW) || defined(VOILES_PATTERNS)
-#include "seed_runtime.h"
+#include "seed_machine.h"
 typedef int64_t (*SourceUnit)(SeedMachine *);
 /* 各單元使用獨立於正常結果的續讀碼。每段使用新機器，保留呼叫端的狀態和游標。 */
 static int64_t run_source_unit(SourceUnit unit,SeedMachine initial,int *resume,int64_t more) {
@@ -1192,7 +1192,7 @@ static int single_outer_return;
 static Names single_globals, single_booleans, single_mutable, single_pending;
 
 #ifdef VOILES_SINGLE_DECLARATIONS
-#include "seed_runtime.h"
+#include "seed_machine.h"
 extern int64_t voiles_single_declarations_entry(SeedMachine *);
 typedef struct {
     int local;

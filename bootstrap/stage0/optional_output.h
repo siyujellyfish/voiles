@@ -1,4 +1,4 @@
-#include "seed_runtime.h"
+#include "seed_machine.h"
 extern int64_t voiles_optional_output_entry(SeedMachine *);
 typedef struct {
     int mask, binding, assignment, mutable;

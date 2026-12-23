@@ -14,7 +14,7 @@ work=$(mktemp -d "$out/.build-XXXXXX") || { rmdir "$out"; exit 1; }
 cleanup() {
     status=$?
     rm -rf -- "$work"
-    if [ "$status" != 0 ]; then rm -f -- "$out/native_os.c" "$out/native_collection.c" "$out/native_scalar.c" "$out/native_decimal.c" "$out/native_text.c" "$out/seed_tables.h" "$out/Unicode-License.txt"; rmdir -- "$out" || :; fi
+    if [ "$status" != 0 ]; then rm -f -- "$out/seed_machine.h" "$out/seed_runtime.h" "$out/native_os.c" "$out/native_collection.c" "$out/native_scalar.c" "$out/native_decimal.c" "$out/native_text.c" "$out/seed_tables.h" "$out/Unicode-License.txt"; rmdir -- "$out" || :; fi
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
@@ -82,6 +82,7 @@ units='
     native_records:NATIVE_RECORDS
     native_startup:NATIVE_STARTUP
     compile_driver:COMPILE_DRIVER
+    release_tables:RELEASE_TABLES
     seed_options:SEED_OPTIONS
     native_build:NATIVE_DRIVER
     standard_calls:STANDARD_CALLS
@@ -136,7 +137,7 @@ link_compiler() (
 )
 cp "$work/2/parser.c" "$work/parser.c"
 link_compiler "$work"
-cp "$src/seed_runtime.h" "$work/seed_runtime.h"
+cp "$src/seed_runtime.h" "$src/seed_machine.h" "$work/"
 # 診斷位置會寫入原生產物。兩代都使用穩定的專案相對路徑。
 (cd "$root" && "$work/compiler" build bootstrap/lexer/main.voil -o "$work/lexer")
 mkdir "$work/rebuilt"
@@ -181,7 +182,7 @@ cmp "$work/parser.c" "$work/rebuilt/parser.c"
 cmp "$work/compiler.c" "$work/rebuilt/compiler.c"
 link_compiler "$work/rebuilt"
 cmp "$work/compiler" "$work/rebuilt/compiler"
-cp "$src/seed_runtime.h" "$work/rebuilt/seed_runtime.h"
+cp "$src/seed_runtime.h" "$src/seed_machine.h" "$work/rebuilt/"
 (cd "$root" && "$work/rebuilt/compiler" build bootstrap/lexer/main.voil -o "$work/rebuilt/lexer")
 cmp "$work/lexer" "$work/rebuilt/lexer"
 "$work/rebuilt/lexer" "$root/bootstrap/lexer/scanner.voil" --compact > "$work/rebuilt/scanner.tokens"
@@ -202,7 +203,7 @@ cmp "$work/seed_tables.h" "$work/rebuilt/seed_tables.h"
 cp "$work/rebuilt/seed_tables.h" "$out/seed_tables.h"
 cp "$root/src/Unicode-License.txt" "$out/Unicode-License.txt"
 cp "$root/src/struct_stage/native_os.c" "$root/src/struct_stage/native_collection.c" "$root/src/struct_stage/native_scalar.c" "$root/src/struct_stage/native_decimal.c" "$root/src/struct_stage/native_text.c" "$out/"
-cp "$src/seed_runtime.h" "$out/seed_runtime.h"
+cp "$src/seed_runtime.h" "$src/seed_machine.h" "$out/"
 mv "$work/rebuilt/compiler" "$out/compiler" || { rm -f -- "$out/seed_runtime.h"; exit 1; }
 mv "$work/2/voiles" "$out/voiles" || { rm -f -- "$out/compiler" "$out/seed_runtime.h"; exit 1; }
 mv "$work/rebuilt/lexer" "$out/lexer" || { rm -f -- "$out/voiles" "$out/compiler" "$out/seed_runtime.h"; exit 1; }

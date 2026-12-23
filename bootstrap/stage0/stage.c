@@ -3,7 +3,7 @@
 #define VOILES_SOURCE_DRIVER
 #include "seed_support.h"
 #include "native_build.h"
-#include "seed_runtime.h"
+#include "seed_machine.h"
 
 #include "parser_host.h"
 static void parse_program(void) {

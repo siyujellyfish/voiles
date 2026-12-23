@@ -9,7 +9,7 @@ static int *collection_kinds;
 
 /* key=0 表示清單。兩個解析入口共用種類編號，保留各自的錯誤位置。 */
 #ifdef VOILES_CONTAINER_TYPES
-#include "seed_runtime.h"
+#include "seed_machine.h"
 extern int64_t voiles_container_types_entry(SeedMachine *);
 enum { IS_DICT=1, TEXT_KEY, BOOL_KEY, BOOL_VALUE, ELEMENT_MASK, NESTED_LIST, PROBE_COLLECTION,
        SIGNATURE_KIND, VISIBLE_COLLECTION };
@@ -105,7 +105,7 @@ static int uses_nodes, collection_result, optional_result;
 static Names optional_integer_values, optional_boolean_values;
 /* 候選位元依序為 int、bool、str、float。0 表示探測失敗或沒有直接回傳證明。 */
 #ifdef VOILES_OPTIONAL_RULES
-#include "seed_runtime.h"
+#include "seed_machine.h"
 extern int64_t voiles_optional_rules_entry(SeedMachine *);
 enum { OPTIONAL_CANDIDATES=1, OPTIONAL_SIGNATURE, OPTIONAL_REGISTER, OPTIONAL_LOOKUP };
 typedef struct { int scan, test, alternative, mask; Span declaration; } OptionalQuery;
@@ -452,7 +452,7 @@ enum OptionalUse { OPTIONAL_ITEM, OPTIONAL_DECLARATION, OPTIONAL_ARGUMENT, OPTIO
 enum InitializerKind { INIT_INVALID, INIT_MISSING, INIT_CALL, INIT_LOCAL,
                        INIT_TEXT, INIT_DECIMAL, INIT_BOOL, INIT_INT };
 #ifdef VOILES_INITIALIZERS
-#include "seed_runtime.h"
+#include "seed_machine.h"
 extern int64_t voiles_initializers_entry(SeedMachine *);
 static int64_t initializer_host(void *context,const char *op,const char *key) {
     if(!strcmp(op,"optional_take")) return take(key);
@@ -611,7 +611,7 @@ static void optional_binding(void) {
 typedef struct { size_t id; int kind, literal, lookup, resume; } ItemFrame;
 
 #ifdef VOILES_COLLECTION_ITEMS
-#include "seed_runtime.h"
+#include "seed_machine.h"
 extern int64_t voiles_collection_items_entry(SeedMachine *);
 static int64_t item_host(void *context,const char *op,const char *key) {
     ItemFrame *f=context;
@@ -739,7 +739,7 @@ static int at_collection_binding(void) {
 static void append_record(size_t id,int kind);
 
 #ifdef VOILES_COLLECTION_SYNTAX
-#include "seed_runtime.h"
+#include "seed_machine.h"
 extern int64_t voiles_collection_syntax_entry(SeedMachine *);
 enum CollectionPhase { COLLECTION_INIT, COLLECTION_METHOD };
 typedef struct {
@@ -1014,7 +1014,7 @@ static int selection_action(SelectionFrame *f,const char *key) {
 }
 
 #ifdef VOILES_SELECTION
-#include "seed_runtime.h"
+#include "seed_machine.h"
 extern int64_t voiles_selection_entry(SeedMachine *);
 static int64_t selection_host(void *context,const char *op,const char *key) {
     SelectionFrame *f=context;

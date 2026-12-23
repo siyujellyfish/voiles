@@ -103,7 +103,7 @@ static void native_factor(unsigned depth) {
     parse_operators("factor",depth);
 }
 
-#include "seed_runtime.h"
+#include "seed_machine.h"
 extern int64_t voiles_operators_entry(SeedMachine *);
 static inline void condition_operand(void);
 static void native_product(unsigned depth);
