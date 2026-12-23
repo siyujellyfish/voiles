@@ -2120,7 +2120,7 @@ static void check_message_selection(void) {
             int ready=(bits&224)==160;
             int flow=!(bits&1) && (bits&30);
             int varied=role==VALUE_RETURN || role==VALUE_TEXT ||
-                       role==VALUE_DECIMAL || role==VALUE_REPLACE;
+                       role==VALUE_SCALAR || role==VALUE_REPLACE;
             assert(flow_diagnostic(site)==flow && statement_ready(site)==ready);
             const char *expected=NULL;
             if(ready && site.field_error) expected=site.field_error;
