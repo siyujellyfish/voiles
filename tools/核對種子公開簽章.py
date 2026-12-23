@@ -7,6 +7,8 @@ from tempfile import TemporaryDirectory
 
 
 MODULE = """fn make()->str{return "42"}
+fn number()->int{return 40}
+fn combine(n:int,text:str)->int{return n+text.to_int()}
 fn identity(text:str)->str{return text.move()}
 fn decode(text:str)->int{return text.to_int()}
 fn choose(n:int,text:str)->str{return text.move()}
@@ -15,7 +17,21 @@ fn _hidden()->str{return "42"}
 QUALIFIED = "import math\n"
 ALIAS = "import make from math as label\n"
 BOX = "struct Box{ var value:int }"
+OWNER = 'fn main()->int{var owner:str="21"\n'
+READ = ' first:str=owner.borrow()\nvar before:int=first.to_int()\n'
+SECOND = ' second:str=owner.borrow()\n'
+CONSUME = '\nfn use(n:int,t:str)->int{var v:str=t.move()\nreturn n+v.to_int()}'
 POSITIVE = (
+    QUALIFIED + 'fn main()->int{return add(math.number(),math.make())-40}\n'
+    'fn add(n:int,t:str)->int{return n+t.to_int()}',
+    QUALIFIED + 'fn main()->int{var t:str="21"\nreturn math.combine(n=t.to_int(),text=t.move(),)}',
+    'fn main()->int{const t:str="甲"\nreturn twice(t,t)+40}\n'
+    'fn twice(a:str,b:str)->int{return len(a)+len(b)}',
+    'fn main()->int{const t:str="甲"\nconst v:str=label(n=7,t=t)\nreturn v.to_int()}\n'
+    'fn label(t:str,n:int)->str{return "42"}',
+    OWNER + 'return use(21,owner.move())}' + CONSUME,
+    *(OWNER + a + READ + b + SECOND + 'return before+second.to_int()}'
+      for a in ('var', 'const') for b in ('var', 'const')),
     QUALIFIED + 'fn main()->int{return math.decode(math.identity(math.make()))}',
     QUALIFIED + 'fn main()->int{var t:str="0"\nt=math.choose(text="42",n=(1+2)*3)\nreturn t.to_int()}',
     ALIAS + 'fn main()->int{const t:str=label()\nreturn t.to_int()}',
@@ -25,6 +41,14 @@ POSITIVE = (
     BOX + '\r\nfn main()->int{return 42}',
 )
 NEGATIVE = (
+    OWNER + 'return use(21,owner)}' + CONSUME,
+    OWNER + 'return use(21,owner.move(),,)}' + CONSUME,
+    OWNER + 'return use(n="21",t=owner.move())}' + CONSUME,
+    OWNER + 'return use(t=owner.move(),n=owner.to_int())}' + CONSUME,
+    OWNER + 'var' + READ + 'const' + SECOND + 'return first.to_int()+second.to_int()}',
+    OWNER + 'const' + READ + 'var' + SECOND + 'return first.to_int()+second.to_int()}',
+    OWNER + 'var' + READ + 'var' + SECOND + 'return first.to_int()+second.to_int()}',
+    OWNER + 'var' + READ + 'var x:str=first.borrow()\nreturn x.to_int()}',
     'fn main()->int{return local(42)}\nfn local(n:int)->int{var n:int=1\nreturn n}',
     'fn main()->int{return make()}\nfn make()->str{return "42"}',
     'import make from math\nfn main()->int{return 42}',

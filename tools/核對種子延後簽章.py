@@ -180,7 +180,7 @@ with tempfile.TemporaryDirectory() as directory:
         for lines in ((fn, main), (main, fn)):
             verify_signature(lines, valid)
 
-    # 字串與整數混合的多參數函式沿用獨立路徑，必須先宣告。
+    # 內部種子的字串混合多參數仍須先宣告。公開入口另由核對種子公開簽章.py 驗證。
     for params, expr, args, valid in [
         ('a:str,b:int', 'b', '"a",42', True),
         ('a:int,b:str', 'a', '42,"a"', True),

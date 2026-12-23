@@ -161,12 +161,14 @@ static int64_t header_scan_host(void *context,const char *op,const char *key) {
     if(!strcmp(key,"remember_text")) { append(&text_results,sig->function); return 0; }
     if(!strcmp(key,"commit")) {
         sig->result=f->type;
+        sig->scalar=!f->text_parameter;
         store_signature(*sig);
         return 0;
     }
     if(!strcmp(key,"name")) { f->parameter=name(); return 1; }
     if(!strcmp(key,"duplicate")) return contains(&sig->names,f->parameter);
     if(!strcmp(key,"text_parameter")) return f->text_parameter;
+    if(!strcmp(key,"public")) return public_cli;
     if(!strcmp(key,"append")) {
         if(is(f->type,"str")) f->text_parameter=1;
         append(&sig->names,f->parameter);
@@ -231,7 +233,8 @@ static int scan_scalar_header(void) {
         sig.result=scan_signature_type();
         if(!sig.result.n) goto skip;
     }
-    if(text_parameter || (!sig.names.count && !node_signature_type(sig.result) && !is(sig.result,"none"))) {
+    sig.scalar=!text_parameter;
+    if((text_parameter && (sig.names.count==1 || !public_cli)) || (!sig.names.count && !node_signature_type(sig.result) && !is(sig.result,"none"))) {
         if(is(sig.result,"str") && at("{")) append(&text_results,sig.function);
         goto skip;
     }
@@ -265,12 +268,27 @@ static void scan_scalar_signatures(void) {
 #endif
 #include "await_rules.h"
 
+/* 透過原有的形參續讀逐項核對。預讀已登記時不再建立第二份參數表。 */
+static void mixed_parameter(SeedSignature *draft,const SeedSignature *known,size_t index,Span n,Span type) {
+    if(known) {
+        if(index>=known->names.count || !same(known->names.items[index],n) ||
+           !(type.n ? same(known->types.items[index],type) : is(known->types.items[index],"int")))
+            error("多參數簽章不符");
+    } else {
+        append(&draft->names,n);
+        append(&draft->types,type);
+    }
+    append(&multi_parameters,n);
+    append(&locals,n);
+}
+
 #ifdef VOILES_FUNCTION_HEADERS
 #include "indexed_unit.h"
 #include "event_unit.h"
 extern int64_t voiles_function_headers_entry(SeedMachine *);
 typedef struct {
     SeedSignature *sig;
+    const SeedSignature *known;
     size_t index, limit;
     Span n, type;
     EventBudget budget;
@@ -311,11 +329,7 @@ static int64_t function_host(void *context,const char *op,const char *key) {
     if(!strcmp(key,"read_type")) h->type=name();
     else if(!strcmp(key,"text_local")) { uses_text=1; append(&text_locals,h->n); }
     else if(!strcmp(key,"append")) {
-        append(&multi_parameters,h->n);
-        append(&sig->names,h->n);
-        append(&sig->types,h->type);
-        append(&locals,h->n);
-        ++h->index;
+        mixed_parameter(sig,h->known,h->index++,h->n,h->type);
     } else if(!strcmp(key,"result")) { h->type=sig->result; seed_returns_bool=0; }
     else if(!strcmp(key,"wait_parameter")) check_await(WAIT_PARAMETER,h->type);
     else if(!strcmp(key,"wait_result")) check_await(WAIT_RESULT,h->type);
@@ -539,29 +553,22 @@ static void scalar_declaration(SeedSignature *sig,int asynchronous,const char *f
 }
 
 static void multi_signature(Span n,Span parameter,Span type) {
-#ifdef VOILES_FUNCTION_HEADERS
-    /* 不讓查詢端看見只有部分形參的簽章。 */
+    /* 宣告完成前不公開部分形參。前向呼叫使用預讀表，重讀後只保留一份。 */
     SeedSignature draft={.function=n};
-    FunctionHeader frame={.sig=&draft,.n=parameter,.type=type};
+    SeedSignature *sig=signature_of(n);
+    size_t count=0;
+#ifdef VOILES_FUNCTION_HEADERS
+    FunctionHeader frame={.sig=&draft,.known=sig,.n=parameter,.type=type};
     seed_returns_bool=0;
     int result=mixed_header(&frame);
     if(result==-8) error("重複形參");
     if(result==-9) error("不支援的多參數型別");
     if(result==-10) error("多參數目前需要 int 或 str");
     if(result) abort();
-    store_signature(draft);
-    SeedSignature *sig=&signatures[signature_count-1];
+    count=frame.index;
 #else
     if(type.n && !is(type,"str")) error("多參數目前需要 int 或 str");
-    SeedSignature *next=realloc(signatures,(signature_count+1)*sizeof *next);
-    if(!next) error("記憶體不足");
-    signatures=next;
-    SeedSignature *sig=&signatures[signature_count++];
-    *sig=(SeedSignature){.function=n};
-    append(&multi_parameters,parameter);
-    append(&sig->names,parameter);
-    append(&sig->types,type);
-    append(&locals,parameter);
+    mixed_parameter(&draft,sig,count++,parameter,type);
     while(take(",")) {
         Span arg=name();
         if(contains(&locals,arg)) error("重複形參");
@@ -571,10 +578,7 @@ static void multi_signature(Span n,Span parameter,Span type) {
             uses_text=1;
             append(&text_locals,arg);
         } else if(!is(kind,"int")) error("不支援的多參數型別");
-        append(&multi_parameters,arg);
-        append(&sig->names,arg);
-        append(&sig->types,kind);
-        append(&locals,arg);
+        mixed_parameter(&draft,sig,count++,arg,kind);
     }
     expect(")"); expect("->");
     seed_returns_bool=take("bool");
@@ -584,6 +588,12 @@ static void multi_signature(Span n,Span parameter,Span type) {
         append(&text_results,n);
     } else expect("int");
 #endif
+    if(sig) {
+        if(sig->scalar || sig->names.count!=count) error("多參數簽章不符");
+    } else {
+        store_signature(draft);
+        sig=&signatures[signature_count-1];
+    }
 #ifdef VOILES_SIGNATURE_OUTPUT
     emit_signature(sig,0);
 #else
@@ -822,7 +832,7 @@ static int64_t call_arguments_host(void *context,const char *op,const char *key)
     if(strcmp(op,"call_kind")) abort();
     if(!strcmp(key,"phase")) return f->phase;
     if(!strcmp(key,"first")) return f->index==1;
-    if(!strcmp(key,"scalar")) return f->order.signature->scalar;
+    if(!strcmp(key,"trailing")) return f->order.signature->scalar || public_cli;
     if(!strcmp(key,"program")) return program_diagnostics;
     if(!strcmp(key,"single")) return single_source_io;
     if(!strcmp(key,"return")) return return_site!=NULL;
@@ -846,7 +856,7 @@ static void call_arguments_phase(CallArguments *f,int phase) {
 }
 #endif
 
-static void multi_call(SeedSignature *sig) {
+static int multi_call(SeedSignature *sig) {
     if(++call_depth>128) error("呼叫巢狀過深");
     CallArguments frame={.order={.signature=sig,.given=calloc(sig->names.count,1)},
                          .limit=sig->names.count};
@@ -863,7 +873,7 @@ static void multi_call(SeedSignature *sig) {
         call_step(&frame,optional_signature_mask(type)?"optional":collection_type_kind(type)?"collection":
                   is(type,"float")?"float":is(type,"str")?"text":is(type,"bool")?"bool":"integer");
     }
-    if(sig->scalar) (void)take(",");
+    if(sig->scalar || public_cli) (void)take(",");
     expect(")");
     call_step(&frame,"invoke");
     while(call_step(&frame,"next")) {
@@ -873,8 +883,10 @@ static void multi_call(SeedSignature *sig) {
     }
     fputs("); })",out);
 #endif
+    int reads_text=frame.borrowed.count!=0;
     free(frame.order.given); free(frame.borrowed.items);
     --call_depth;
+    return reads_text;
 }
 
 

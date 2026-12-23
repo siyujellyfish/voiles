@@ -173,6 +173,8 @@ static int64_t borrow_operation(void *context,const char *op,const char *fact) {
     if(!strcmp(fact,"in_scope")) return declaration_in(&locals,alias);
     if(!strcmp(fact,"expired")) return declaration_in(&invalid_aliases,alias);
     if(!strcmp(fact,"mutable")) return declaration_in(&mutable_slots,alias);
+    if(!strcmp(fact,"linear_read")) return nesting==1 && !loop_depth &&
+        last_alias_read[visit->current]!=SIZE_MAX;
     abort();
 }
 #endif
@@ -190,7 +192,10 @@ static int visit_borrows(size_t owner,enum BorrowMode mode) {
            declaration_in(&invalid_aliases,alias)) continue;
         if(mode==INVALIDATE || mode==AWAIT_BORROW)
             expire_text_alias(alias,mode==AWAIT_BORROW ? DIRECT_AWAIT : OWNER_EDIT);
-        else if(mode==MUTABLE_BORROW || declaration_in(&mutable_slots,alias)) return 1;
+        else if(mode==MUTABLE_BORROW || declaration_in(&mutable_slots,alias)) {
+            if(nesting!=1 || loop_depth || last_alias_read[i]==SIZE_MAX) return 1;
+            expire_text_alias(alias,OWNER_EDIT);
+        }
     }
 #endif
     return 0;
@@ -477,7 +482,8 @@ static void register_text_alias(Span n,size_t id) {
         if(!next) error("記憶體不足");
         last_alias_read=next;
     }
-    last_alias_read[aliases.count-1]=0;
+    /* 零次呼叫前也能讀取別名。未讀須與讀在第一個呼叫之前分開。 */
+    last_alias_read[aliases.count-1]=SIZE_MAX;
     append(&owners,locals.items[id]);
 }
 

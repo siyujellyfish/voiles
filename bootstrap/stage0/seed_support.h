@@ -1066,8 +1066,9 @@ static inline void checked_call(Span target,int boolean,int awaited,int qualifie
     if(sig) {
         if(is(sig->result,"none")) { reject_condition_type(); value_failure("none 不可當作純量"); }
         if(node_signature_type(sig->result)) error("容器或 Optional 結果不可當作純量");
-        multi_call(sig);
-        remember_call(target,awaited);
+        reads_text=multi_call(sig);
+        size_t index=remember_call(target,awaited);
+        call_checks.items[index].reads_text=reads_text;
         if(!host_imported) fputs(")",out);
         return;
     }
