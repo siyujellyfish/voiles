@@ -2,6 +2,7 @@
 import argparse
 from pathlib import Path
 import shutil
+import sys
 from subprocess import run
 from tempfile import TemporaryDirectory
 
@@ -16,7 +17,7 @@ def prepare(directory):
     source = directory / '乾淨 來源'
     (source / 'src/struct_stage').mkdir(parents=True)
     (source / 'tools').mkdir()
-    for path in ('VERSION', 'tools/bootstrap-stage0.sh', 'tools/bootstrap-cli.sh',
+    for path in ('VERSION', 'tools/bootstrap-stage0.sh', 'tools/bootstrap-cli.sh', 'tools/bootstrap.py',
                  'src/grapheme_data.rs', 'src/Unicode-License.txt',
                  *('src/struct_stage/' + name for name in RUNTIME)):
         shutil.copyfile(ROOT / path, source / path)
@@ -103,6 +104,7 @@ def verify(seed, directory):
     (source / 'main.voil').write_text('fn main()->int{return 40+2}\n', encoding='utf-8')
     (source / 'test.voil').write_text('fn main()->int{return 0}\n', encoding='utf-8')
     command = ('sh', 'tools/bootstrap-cli.sh', '--from')
+    native = (sys.executable, 'tools/bootstrap.py', '--native', '--previous')
     parent = directory / '啟動'
     parent.mkdir()
     for name in ('compiler', 'lexer'):
@@ -112,7 +114,9 @@ def verify(seed, directory):
     first = None
     for number in range(1, 4):
         stage = directory / f'第 {number} 代'
-        execute(source, env, *command, parent, stage, timeout=300)
+        # 分別驗證純 shell 路徑、工具鏈目錄與建置函式回傳的命令路徑。
+        invocation = {1: (*command, parent), 2: (*native, parent), 3: (*native, parent / 'voiles')}
+        execute(source, env, *invocation[number], stage, timeout=300)
         # 移走上代，拒絕以隱含路徑或鏈結代替重新產生的工具。
         shutil.rmtree(parent)
         files = delivery(stage)
@@ -134,9 +138,17 @@ def verify(seed, directory):
         path = parent / name
         path.rename(parent / 'hidden')
         execute(source, env, *command, parent, bad, status=1)
+        execute(source, env, *native, parent, bad, status=1)
         if bad.exists():
             raise AssertionError('缺少上代工具卻留下輸出')
         (parent / 'hidden').rename(path)
+    # 懸空的目的連結不能被當成新目錄，也不能將輸出導到連結另一端。
+    dest = directory / '不可建立'
+    bad.symlink_to(dest)
+    execute(source, env, *native, parent, bad, status=1)
+    if not bad.is_symlink() or dest.exists():
+        raise AssertionError('建置改寫既有連結或跟隨連結建立目錄')
+    bad.unlink()
     (source / 'bootstrap/compiler.voil').write_text('fn main()->int{return }\n', encoding='utf-8')
     execute(source, env, *command, parent, bad, status=1)
     if bad.exists():
