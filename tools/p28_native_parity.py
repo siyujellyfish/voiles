@@ -1,5 +1,6 @@
 """在 P28 寫入下一份來源前，將公開命令與執行產物交給原生 CLI 對照。"""
 from collections import Counter
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -14,6 +15,9 @@ class PublicParity:
     modes = ("check", "run", "build", "pack")
     # 合併請求 #1171 的實際呼叫數。避免誤刪迴圈或略過配對後仍以零差異通過。
     minimum = {"check": 632, "run": 368, "build": 358, "pack": 358, "產物": 592}
+
+    # 合併請求 #1172 的錯誤全文差異按入口限制。產物的診斷目前已經逐字相符。
+    diagnostic_limit = {"check": 143, "run": 22, "build": 22, "pack": 22, "產物": 0}
 
     def __init__(self, reference, candidate, products):
         self.reference = reference
@@ -32,6 +36,13 @@ class PublicParity:
             self.diagnostics[mode] += 1
             if expected[2] != actual[2]:
                 self.different[mode] += 1
+                # 保留案例序號及兩端原始診斷，僅在顯示時移除臨時目錄。
+                prefix = str(self.products.parent) + os.sep
+                print("P28 診斷差異", json.dumps({
+                    "mode": mode, "index": self.counts[mode], "case": context,
+                    "reference": expected[2].replace(prefix, ""),
+                    "native": actual[2].replace(prefix, ""),
+                }, ensure_ascii=False))
         # 成功時兩串流都須一致。錯誤文字及位置另有 CLI 逐字回歸。
         if (expected[:2] != actual[:2] or bool(expected[2]) != bool(actual[2])
                 or (expected[0] == 0 and expected[2] != actual[2])):
@@ -70,3 +81,5 @@ class PublicParity:
         for mode, minimum in self.minimum.items():
             if self.counts[mode] < minimum:
                 raise AssertionError((mode, "對照次數少於既有基準", self.counts[mode], minimum))
+            if self.different[mode] > self.diagnostic_limit[mode]:
+                raise AssertionError((mode, "診斷差異超出基準", self.different[mode], self.diagnostic_limit[mode]))

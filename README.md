@@ -30,6 +30,12 @@ Rust 參考版使用 `python3 tools/bootstrap.py --reference target/reference`�
 
 預設原生工具鏈的 run、test、build 和 pack 使用系統 cc，不會回退至 rustc。靜態封裝另需 glibc 靜態函式庫。兩個建置命令都要求使用新的目的檔名。pack 產物可單獨放在相容的 Linux x86-64 機器執行；範例印出詞數並退出 0。一般原生程式以 main 返回值的低八位作為程序退出碼。
 
+### 封裝原生開發工具鏈
+
+使用乾淨的 Git 工作目錄，另備支援 tarfile 資料過濾的 Python、Git、readelf 及靜態 glibc。執行 `python3 tools/release.py --native target/native-dist`，會連建兩代、比對兩份壓縮包、驗證搬移，再輸出檔名含 native 的 tar.xz 及 SHA256SUMS。已有同版工具鏈時可加入 `--seed target/dev-cli/voiles`。輸出目錄須尚未存在。
+
+進入輸出目錄執行 `sha256sum -c SHA256SUMS`，成功後才解壓縮。安裝及執行條件見[原生工具鏈說明](release/原生工具鏈.md)。開發包需要相容的系統程式庫，與 `voiles pack` 產生的個別靜態應用程式分開交付。未加 `--native` 的 release.py 仍驗證原有 P30 單檔格式。
+
 ## 從最小種子重建
 
 執行 `python3 tools/核對編譯器重建.py --check-default target/dev-cli` 可在限制 PATH 的環境比對冷建置與三代產物，並驗證搬移後的公開命令。重建須使用相同原始碼及系統工具環境。

@@ -6,11 +6,10 @@ import sys
 from subprocess import run
 from tempfile import TemporaryDirectory
 
+from native_delivery import RUNTIME, delivery
+
 ROOT = Path(__file__).resolve().parents[1]
-RUNTIME = ('native_os.c', 'native_collection.c', 'native_scalar.c', 'native_decimal.c', 'native_text.c')
 TOOLS = ('cc', 'as', 'ld', 'sh', 'mkdir', 'dirname', 'mktemp', 'cmp', 'rm', 'rmdir', 'cp', 'mv')
-FILES = {'compiler', 'lexer', 'voiles', 'seed_machine.h', 'seed_runtime.h', 'seed_tables.h',
-         'Unicode-License.txt', *RUNTIME}
 
 
 def prepare(directory):
@@ -69,18 +68,6 @@ def compare(expected, actual):
     changed = sorted(key for key in expected.keys() | actual.keys() if expected.get(key) != actual.get(key))
     if changed:
         raise AssertionError(f'重建結果不一致 {changed}')
-
-
-def delivery(stage):
-    if {path.name for path in stage.iterdir()} != FILES:
-        raise AssertionError(f'交付目錄缺檔或多出檔案 {stage}')
-    result = {}
-    for name in FILES:
-        path = stage / name
-        if path.is_symlink() or not path.is_file() or not path.stat().st_size:
-            raise AssertionError(f'交付項目必須是獨立非空檔案 {path}')
-        result[name] = path.read_bytes(), path.stat().st_mode
-    return result
 
 
 def exercise(source, env, stage):
