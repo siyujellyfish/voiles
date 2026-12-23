@@ -120,7 +120,7 @@ static int native_execute(const NativeBuild *b,int test) {
 }
 
 #ifdef VOILES_NATIVE_DRIVER
-#include "seed_runtime.h"
+#include "seed_machine.h"
 extern int64_t voiles_native_build_entry(SeedMachine *);
 static int64_t native_driver_host(void *context,const char *op,const char *key) {
     NativeBuild *b=context;

@@ -51,7 +51,7 @@ static char *load(const char *path) {
 
 /* Export the same named two-field ABI used by the later numeric kernel. */
 #ifdef VOILES_DIGIT_EXPORTS
-#include "seed_runtime.h"
+#include "seed_machine.h"
 extern int64_t voiles_digit_exports_entry(SeedMachine *);
 typedef struct { Span name; SeedRecord *record; int found; } DigitExport;
 static int64_t digit_export_host(void *context,const char *op,const char *key) {
@@ -126,7 +126,7 @@ static void emit_fault_macro(int public_runtime) {
 }
 
 #if defined(VOILES_NATIVE_PRELUDE) || defined(VOILES_NATIVE_STARTUP)
-#include "seed_runtime.h"
+#include "seed_machine.h"
 extern int64_t voiles_native_prelude_entry(SeedMachine *);
 extern int64_t voiles_native_startup_entry(SeedMachine *);
 typedef struct { int digits, entry, module; size_t live; } RuntimeOutput;
@@ -349,7 +349,7 @@ static void copy_body(void) {
 }
 
 #ifdef VOILES_COMPILE_DRIVER
-#include "seed_runtime.h"
+#include "seed_machine.h"
 typedef struct { const SeedOptions *options; int entry, module; } Compilation;
 extern int64_t voiles_compile_driver_entry(SeedMachine *);
 static int64_t driver_host(void *context,const char *op,const char *key) {
@@ -448,7 +448,7 @@ enum SeedMode {
 };
 
 #ifdef VOILES_SEED_OPTIONS
-#include "seed_runtime.h"
+#include "seed_machine.h"
 extern int64_t voiles_seed_options_entry(SeedMachine *);
 
 /* 單元以具名動作選擇命令與來源，無須在兩種語言間同步列舉值。 */
@@ -698,6 +698,44 @@ static void check_single_delimiters(void) {
 #endif
 }
 
+static void release_signature(size_t i) {
+    free(signatures[i].names.items); free(signatures[i].types.items);
+}
+
+#ifdef VOILES_RELEASE_TABLES
+#include "event_unit.h"
+extern int64_t voiles_release_tables_entry(SeedMachine *);
+static int64_t release_host(void *context,const char *op,const char *key) {
+    if(strcmp(op,"release_next")) abort();
+    size_t *count;
+    void (*release)(size_t);
+    if(!strcmp(key,"partial")) { count=&partial_count; release=release_partial; }
+    else if(!strcmp(key,"record")) { count=&record_count; release=release_record; }
+    else if(!strcmp(key,"signature")) { count=&signature_count; release=release_signature; }
+    else if(!strcmp(key,"module")) { count=&module_names.count; release=release_module; }
+    else abort();
+    if(!*count) return 0;
+    if(!take_event(context)) return -2;
+    release(--*count);
+    return 1;
+}
+#endif
+
+/* 此時產碼及所有引用已結束。每張表以尚未釋放的筆數作為反向游標。 */
+static void release_table_rows(void) {
+#ifdef VOILES_RELEASE_TABLES
+    EventBudget budget;
+    SeedMachine machine={.context=&budget,.host=release_host};
+    if(run_event_unit(voiles_release_tables_entry,machine,&budget)) abort();
+    if(partial_count || record_count || signature_count || module_names.count) abort();
+#else
+    while(partial_count) release_partial(--partial_count);
+    while(record_count) release_record(--record_count);
+    while(signature_count) release_signature(--signature_count);
+    while(module_names.count) release_module(--module_names.count);
+#endif
+}
+
 int main(int argc,char **argv) {
     public_cli=getenv("VOILES_PUBLIC_CLI")!=NULL;
     SeedOptions options={.argc=argc,.argv=argv};
@@ -746,12 +784,10 @@ int main(int argc,char **argv) {
         return 1;
     }
     int failed=fflush(stdout)!=0;
+    release_table_rows();
     release_record_types();
-    free(imported_symbols.items); release_modules();
+    free(imported_symbols.items); free(module_names.items); free(modules);
     free(methods); free(mutable_slots.items); free(shared_ints.items); free(collection_bindings.items); free(collection_kinds);
-    for(size_t i=0;i<signature_count;i++) {
-        free(signatures[i].names.items); free(signatures[i].types.items);
-    }
     free(optional_ints.items); free(optional_integer_values.items); free(optional_boolean_values.items); free(optional_strings.items); free(optional_decimals.items);
     free(borrowed_nodes.items); free(node_changes.items); free(selections.items);
     free(single_globals.items); free(single_booleans.items); free(single_mutable.items); free(single_pending.items);

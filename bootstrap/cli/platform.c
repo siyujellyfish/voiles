@@ -1,7 +1,7 @@
 #define _XOPEN_SOURCE 700
 #include <string.h>
 #include <unistd.h>
-#include "seed_runtime.h"
+#include "seed_machine.h"
 
 typedef struct { int argc; char **argv; } Command;
 extern int64_t voiles_seed_entry(SeedMachine *);

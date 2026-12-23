@@ -1,5 +1,5 @@
 #ifdef VOILES_SINGLE_EXPR
-#include "seed_runtime.h"
+#include "seed_machine.h"
 extern int64_t voiles_single_expr_entry(SeedMachine *);
 /* 呼叫表擴容時可能換址。堆疊只保存從 1 起算的索引，保留名稱與外層分組的不同位置。 */
 typedef struct { Span name; const char *site; int role; } SingleCall;

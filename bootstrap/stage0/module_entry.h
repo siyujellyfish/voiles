@@ -91,7 +91,7 @@ static Span entry_binding(void) {
 #endif
 
 #ifdef VOILES_MODULE_ENTRY
-#include "seed_runtime.h"
+#include "seed_machine.h"
 extern int64_t voiles_module_entry_entry(SeedMachine *);
 typedef struct {
     Span module, binding, bytes, fn, index, alias, field;
@@ -521,7 +521,7 @@ static int import_action(ImportFrame *f,const char *key) {
 }
 
 #ifdef VOILES_IMPORTS
-#include "seed_runtime.h"
+#include "seed_machine.h"
 extern int64_t voiles_imports_entry(SeedMachine *);
 static int64_t import_dispatch(void *context,const char *op,const char *key) {
     ImportFrame *f=context;
@@ -603,12 +603,10 @@ static int parse_imported_entry(void) {
     return result;
 }
 
-static void release_modules(void) {
-    for(size_t i=0;i<module_names.count;i++) {
-        SeedModule *m=&modules[i];
-        if(i) { free((void *)m->path); free((void *)m->data); }
-        free(m->qualifiers.items); free(m->aliases.items);
-        free(m->symbols.items); free(m->owners.items);
-    }
-    free(module_names.items); free(modules);
+static void release_module(size_t i) {
+    SeedModule *m=&modules[i];
+    /* 入口的路徑由 argv 借入，來源由驅動最後釋放。 */
+    if(i) { free((void *)m->path); free((void *)m->data); }
+    free(m->qualifiers.items); free(m->aliases.items);
+    free(m->symbols.items); free(m->owners.items);
 }

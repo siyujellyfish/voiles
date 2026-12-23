@@ -597,7 +597,7 @@ typedef struct {
 } ArgumentOrder;
 
 #ifdef VOILES_SIGNATURES
-#include "seed_runtime.h"
+#include "seed_machine.h"
 extern int64_t voiles_signatures_entry(SeedMachine *);
 /* 試讀只寫這一筆暫存，通過順序與重複檢查後才更新呼叫狀態。 */
 typedef struct {
@@ -904,7 +904,7 @@ static int optional_call_allowed(int result,int mask,int imported) {
 }
 
 #ifdef VOILES_NODE_CALLS
-#include "seed_runtime.h"
+#include "seed_machine.h"
 extern int64_t voiles_node_calls_entry(SeedMachine *);
 typedef struct {
     int probe,optional,target,qualified;

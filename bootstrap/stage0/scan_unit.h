@@ -1,7 +1,7 @@
 #ifndef VOILES_SCAN_UNIT_H
 #define VOILES_SCAN_UNIT_H
 
-#include "seed_runtime.h"
+#include "seed_machine.h"
 
 typedef int64_t (*ScanUnit)(SeedMachine *);
 

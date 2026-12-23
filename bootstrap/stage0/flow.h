@@ -61,7 +61,7 @@ static int flow_action(Span *proof,const char *key) {
 }
 
 #ifdef VOILES_FLOW
-#include "seed_runtime.h"
+#include "seed_machine.h"
 extern int64_t voiles_flow_entry(SeedMachine *);
 typedef struct { Span proof; const char *slot; size_t record; } FlowFrame;
 static int64_t flow_host(void *context,const char *op,const char *key) {

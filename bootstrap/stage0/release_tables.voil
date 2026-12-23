@@ -1,0 +1,18 @@
+import host
+
+# 先解除欄位與形參表，再釋放承載名稱的模組來源。
+# 0 表示表已空，1 表示剛釋放一筆，-2 表示下次從尚未釋放的末筆續讀。
+fn main()->int{
+    var step:int = host.release_next("partial")
+    while(step == 1){step = host.release_next("partial")}
+    if(step != 0){return step}
+    step = host.release_next("record")
+    while(step == 1){step = host.release_next("record")}
+    if(step != 0){return step}
+    step = host.release_next("signature")
+    while(step == 1){step = host.release_next("signature")}
+    if(step != 0){return step}
+    step = host.release_next("module")
+    while(step == 1){step = host.release_next("module")}
+    return step
+}

@@ -28,8 +28,9 @@ def inventory(directory):
             raise AssertionError(('Rust 端未嵌入', name))
         if contents(directory / name) != contents(source / name):
             raise AssertionError(('隨附執行期與來源不同', name))
-    if contents(directory / 'seed_runtime.h') != contents(ROOT / 'bootstrap/stage0/seed_runtime.h'):
-        raise AssertionError('隨附種子標頭與來源不同')
+    for header in ('seed_machine.h', 'seed_runtime.h'):
+        if contents(directory / header) != contents(ROOT / 'bootstrap/stage0' / header):
+            raise AssertionError(f'隨附種子標頭與來源不同：{header}')
 
 
 def program(public, handler, decimal, text, collection, record, files, waits):

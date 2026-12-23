@@ -298,7 +298,7 @@ static int at_text_binding(void) {
 static void native_sum(unsigned depth);
 
 #ifdef VOILES_INTERPOLATION
-#include "seed_runtime.h"
+#include "seed_machine.h"
 extern int64_t voiles_interpolation_entry(SeedMachine *);
 typedef struct { size_t slot; const char *digits; } FormatFrame;
 static int64_t format_host(void *context,const char *op,const char *arg) {

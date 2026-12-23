@@ -1,4 +1,4 @@
-#include "seed_runtime.h"
+#include "seed_machine.h"
 extern int64_t voiles_text_expression_entry(SeedMachine *);
 typedef enum { STRING_INDEX, STRING_BYTE, STRING_LITERAL, STRING_EXPRESSION, STRING_BINDING } StringMode;
 typedef struct {

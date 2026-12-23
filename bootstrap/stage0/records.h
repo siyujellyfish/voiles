@@ -194,12 +194,14 @@ static void emit_record_types(FILE *stream) {
     }
 }
 #endif
+static void release_partial(size_t i) {
+    free(partials[i].pending.items);
+}
+static void release_record(size_t i) {
+    free(records[i].types.items); free(records[i].constants.items);
+    free(records[i].fields.items); free(records[i].defaults.items);
+}
 static void release_record_types(void) {
-    for(size_t i=0;i<record_count;i++) {
-        free(records[i].types.items); free(records[i].constants.items);
-        free(records[i].fields.items); free(records[i].defaults.items);
-    }
-    for(size_t i=0;i<partial_count;i++) free(partials[i].pending.items);
     free(partials); free(factories.items); free(factory_types.items);
     free(records); free(record_bindings.items); free(binding_types.items);
     free(parameter_types.items); free(argument_types.items);

@@ -1,7 +1,7 @@
 #ifndef VOILES_EVENT_UNIT_H
 #define VOILES_EVENT_UNIT_H
 
-#include "seed_runtime.h"
+#include "seed_machine.h"
 
 /* 事件數隨輸入或佇列變化。只有確認還有下一筆時才申請額度，
    恰好讀完最後一筆的區段不必重入。 */

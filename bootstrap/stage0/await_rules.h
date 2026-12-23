@@ -6,7 +6,7 @@ typedef enum {
 typedef struct { AwaitSite site; Span type; } AwaitQuery;
 
 #ifdef VOILES_AWAIT_RULES
-#include "seed_runtime.h"
+#include "seed_machine.h"
 extern int64_t voiles_await_rules_entry(SeedMachine *);
 static int64_t await_host(void *context,const char *op,const char *key) {
     AwaitQuery *q=context;
