@@ -58,7 +58,12 @@ def verify_transfers(execute, compare):
     ):
         compare(program(owner + body + '\nt="42"\nreturn 42'),
                 f'main.voil:{line}:1: 靜態錯誤: {message}\n', detail=raw)
-    compare(program(owner + 'match(1){case 1{' + move + '}case _{t="42"}}\nt="42"\nreturn 42'), raw)
+    for arm, detail in ((move, raw), (move + 'var n:int=t.to_int()\nt="0"', '字串已移交')):
+        compare(program(owner + 'match(1){case 1{' + arm + '}case _{t="42"}}\nt="42"\nreturn 42'),
+                'main.voil:3:1: 靜態錯誤: 此模組語句缺少共享存取證明\n', detail=detail)
+    compare(program(owner + move + 'const a:str=t.borrow()\nreturn 42'),
+            'main.voil:4:1: 靜態錯誤: 字串借用需要有效且具相應權限的持有者\n',
+            detail='字串已移交')
     for body, line in (
         ('const t:str="0"\nvar a:str=t.borrow()', 3),
         (owner + 'const a:str=t.borrow()\nconst b:str=a.borrow()', 4),
@@ -67,7 +72,7 @@ def verify_transfers(execute, compare):
                 f'main.voil:{line}:1: 靜態錯誤: 字串借用需要有效且具相應權限的持有者\n',
                 detail='借用來源不可變或已是借用')
     compare(program(owner + 'if(true){' + move + 'var n:int=t.to_int()\nt="42"}' + result),
-            '字串已移交')
+            'main.voil:4:1: 靜態錯誤: 區域純量初值型別不符\n', detail='字串已移交')
     compare(program(owner + 'if(true){' + move + 'var v:str=t.move()\nt="42"}' + result),
             '需要可獨立持有的字串', detail='字串已移交')
     compare(program(owner + 'const a:str=t.borrow()\nif(true){' + restore + '}\nreturn a.to_int()'),

@@ -41,6 +41,12 @@ CASES = [
     ("處理臂移交未恢復", ["check", "move-except.voil"], ""),
     ("元素區塊移交未恢復", ["check", "move-with.voil"], ""),
     ("常數字串可變借用", ["check", "borrow-const.voil"], ""),
+    ("模式移交未恢復", ["check", "move-match.voil"], ""),
+    ("模式內讀取移交字串", ["check", "read-match.voil"], ""),
+    ("移交後借用", ["check", "borrow-moved.voil"], ""),
+    ("布林自我初始化", ["check", "bool-self.voil"], ""),
+    ("整數初值為字串", ["check", "int-text.voil"], ""),
+    ("元素區塊內讀取移交字串", ["check", "read-with.voil"], ""),
     ("字串獨占借用衝突", ["check", "exclusive.voil"], ""),
     ("decimal64 超出範圍", ["check", "overflow.voil"], ""),
     ("未知例外型別", ["check", "except.voil"], ""),
@@ -67,6 +73,12 @@ for mode in ("build", "pack"):
     ])
 
 FILES = {
+    "move-match.voil": 'fn main()->int{var item:str = "42"\nmatch(1){\ncase 1{var left:str = item.move()}case _{var right:str = item.move()}\n}\nreturn 0}',
+    "read-match.voil": 'fn main()->int{var item:str = "42"\nmatch(1){\ncase 1{var taken:str = item.move()\nvar n:int = item.to_int()\nitem = "42"}\ncase _{item = "42"}\n}\nreturn item.to_int()}',
+    "borrow-moved.voil": 'import helper\nfn main()->int{var owner:str = "42"\nvar moved:str = owner.move()\nconst alias:str = owner.borrow()\nreturn len(alias)}',
+    "bool-self.voil": 'fn main()->int{var b:bool = b\nreturn 0}',
+    "int-text.voil": 'import helper\nfn main()->int{var n:int = "42"\nreturn n}',
+    "read-with.voil": 'fn main()->int{var xs:list[int] = [42]\nvar text:str = "42"\nwith xs[0] as item {var taken:str = text.move()\nvar value:int = text.to_int()\ntext = "42"\nreturn item}}',
     "move-if.voil": 'fn main()->int{var owner:str = "42"\nif(1==1){return 1}else{var taken:str = owner.move()}\nreturn owner.to_int()}',
     "move-while.voil": 'fn main()->int{var item:str = "42"\nvar n:int = 0\nwhile(n<1){var taken:str = item.move()\nn = n+1}\nreturn 0}',
     "move-except.voil": 'import helper\nfn main()->int{var item:str = "42"\ntry{var probe:int = 1/0}except EvaluationError{var taken:str = item.move()}\nreturn 0}',

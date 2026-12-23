@@ -1,7 +1,7 @@
 /* 公開模組在運算式失敗時，以外層語句的用途選擇診斷。
    保留來源與檔名，讓延後核對的函式呼叫仍能定位到原呼叫端。 */
 typedef enum {
-    VALUE_OTHER, VALUE_RETURN, VALUE_TEXT, VALUE_DECIMAL, VALUE_TEXT_RESULT,
+    VALUE_OTHER, VALUE_RETURN, VALUE_TEXT, VALUE_SCALAR, VALUE_TEXT_RESULT,
     VALUE_RECORD_RESULT, VALUE_RECORD, VALUE_MEMBER, VALUE_REPLACE,
     VALUE_LOWER, VALUE_UPPER, VALUE_EFFECT, VALUE_APPEND
 } ValueRole;
@@ -10,7 +10,7 @@ typedef struct {
     Span token;
 } SourceSpan;
 typedef struct {
-    SourceSpan origin;
+    SourceSpan origin, pattern;
     ValueRole role;
     const char *field_error;
     int object_result, text_result, typed_signature, control_flow, typed_local;
@@ -20,7 +20,7 @@ static DiagnosticSite diagnostic;
 static const struct { const char *plain,*flow; } value_messages[]={
     [VALUE_RETURN]={"靜態錯誤: 需要已驗證的 int 返回值", "靜態錯誤: 回傳型別不符"},
     [VALUE_TEXT]={"靜態錯誤: 字串需要獨立初值，樣板需要 const", "靜態錯誤: 需要可獨立持有的字串"},
-    [VALUE_DECIMAL]={"靜態錯誤: 需要 int 初值或已驗證的同步函式呼叫", "靜態錯誤: 區域純量初值型別不符"},
+    [VALUE_SCALAR]={"靜態錯誤: 需要 int 初值或已驗證的同步函式呼叫", "靜態錯誤: 區域純量初值型別不符"},
     [VALUE_TEXT_RESULT]={"靜態錯誤: 返回需要獨立持有的字串"},
     [VALUE_RECORD_RESULT]={"靜態錯誤: 結構返回需要完整且同型的具名移動"},
     [VALUE_RECORD]={"靜態錯誤: 結構型別、具名欄位或建構值無效"},
@@ -126,6 +126,11 @@ static void statement_error(DiagnosticSite d,const char *message) {
     if(message && statement_ready(d)) report_statement(d,message);
 }
 static void value_failure_at(DiagnosticSite d,const char *reason) {
+    /* 在 match 處理臂內，純量初值無法成立時由整個 match 回報存取證明。 */
+    if(d.role==VALUE_SCALAR && d.pattern.token.p) {
+        d.origin=d.pattern;
+        d.role=VALUE_EFFECT;
+    }
     const char *message=value_message(d);
     if(message) report_statement(d,message);
     error(reason);

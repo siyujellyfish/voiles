@@ -229,9 +229,10 @@ static int borrow_source(size_t id,int exclusive) {
 #endif
 }
 
-static void reject_borrow_source(void) {
+static void reject_borrow_source(int moved) {
     if(public_cli && !host_imported)
         statement_error(diagnostic,"靜態錯誤: 字串借用需要有效且具相應權限的持有者");
+    if(moved) value_failure("字串已移交");
     error("借用來源不可變或已是借用");
 }
 
@@ -289,12 +290,12 @@ static int text_name(Span n) {
     return imported_text_slot(n)!=SIZE_MAX || local_in(&text_locals,n);
 }
 
-static size_t text_source_id(Span n) {
+static size_t text_source_id(Span n,int borrowing) {
 #ifdef VOILES_BORROWS
     BorrowVisit visit={.mode=READ_TEXT,.name=n};
     switch(run_binding(&visit)) {
         case 0: return visit.owner;
-        case -1: value_failure("字串已移交"); break;
+        case -1: goto moved;
         case -2: report_expired_alias(visit.current,"借用已失效"); break;
         case -3: statement_error(diagnostic,"靜態錯誤: 替換值需要字串"); value_failure("需要字串"); break;
         case -4: value_failure("需要字串"); break;
@@ -308,13 +309,17 @@ static size_t text_source_id(Span n) {
         if(diagnostic.role==VALUE_REPLACE) statement_error(diagnostic,"靜態錯誤: 替換值需要字串");
         value_failure("需要字串");
     }
-    if(node_moved(locals.items[id])) value_failure("字串已移交");
+    if(node_moved(locals.items[id])) goto moved;
     size_t expired=declaration_index(&invalid_aliases,locals.items[id]);
     if(expired!=SIZE_MAX) report_expired_alias(expired,"借用已失效");
     size_t alias=declaration_index(&aliases,locals.items[id]);
     if(alias!=SIZE_MAX) last_alias_read[alias]=parsed_calls;
     return owner_slot(id);
 #endif
+moved:
+    if(borrowing) reject_borrow_source(1);
+    value_failure("字串已移交");
+    abort();
 }
 
 static void text_conflict(void);
@@ -323,7 +328,7 @@ static void text_conflict(void);
    同句先讀別名再讀原值必須立即拒絕。反過來或跨句使用舊別名，
    由既有失效紀錄回報第一次讀取持有者的語句。 */
 static size_t text_id(Span n) {
-    size_t id=text_source_id(n);
+    size_t id=text_source_id(n,0);
     if(!public_cli || single_source_io || !aliases.count || id<shared_text.count) return id;
     Span owner=locals.items[id];
     if(visible_slot(n)!=id) {
@@ -632,10 +637,10 @@ static void text_binding(void) {
         text_literal(formatted);
     } else if(at_borrow()) {
         Span origin=name();
-        size_t id=text_source_id(origin);
+        size_t id=text_source_id(origin,1);
         expect("."); expect("borrow"); expect("("); expect(")");
         if(borrow_source(local_index(origin),mutable)<0)
-            reject_borrow_source();
+            reject_borrow_source(0);
         if(visit_borrows(id,mutable ? MUTABLE_BORROW : SHARED_BORROW)) {
             text_conflict();
         }

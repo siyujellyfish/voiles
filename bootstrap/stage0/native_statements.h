@@ -983,6 +983,7 @@ static void native_loop(void) {
 
 static void integer_binding(void) {
     begin_local();
+    diagnostic.role=VALUE_SCALAR;
     native_sum(0);
     fputs("int64_t init=operand_0;\n",out);
     end_local();
