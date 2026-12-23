@@ -2,14 +2,14 @@ from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from bootstrap import build, build_native
+from bootstrap import build, build_reference
 from p28_native_parity import PublicParity
 from p29_public_matrix import verify_public_matrix
 
 seed = Path(sys.argv[1]).resolve(strict=True)
 with TemporaryDirectory() as tmp:
     root = Path(tmp)
-    stage = build(root / "stage1", seed)
+    stage = build_reference(root / "stage1", seed)
     source = root / "main.voil"
     for literal in ["0", "42", "0b1011", "0o735", "0x7fff_ffff_ffff_ffff",
                     "9223372036854775807", "9223372036854775808", "0b102", "0x"]:
@@ -26,13 +26,13 @@ with TemporaryDirectory() as tmp:
 
 
     # 第一代重新編譯自身的 voiles 編譯器及數字核心，兩代比較完整可執行檔。
-    next_stage = build(root / "stage2", stage)
+    next_stage = build_reference(root / "stage2", stage)
     for filename in ["voiles", "compiler.rs", "digits.rs"]:
         assert (stage.parent / filename).read_bytes() == (next_stage.parent / filename).read_bytes(), filename
     repo = Path(__file__).resolve().parents[1]
     assert (stage.parent / "compiler.rs").read_bytes() == (repo / "bootstrap/compiler_seed.inc").read_bytes()
 
-    candidate = build_native(root / "native-cli")
+    candidate = build(root / "native-cli")
     invoke = PublicParity(next_stage, candidate, root / "native-products")
 
     verify_public_matrix((seed, stage, next_stage), root)

@@ -12,6 +12,8 @@ def invoke(cli, *args):
 
 class PublicParity:
     modes = ("check", "run", "build", "pack")
+    # 合併請求 #1171 的實際呼叫數。避免誤刪迴圈或略過配對後仍以零差異通過。
+    minimum = {"check": 632, "run": 368, "build": 358, "pack": 358, "產物": 592}
 
     def __init__(self, reference, candidate, products):
         self.reference = reference
@@ -20,10 +22,16 @@ class PublicParity:
         self.products.mkdir()
         self.pending = {}
         self.counts = Counter()
+        self.diagnostics = Counter()
+        self.different = Counter()
         self.errors = []
 
     def compare(self, mode, context, expected, actual):
         self.counts[mode] += 1
+        if expected[2] or actual[2]:
+            self.diagnostics[mode] += 1
+            if expected[2] != actual[2]:
+                self.different[mode] += 1
         # 成功時兩串流都須一致。錯誤文字及位置另有 CLI 逐字回歸。
         if (expected[:2] != actual[:2] or bool(expected[2]) != bool(actual[2])
                 or (expected[0] == 0 and expected[2] != actual[2])):
@@ -56,6 +64,9 @@ class PublicParity:
 
     def finish(self):
         print("P28 原生對照", dict(self.counts), "差異", len(self.errors), flush=True)
+        print("P28 有診斷的呼叫", dict(self.diagnostics), "診斷逐字不同", dict(self.different), flush=True)
         assert not self.errors, self.errors[:12]
         assert not self.pending, list(self.pending)
-        assert all(self.counts[key] for key in (*self.modes, "產物")), self.counts
+        for mode, minimum in self.minimum.items():
+            if self.counts[mode] < minimum:
+                raise AssertionError((mode, "對照次數少於既有基準", self.counts[mode], minimum))

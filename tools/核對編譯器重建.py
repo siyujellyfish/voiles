@@ -1,4 +1,4 @@
-"""只用上代 compiler 和 lexer，隔離重建三代公開 CLI 候選版。文字一律 UTF-8。"""
+"""只用上代 compiler 和 lexer，隔離重建三代原生工具鏈。文字一律 UTF-8。"""
 import argparse
 from pathlib import Path
 import shutil
@@ -140,23 +140,43 @@ def exercise_projects(directory, env, stage):
     print(f'搬移第三代工具鏈通過，四個入口、兩種 test 及 {len(products)} 個獨立產物', flush=True)
 
 
-def verify(seed, directory):
+def verify_default(seed, directory, source, env):
+    # 從儲存庫外呼叫預設建置。PATH 只有 C 和 shell 工具，不能使用 rustc。
+    expected = delivery(seed)
+    cold = directory / '預設 冷建置'
+    command = (sys.executable, ROOT / 'tools/bootstrap.py')
+    execute(directory, env, *command, cold, timeout=300)
+    compare(expected, delivery(cold))
+    exercise(source, env, cold)
+    execute(directory, env, *command, cold, status=1)
+    compare(expected, delivery(cold))
+    bad = directory / '衝突選項'
+    execute(directory, env, *command, '--native', '--reference', bad, status=2)
+    if bad.exists():
+        raise AssertionError('衝突選項不應建立輸出')
+    shutil.rmtree(cold)
+    print(f'預設冷建置與純 shell 建置一致，內容及權限 {len(expected)} 檔', flush=True)
+    return expected
+
+
+def verify(seed, directory, *, check_default=False):
     source, env = prepare(directory)
     (source / 'main.voil').write_text('fn main()->int{return 40+2}\n', encoding='utf-8')
     (source / 'test.voil').write_text('fn main()->int{return 0}\n', encoding='utf-8')
     command = ('sh', 'tools/bootstrap-cli.sh', '--from')
     native = (sys.executable, 'tools/bootstrap.py', '--native', '--previous')
+    default = (sys.executable, 'tools/bootstrap.py', '--previous')
     parent = directory / '啟動'
     parent.mkdir()
     for name in ('compiler', 'lexer'):
         shutil.copy(seed / name, parent / name)
     original = {name: (parent / name).read_bytes() for name in ('compiler', 'lexer')}
     expected = outputs(source, env, parent)
-    first = None
+    first = verify_default(seed, directory, source, env) if check_default else None
     for number in range(1, 4):
         stage = directory / f'第 {number} 代'
         # 分別驗證純 shell 路徑、工具鏈目錄與建置函式回傳的命令路徑。
-        invocation = {1: (*command, parent), 2: (*native, parent), 3: (*native, parent / 'voiles')}
+        invocation = {1: (*command, parent), 2: (*native, parent), 3: (*default, parent / 'voiles')}
         execute(source, env, *invocation[number], stage, timeout=300)
         # 移走上代，拒絕以隱含路徑或鏈結代替重新產生的工具。
         shutil.rmtree(parent)
@@ -180,6 +200,7 @@ def verify(seed, directory):
         path.rename(parent / 'hidden')
         execute(source, env, *command, parent, bad, status=1)
         execute(source, env, *native, parent, bad, status=1)
+        execute(source, env, *default, parent, bad, status=1)
         if bad.exists():
             raise AssertionError('缺少上代工具卻留下輸出')
         (parent / 'hidden').rename(path)
@@ -187,6 +208,7 @@ def verify(seed, directory):
     dest = directory / '不可建立'
     bad.symlink_to(dest)
     execute(source, env, *native, parent, bad, status=1)
+    execute(source, env, *default, parent, bad, status=1)
     if not bad.is_symlink() or dest.exists():
         raise AssertionError('建置改寫既有連結或跟隨連結建立目錄')
     bad.unlink()
@@ -202,5 +224,7 @@ def verify(seed, directory):
 if __name__ == '__main__':
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('seed', type=Path, help='含 compiler 與 lexer 的目錄')
+    cli.add_argument('--check-default', action='store_true', help='以完整的純 shell 冷建置目錄比對預設版及三代產物')
+    args = cli.parse_args()
     with TemporaryDirectory() as temp:
-        verify(cli.parse_args().seed.resolve(strict=True), Path(temp))
+        verify(args.seed.resolve(strict=True), Path(temp), check_default=args.check_default)

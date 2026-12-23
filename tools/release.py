@@ -8,7 +8,7 @@ import platform
 import subprocess
 import tarfile
 from tempfile import TemporaryDirectory
-from bootstrap import ROOT, build
+from bootstrap import ROOT, build_reference
 
 VERSION = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
 NAME = f"voiles-{VERSION}-linux-x86_64"
@@ -67,9 +67,9 @@ def release(seed, directory):
     toolchain = output("rustc", "-vV") + "\n" + output("cc", "--version").splitlines()[0] + "\n" + output("ld", "--version").splitlines()[0]
     with TemporaryDirectory() as tmp:
         root = Path(tmp)
-        seed = seed or build(root / "seed")
-        first = build(root / "stage1", seed, standalone=True)
-        second = build(root / "stage2", first, standalone=True)
+        seed = seed or build_reference(root / "seed")
+        first = build_reference(root / "stage1", seed, standalone=True)
+        second = build_reference(root / "stage2", first, standalone=True)
         a, b = root / "a.tar.xz", root / "b.tar.xz"
         package(first, source, toolchain, a)
         package(second, source, toolchain, b)

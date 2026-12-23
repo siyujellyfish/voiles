@@ -1,4 +1,4 @@
-"""建立參考工具鏈或免 Rust 的原生候選版。每代使用獨立的新目錄。"""
+"""預設建立免 Rust 的原生工具鏈，也可明確選擇 Rust 參考版。每代使用獨立的新目錄。"""
 import argparse
 import os
 from pathlib import Path
@@ -28,12 +28,20 @@ def build_native(output, previous=None):
     return output / "voiles"
 
 
-def build(output, previous=None, *, standalone=False, native=False):
-    if native:
-        if standalone:
-            raise ValueError("原生候選版須保留同目錄的編譯器及執行期")
-        return build_native(output, previous)
-    output = output.resolve()
+def build(output, previous=None, *, standalone=False, native=None):
+    """一般建置預設原生。保留明示 native=False 及既有單檔發行介面。"""
+    if native is None:
+        native = not standalone
+    if not native:
+        return build_reference(output, previous, standalone=standalone)
+    if standalone:
+        raise ValueError("原生工具鏈須保留同目錄的編譯器及執行期")
+    return build_native(output, previous)
+
+
+def build_reference(output, previous=None, *, standalone=False):
+    """P28 自舉基準與 P30 單檔發行專用的 Rust 建置路徑。"""
+    output = output.absolute()
     output.mkdir(parents=True, exist_ok=False)
     try:
         with TemporaryDirectory(dir=output) as scratch:
@@ -116,9 +124,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--previous", type=Path, help="上一代 voiles，原生模式也可指定整個目錄")
-    parser.add_argument("--native", action="store_true", help="用系統 cc 建置免 Rust 的原生 CLI 候選版")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--native", action="store_true", help="使用系統 cc 建置免 Rust 的原生工具鏈（預設）")
+    mode.add_argument("--reference", action="store_true", help="使用 rustc 建置 Rust 參考版")
     args = parser.parse_args()
     try:
-        build(args.output, args.previous.resolve(strict=True) if args.previous else None, native=args.native)
+        build(args.output, args.previous.resolve(strict=True) if args.previous else None, native=not args.reference)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"建置失敗：{error}\n")
