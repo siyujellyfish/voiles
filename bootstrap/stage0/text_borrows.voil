@@ -16,11 +16,13 @@ fn owner()->int{
 fn transfer()->int{
     const alias:int = owner()
     if(alias < 0){return alias}
+    if(host.borrow_fact("protected") != 0){return -6}
     if(alias != 0 or host.borrow_fact("shared") != 0){return -1}
     var status:int = 0
     if(host.borrow_fact("parameter") != 0 or host.borrow_fact("multi_parameter") != 0){
         status = host.borrow_step("consume")
     }
+    if(host.borrow_fact("outer") != 0){status = status + host.borrow_step("pending")}
     status = status + host.borrow_step("invalidate") + host.borrow_step("move")
     return status + host.borrow_write("take(&local_") + host.borrow_step("slot") + host.borrow_write(")")
 }
@@ -64,7 +66,13 @@ fn main()->int{
     }
     if(mode == 6){return read()}
     if(mode == 7){
-        if(host.borrow_fact("moved") != 0){return host.borrow_step("restore")}
+        if(host.borrow_fact("moved") != 0){
+            # 內層賦值不能抵銷外層區塊尚未恢復的移交。
+            if(host.borrow_fact("outer") != 0 and host.borrow_fact("moved_on_entry") == 0){
+                return host.borrow_step("restored") + host.borrow_step("restore")
+            }
+            return host.borrow_step("restore")
+        }
         return 0
     }
     while(host.next_alias() != 0){

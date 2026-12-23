@@ -14,7 +14,7 @@ static int branch_body_fact(const BranchBody *f,const char *key) {
     if(!strcmp(key,"if")) return f->conditional;
     if(!strcmp(key,"proof")) return f->proof.n!=0;
     if(!strcmp(key,"type")) return f->type;
-    if(!strcmp(key,"restricted_move")) return restricted_moves!=scope_base[nesting-1].moves;
+    if(!strcmp(key,"restricted_move")) return restricted_moves!=scope_base[nesting-1].moves || scope_base[nesting-1].pending_text!=0;
     return result_fact(key);
 }
 
@@ -79,7 +79,7 @@ static int run_branch_body(BranchBody frame) {
     free(frame.branch.yes.items);
     free(frame.branch.no.items);
     if(result==-1) error("字串縮限返回需結束區塊");
-    if(result==-2) error("迴圈不允許跨迭代移交");
+    if(result==-2) error("區塊離開前必須恢復外層持有狀態");
     if(result!=0 && result!=1) abort();
     return (int)result;
 }

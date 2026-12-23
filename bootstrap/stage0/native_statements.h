@@ -263,7 +263,13 @@ static int handler_action(HandlerFrame *frame,const char *key) {
         return 0;
     }
     if(!strcmp(key,"snapshot")) { frame->entry=copy_pending(); return 0; }
-    if(!strcmp(key,"body")) return collection_scope_block(locals.count);
+    if(!strcmp(key,"body")) {
+        size_t saved=protected_text_floor;
+        protected_text_floor=locals.count;
+        int exits=collection_scope_block(locals.count);
+        protected_text_floor=saved;
+        return exits;
+    }
     if(!strcmp(key,"keep_normal")) { frame->normal=switch_pending(&frame->entry); return 0; }
     if(!strcmp(key,"discard_normal")) { restore_pending(frame->entry); return 0; }
     if(!strcmp(key,"outer")) { set_handler(frame->outer); return 0; }
@@ -835,8 +841,8 @@ static int flow_branch(Names *changes) {
         if(!exits) cursor=saved;
     }
     if(!exits) exits=flow_sequence(present_proof);
-    if(restricted_moves!=scope_base[nesting-1].moves)
-        error("迴圈不允許跨迭代移交");
+    if(restricted_moves!=scope_base[nesting-1].moves || scope_base[nesting-1].pending_text!=0)
+        error("區塊離開前必須恢復外層持有狀態");
     size_t expired=invalid_aliases.count;
     size_t moves=node_changes.count;
     Names remaining=pending_after_scope(&entry_pending[nesting-1]);

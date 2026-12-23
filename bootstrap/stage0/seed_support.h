@@ -20,7 +20,7 @@ static Names imported_symbols, imported_aliases;
 static size_t imported_text_count;
 static int reading_imported_entry;
 static unsigned nesting;
-static struct { size_t ints, vars, constants, moves, expired, node_moves; } scope_base[192];
+static struct { size_t ints, vars, constants, moves, expired, node_moves, pending_text; } scope_base[192];
 
 #ifdef VOILES_SOURCE_POSITION
 extern void voiles_position(const char *,const char *,size_t *,size_t *);
@@ -939,10 +939,17 @@ static inline void local_value(Span n) {
         error("Optional 需要有效缺失比較縮限");
     }
     if(kind>0) {
-        if(kind!=1) error("需要整數清單");
+        if(kind!=1 && kind!=2) error("需要整數清單");
         size_t id=collection_slot(n,1);
-        expect("."); expect("pop"); expect("("); expect(")");
-        fprintf(out,"SEED_CHECK(pop_number(local_%zu,SEED_SITE))",id);
+        expect(".");
+        if(kind==1 && take("pop")) {
+            expect("("); expect(")");
+            fprintf(out,"SEED_CHECK(pop_number(local_%zu,SEED_SITE))",id);
+        } else {
+            expect(kind==1?"append":"set"); expect("(");
+            collection_update_value(id,kind);
+            expect(")");
+        }
         return;
     }
     if(kind==SLOT_TEXT || (!kind && imported_text_slot(n)!=SIZE_MAX)) {
@@ -1627,6 +1634,7 @@ static void push_body_scope(void) {
     entry_pending[nesting]=copy_pending();
     scope_base[nesting].node_moves=node_changes.count;
     scope_base[nesting].moves=restricted_moves;
+    scope_base[nesting].pending_text=0;
     scope_base[nesting].expired=invalid_aliases.count;
     scope_base[nesting].ints=locals.count; scope_base[nesting].vars=bool_vars.count;
     scope_base[nesting].constants=bool_consts.count; comparison_op[nesting]=NULL;
