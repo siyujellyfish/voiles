@@ -17,7 +17,7 @@ static void body(void) {
         begin_return();
         if(seed_returns_bool) boolean_result(); else term_chain("result");
         end_return();
-    } else {
+    } else if(!final_flag_if()) {
         begin_if();
         if(at_boolean_condition()) boolean_branch();
         else { term_chain("left"); comparison(); term_chain("right"); branch(); }

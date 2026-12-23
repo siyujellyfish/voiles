@@ -65,8 +65,11 @@ with tempfile.TemporaryDirectory() as work:
                 condition = 'not ready' if inverse else 'ready'
                 arm = 'return x' if (op == '!=') != inverse else 'return 1'
                 other = 'return 1' if arm == 'return x' else 'return x'
-                verify(decl + f'{mutable} ready:bool=x{op}none\n# 緊鄰\n'
-                       f'if({condition}){{{arm}}}else{{{other}}}\nreturn 0', run=True)
+                branch = (decl + f'{mutable} ready:bool=x{op}none\n# 緊鄰\n'
+                          f'if({condition}){{{arm}}}else{{{other}}}')
+                verify(branch, run=True)
+                verify(branch + '\nreturn 0', valid=False,
+                       reason=':7:1: 靜態錯誤: 控制轉移後不可再有語句')
     for body in [
         'var x:Optional[int,bool]=42\nif(x!=none){if(x is bool){return 1}else if(x is int){return x}}',
         'var x:Optional[bool]=true\nif(x!=none){if(x is bool){return 42}}',

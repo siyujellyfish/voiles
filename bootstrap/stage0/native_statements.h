@@ -803,6 +803,19 @@ static int flow_if(void) {
 
 #endif
 
+/* 最終 if 不經 at_native_statement。只有緊鄰的 Optional 旗標才改由
+   flow_if 處理，沿用它對正反兩臂及 not 的縮限檢查。 */
+static inline int final_flag_if(void) {
+    if(!public_cli || single_source_io || host_imported || rust || !flag_consumer || !at("if")) return 0;
+    const char *start=cursor;
+    expect("if"); expect("(");
+    int adjacent=cursor==flag_consumer;
+    cursor=start;
+    if(!adjacent) return 0;
+    if(!flow_if()) error("條件分支缺少返回值");
+    return 1;
+}
+
 static int flow_block(void) {
     return flow_branch(NULL);
 }

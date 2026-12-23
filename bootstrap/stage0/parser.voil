@@ -42,7 +42,9 @@ fn statement_other()->int{
             if(host.at("return") != 0){
                 return host.seed_return() + returned_value() + host.seed_return_end()
             }else{
-                return host.seed_if() + condition() + body() + host.seed_else() + body() + host.seed_end()
+                if(host.seed_if() != 0){return 0}else{
+                    return condition() + body() + host.seed_else() + body() + host.seed_end()
+                }
             }
         }
     }
