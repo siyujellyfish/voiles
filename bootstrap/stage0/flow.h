@@ -1,3 +1,16 @@
+/* 公開模組沿用 scalar_flow::branch_block 的退出規則。只在整條語句
+   完成後檢查，else if 中的一段返回不代表外層各臂都已退出。 */
+static int checked_flow_exit(int closed) {
+    if(closed && public_cli && !single_source_io && !host_imported) {
+        space();
+        if(*cursor && !at("}")) {
+            finish_declaration();
+            error("靜態錯誤: 控制轉移後不可再有語句");
+        }
+    }
+    return closed;
+}
+
 /* 每個區塊獨立保存 Optional 證明，僅交給首個緊鄰的 if。 */
 static int flow_action(Span *proof,const char *key) {
     if(!strcmp(key,"site")) {
@@ -7,13 +20,13 @@ static int flow_action(Span *proof,const char *key) {
 #endif
         return 0;
     }
-    if(!strcmp(key,"match")) return native_match();
-    if(!strcmp(key,"with")) return native_with();
-    if(!strcmp(key,"try")) return native_try();
+    if(!strcmp(key,"match")) return checked_flow_exit(native_match());
+    if(!strcmp(key,"with")) return checked_flow_exit(native_with());
+    if(!strcmp(key,"try")) return checked_flow_exit(native_try());
     if(!strcmp(key,"if")) {
         optional_present_proof=*proof;
         *proof=(Span){0};
-        return flow_if();
+        return checked_flow_exit(flow_if());
     }
     if(!strcmp(key,"break")) { expect("break"); fputs("break;\n",out); return 1; }
     if(!strcmp(key,"continue")) {
@@ -24,7 +37,22 @@ static int flow_action(Span *proof,const char *key) {
         return 1;
     }
     if(!strcmp(key,"simple")) { native_simple(); return 0; }
-    if(!strcmp(key,"unsupported")) error("種子迴圈不支援此陳述");
+    if(!strcmp(key,"typed_return") && public_cli && !single_source_io && !host_imported) {
+        return_site=last_emitted_site;
+        expect("return");
+        fputs("{\n",out);
+        if(seed_returns_bool) boolean_result();
+        else {
+            /* 只結清返回運算式本身移交的外層字串，先前未回填的義務仍在。 */
+            size_t pending=scope_base[nesting-1].pending_text;
+            term("result");
+            if(scope_base[nesting-1].pending_text>pending) finish_text_move();
+        }
+        end_return();
+        fputs("}\n",out);
+        return 1;
+    }
+    if(!strcmp(key,"unsupported") || !strcmp(key,"typed_return")) error("種子迴圈不支援此陳述");
 #ifdef VOILES_FLOW
     if(!strcmp(key,"return")) { return_site=last_emitted_site; expect("return"); }
     else if(!strcmp(key,"record")) { term("result"); end_return(); }
@@ -148,7 +176,8 @@ static int flow_sequence(Span proof) {
             else if(none_result) key="none";
             else if(optional_result) key="optional";
             else if(collection_result) key="collection";
-            else if(!seed_returns_bool && !decimal_result && !text_result) key="integer";
+            else if(seed_returns_bool || text_result) key="typed_return";
+            else if(!decimal_result) key="integer";
         } else if(at("var") || at("const") || at_bool_binding() || at_native_statement()) key="simple";
         if(flow_action(&proof,key)) return 1;
     }

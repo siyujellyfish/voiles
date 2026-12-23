@@ -83,6 +83,7 @@ static int64_t string_host(void *context,const char *op,const char *key) {
     else if(!strcmp(key,"member")) f->n=name();
     else if(!strcmp(key,"qualified")) checked_call(f->n,0,0,1);
     else if(!strcmp(key,"resolve")) f->id=text_id(f->origin);
+    else if(!strcmp(key,"loan_source")) f->id=text_source_id(f->origin);
     else if(!strcmp(key,"move")) transfer_text(local_index(f->origin));
     else if(!strcmp(key,"index")) text_index();
     else if(!strcmp(key,"id")) fprintf(out,"%zu",f->id);

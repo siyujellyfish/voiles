@@ -799,7 +799,9 @@ fn native_statement_other()->int{
             if(host.at("return") != 0){
                 return host.native_action("return") + native_returned_value() + host.native_action("return_end")
             }else{
-                return host.native_action("if") + native_condition() + native_body() + host.native_action("else") + native_body() + host.native_action("end")
+                if(host.native_action("if") != 0){return 0}else{
+                    return native_condition() + native_body() + host.native_action("else") + native_body() + host.native_action("end")
+                }
             }
         }
     }

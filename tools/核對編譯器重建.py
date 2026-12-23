@@ -99,6 +99,47 @@ def exercise(source, env, stage):
         dest.unlink()
 
 
+def exercise_projects(directory, env, stage):
+    # 搬移第三代整套工具鏈，從專案外呼叫，避免倚賴建置目錄或工作目錄。
+    installed = stage.rename(directory / '搬移後 工具鏈')
+    cli = installed / 'voiles'
+    work = directory / '專案外'
+    work.mkdir()
+    examples = directory / '測試 專案'
+    shutil.copytree(ROOT / 'examples', examples)
+    words = examples / '詞數統計'
+    sample = work / '輸入 資料.txt'
+    shutil.copyfile(words / 'sample.txt', sample)
+    products = []
+    for index, (entry, args, report, status) in enumerate((
+            (examples / '入門/基本加法.voil', (), b'', 5),
+            (examples / '入門/多檔/main.voil', (), b'', 42),
+            (words / 'main.voil', (sample,), b'3\n', 0),
+            (words / 'test.voil', (), b'', 0))):
+        if execute(work, env, cli, 'check', entry):
+            raise AssertionError(f'靜態檢查不應輸出內容 {entry}')
+        result = execute(work, env, cli, 'run', entry, *(('--', *args) if args else ()))
+        if result != report + f'{status}\n'.encode('utf-8'):
+            raise AssertionError((entry, result))
+        for mode in ('build', 'pack'):
+            dest = work / f'{mode} {index}'
+            if execute(work, env, cli, mode, entry, '-o', dest):
+                raise AssertionError(f'建置不應輸出內容 {entry}')
+            products.append((dest, args, report, status))
+    if execute(work, env, cli, 'test', words) or execute(words, env, cli, 'test'):
+        raise AssertionError('詞數統計專案測試不應輸出內容')
+
+    # 此處只移除暫存複本。從另一目錄執行，PATH 不含 cc 或任何編譯工具。
+    shutil.rmtree(examples)
+    shutil.rmtree(installed)
+    for dest, args, report, status in products:
+        result = run([dest, *args], cwd=directory, env={'PATH': '/missing'},
+                     capture_output=True, timeout=60)
+        if (result.returncode, result.stdout, result.stderr) != (status, report, b''):
+            raise AssertionError((dest, result))
+    print(f'搬移第三代工具鏈通過，四個入口、兩種 test 及 {len(products)} 個獨立產物', flush=True)
+
+
 def verify(seed, directory):
     source, env = prepare(directory)
     (source / 'main.voil').write_text('fn main()->int{return 40+2}\n', encoding='utf-8')
@@ -154,6 +195,8 @@ def verify(seed, directory):
     if bad.exists():
         raise AssertionError('錯誤來源留下半成品')
     compare(first, delivery(parent))
+    shutil.rmtree(source)
+    exercise_projects(directory, env, parent)
 
 
 if __name__ == '__main__':

@@ -58,7 +58,10 @@ static int64_t parser_dispatch(void *context,const char *op,const char *arg) {
     else if(!strcmp(op,"seed_close")) end_body();
     else if(!strcmp(op,"seed_return")) begin_return();
     else if(!strcmp(op,"seed_return_end")) end_return();
-    else if(!strcmp(op,"seed_if")) begin_if();
+    else if(!strcmp(op,"seed_if")) {
+        if(final_flag_if()) return 1;
+        begin_if();
+    }
     else if(!strcmp(op,"seed_compare")) comparison();
     else if(!strcmp(op,"seed_branch")) branch();
     else if(!strcmp(op,"seed_else")) alternative();

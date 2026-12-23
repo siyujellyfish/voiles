@@ -901,7 +901,11 @@ Ok(s.native_action("try")?)
 if s.at("return")? != 0i64 {
 Ok(s.native_action("return")?.checked_add(v_native_returned_value(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.native_action("return_end")?).ok_or(Fault::Overflow)?)
 } else {
-Ok(s.native_action("if")?.checked_add(v_native_condition(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(v_native_body(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.native_action("else")?).ok_or(Fault::Overflow)?.checked_add(v_native_body(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.native_action("end")?).ok_or(Fault::Overflow)?)
+if s.native_action("if")? != 0i64 {
+Ok(0i64)
+} else {
+Ok(v_native_condition(s, depth + 1)?.checked_add(v_native_body(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.native_action("else")?).ok_or(Fault::Overflow)?.checked_add(v_native_body(s, depth + 1)?).ok_or(Fault::Overflow)?.checked_add(s.native_action("end")?).ok_or(Fault::Overflow)?)
+}
 }
 }
 }

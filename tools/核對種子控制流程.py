@@ -422,8 +422,11 @@ fn ready()->bool{return self.ok}
         partial = 'var a:Row=Row()\n'
         rows = 'var rows:list[Row]=[]\nrows.append(Row(n=42))\n'
         probe(partial + 'a.n=42\nvar b:Row=a.move()\nreturn b.n', prefix=row, public=public)
-        probe(rows + 'var other:list[Row]=rows.move()\nwith other[0] as a{return a.n}\nreturn 0',
-              prefix=row, public=public)
+        moved_rows = rows + 'var other:list[Row]=rows.move()\nwith other[0] as a{return a.n}'
+        probe(moved_rows, prefix=row, public=public)
+        # 內部種子容許保留尾句，公開模組的 with 已退出則不得再接語句。
+        probe(moved_rows + '\nreturn 0', not public, prefix=row, public=public,
+              reason=':9:1: 靜態錯誤: 控制轉移後不可再有語句' if public else '')
         for body, reason in (
             (partial + 'var b:Row=a.move()\nreturn b.n', '結構仍有未初始化欄位'),
             (partial + 'a.n=42\nvar b:Row=a.move()\nvar c:Row=a.move()\nreturn c.n', '結構已移交'),

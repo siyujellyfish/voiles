@@ -89,9 +89,10 @@ fn returned()->int{
     if(host.flow_fact("collection") != 0){
         return host.flow_action("return") + host.emit("return ") + collection_value() + host.emit(";\n") + 1
     }
-    if(host.flow_fact("bool") != 0 or host.flow_fact("decimal") != 0 or host.flow_fact("text") != 0){
-        return host.flow_action("unsupported")
+    if(host.flow_fact("bool") != 0 or host.flow_fact("text") != 0){
+        return host.flow_action("typed_return")
     }
+    if(host.flow_fact("decimal") != 0){return host.flow_action("unsupported")}
     var status:int = host.flow_action("return") + host.emit("{\n")
     if(host.flow_action("compound") == 0){status = status + host.flow_action("sum")}
     return status + host.emit("return operand_0; }\n") + 1
