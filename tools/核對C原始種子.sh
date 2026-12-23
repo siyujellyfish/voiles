@@ -317,6 +317,7 @@ env -i PATH="$work/bin" PYTHONUTF8=1 "$(command -v python3)" "$root/tools/核對
 mv "$work/seed/voiles" "$work/standalone-parser"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$(command -v python3)" "$root/tools/核對初代種子.py" "$work/standalone-parser" "$work/seed/compiler"
 env -i PATH="$work/bin" PYTHONUTF8=1 "$(command -v python3)" "$root/tools/盤點編譯器來源.py" "$work/standalone-parser" "$work/seed/compiler" "$work/seed/lexer"
+env -i PATH="$work/bin" PYTHONUTF8=1 "$(command -v python3)" "$root/tools/核對編譯器重建.py" "$work/seed"
 for mode in build pack; do
     env -i PATH="$work/bin" "$work/seed/compiler" "$mode" "$work/grouped.voil" -o "$work/compiler-$mode"
     status=0

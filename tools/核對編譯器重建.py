@@ -1,0 +1,151 @@
+"""只用上代 compiler 和 lexer，隔離重建三代公開 CLI 候選版。文字一律 UTF-8。"""
+import argparse
+from pathlib import Path
+import shutil
+from subprocess import run
+from tempfile import TemporaryDirectory
+
+ROOT = Path(__file__).resolve().parents[1]
+RUNTIME = ('native_os.c', 'native_collection.c', 'native_scalar.c', 'native_decimal.c', 'native_text.c')
+TOOLS = ('cc', 'as', 'ld', 'sh', 'mkdir', 'dirname', 'mktemp', 'cmp', 'rm', 'rmdir', 'cp', 'mv')
+FILES = {'compiler', 'lexer', 'voiles', 'seed_machine.h', 'seed_runtime.h', 'seed_tables.h',
+         'Unicode-License.txt', *RUNTIME}
+
+
+def prepare(directory):
+    source = directory / '乾淨 來源'
+    (source / 'src/struct_stage').mkdir(parents=True)
+    (source / 'tools').mkdir()
+    for path in ('VERSION', 'tools/bootstrap-stage0.sh', 'tools/bootstrap-cli.sh',
+                 'src/grapheme_data.rs', 'src/Unicode-License.txt',
+                 *('src/struct_stage/' + name for name in RUNTIME)):
+        shutil.copyfile(ROOT / path, source / path)
+    # 僅交付當代編譯器、詞法器、表產生器、命令入口和它們的宿主。
+    for path in sorted((ROOT / 'bootstrap').rglob('*')):
+        if path.suffix not in ('.c', '.h', '.def', '.voil'):
+            continue
+        if path.name in {'seed.c', 'primer.c', 'stage.c', 'parser.voil'}:
+            continue
+        target = source / path.relative_to(ROOT)
+        target.parent.mkdir(exist_ok=True, parents=True)
+        shutil.copyfile(path, target)
+    tools = directory / 'bin'
+    tools.mkdir()
+    for name in TOOLS:
+        (tools / name).symlink_to(Path(shutil.which(name)).absolute())
+    return source, {'PATH': str(tools)}
+
+
+def execute(source, env, *args, status=0, timeout=60):
+    result = run(args, cwd=source, env=env, capture_output=True, timeout=timeout)
+    if result.returncode != status or (status == 0 and result.stderr):
+        raise AssertionError((args, result.returncode, result.stderr.decode('utf-8', errors='replace')))
+    return result.stdout
+
+
+def outputs(source, env, stage):
+    # 使用相同相對路徑，連同多檔詞法器的來源診斷位置逐位元組核對。
+    result = {}
+    for path in sorted((source / 'bootstrap').rglob('*.voil')):
+        name = path.relative_to(source).as_posix()
+        mode = 'emit-digits-c' if name == 'bootstrap/digits.voil' else 'emit-c'
+        code = execute(source, env, stage / 'compiler', mode, name)
+        if not code:
+            raise AssertionError(f'未產生 C 原始碼 {name}')
+        result[name] = code
+        if name != 'bootstrap/lexer/main.voil':
+            rows = execute(source, env, stage / 'lexer', name, '--compact')
+            tokens = source / 'input.tokens'
+            tokens.write_text(rows.decode('utf-8'), encoding='utf-8')
+            if execute(source, env, stage / 'compiler', mode, name, '--tokens', tokens) != code:
+                raise AssertionError(f'精簡記號與直接讀取結果不同 {name}')
+            result[name + '.tokens'] = rows
+            tokens.unlink()
+    return result
+
+
+def compare(expected, actual):
+    changed = sorted(key for key in expected.keys() | actual.keys() if expected.get(key) != actual.get(key))
+    if changed:
+        raise AssertionError(f'重建結果不一致 {changed}')
+
+
+def delivery(stage):
+    if {path.name for path in stage.iterdir()} != FILES:
+        raise AssertionError(f'交付目錄缺檔或多出檔案 {stage}')
+    result = {}
+    for name in FILES:
+        path = stage / name
+        if path.is_symlink() or not path.is_file() or not path.stat().st_size:
+            raise AssertionError(f'交付項目必須是獨立非空檔案 {path}')
+        result[name] = path.read_bytes(), path.stat().st_mode
+    return result
+
+
+def exercise(source, env, stage):
+    cli = stage / 'voiles'
+    version = (source / 'VERSION').read_text(encoding='utf-8').strip()
+    if execute(source, env, cli, '--version') != f'voiles {version}\n'.encode('utf-8'):
+        raise AssertionError('公開命令版本不符')
+    execute(source, env, cli, 'check', 'main.voil')
+    execute(source, env, cli, 'test')
+    if execute(source, env, cli, 'run', 'main.voil') != b'42\n':
+        raise AssertionError('run 未執行新產物')
+    for mode in ('build', 'pack'):
+        dest = source / mode
+        execute(source, env, cli, mode, 'main.voil', '-o', dest)
+        execute(source, {'PATH': '/missing'}, dest, status=42)
+        dest.unlink()
+
+
+def verify(seed, directory):
+    source, env = prepare(directory)
+    (source / 'main.voil').write_text('fn main()->int{return 40+2}\n', encoding='utf-8')
+    (source / 'test.voil').write_text('fn main()->int{return 0}\n', encoding='utf-8')
+    command = ('sh', 'tools/bootstrap-cli.sh', '--from')
+    parent = directory / '啟動'
+    parent.mkdir()
+    for name in ('compiler', 'lexer'):
+        shutil.copy(seed / name, parent / name)
+    original = {name: (parent / name).read_bytes() for name in ('compiler', 'lexer')}
+    expected = outputs(source, env, parent)
+    first = None
+    for number in range(1, 4):
+        stage = directory / f'第 {number} 代'
+        execute(source, env, *command, parent, stage, timeout=300)
+        # 移走上代，拒絕以隱含路徑或鏈結代替重新產生的工具。
+        shutil.rmtree(parent)
+        files = delivery(stage)
+        if first is None:
+            compare(original, {name: files[name][0] for name in original})
+            first = files
+        else:
+            compare(first, files)
+        compare(expected, outputs(source, env, stage))
+        exercise(source, env, stage)
+        print(f'第 {number} 代通過，交付 {len(files)} 檔、產碼及記號 {len(expected)} 項、五個公開命令', flush=True)
+        parent = stage
+
+    # 已存在的輸出目錄不可破壞。缺少任一工具或讀到壞來源時不得回退重造種子。
+    execute(source, env, *command, parent, parent, status=1)
+    compare(first, delivery(parent))
+    bad = directory / '失敗'
+    for name in ('lexer', 'compiler'):
+        path = parent / name
+        path.rename(parent / 'hidden')
+        execute(source, env, *command, parent, bad, status=1)
+        if bad.exists():
+            raise AssertionError('缺少上代工具卻留下輸出')
+        (parent / 'hidden').rename(path)
+    (source / 'bootstrap/compiler.voil').write_text('fn main()->int{return }\n', encoding='utf-8')
+    execute(source, env, *command, parent, bad, status=1)
+    if bad.exists():
+        raise AssertionError('錯誤來源留下半成品')
+    compare(first, delivery(parent))
+
+
+if __name__ == '__main__':
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument('seed', type=Path, help='含 compiler 與 lexer 的目錄')
+    with TemporaryDirectory() as temp:
+        verify(cli.parse_args().seed.resolve(strict=True), Path(temp))

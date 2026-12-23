@@ -1,8 +1,13 @@
 #!/bin/sh
 # UTF-8。輸出路徑必須是新目錄；固定名稱的 C 翻譯單元供兩代比較。
 set -eu
-if [ "$#" != 1 ]; then
-    echo "用法：sh tools/bootstrap-stage0.sh 新目錄" >&2
+parent=
+if [ "$#" = 3 ] && [ "$1" = --from ] && [ -n "$2" ]; then
+    parent=$(CDPATH= cd -- "$2" && pwd)
+    test -x "$parent/compiler" && test -x "$parent/lexer" || exit 1
+    shift 2
+elif [ "$#" != 1 ] || [ "$1" = --from ]; then
+    echo "用法：sh tools/bootstrap-stage0.sh [--from 上代目錄] 新目錄" >&2
     exit 2
 fi
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -14,7 +19,7 @@ work=$(mktemp -d "$out/.build-XXXXXX") || { rmdir "$out"; exit 1; }
 cleanup() {
     status=$?
     rm -rf -- "$work"
-    if [ "$status" != 0 ]; then rm -f -- "$out/seed_machine.h" "$out/seed_runtime.h" "$out/native_os.c" "$out/native_collection.c" "$out/native_scalar.c" "$out/native_decimal.c" "$out/native_text.c" "$out/seed_tables.h" "$out/Unicode-License.txt"; rmdir -- "$out" || :; fi
+    if [ "$status" != 0 ]; then rm -f -- "$out/compiler" "$out/lexer" "$out/voiles" "$out/seed_machine.h" "$out/seed_runtime.h" "$out/native_os.c" "$out/native_collection.c" "$out/native_scalar.c" "$out/native_decimal.c" "$out/native_text.c" "$out/seed_tables.h" "$out/Unicode-License.txt"; rmdir -- "$out" || :; fi
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
@@ -23,26 +28,6 @@ IFS= read -r version < "$root/VERSION"
 case "$version" in
     ''|*[!A-Za-z0-9.+-]*) echo "無效的 VERSION" >&2; exit 1 ;;
 esac
-# 最初的翻譯器只讀解析器子集。seed.c 僅供獨立對照測試。
-mkdir "$work/initial"
-cp "$src/primer.c" "$src/parser_ops.def" "$work/initial/"
-(cd "$work/initial" && cc -std=c11 -O2 -Wall -Wextra -Werror primer.c -o "$work/seed")
-link_parser() (
-    cd "$1"
-    cc -std=c11 -O2 -Wall -Wextra -Werror -I"$src" "-DVOILES_VERSION=\"$version\"" parser.c "$src/stage.c" -o voiles
-)
-previous=$work/seed
-for generation in 1 2; do
-    dir=$work/$generation
-    mkdir "$dir"
-    "$previous" emit-c "$src/parser.voil" > "$dir/parser.c"
-    link_parser "$dir"
-    previous=$dir/voiles
-done
-cmp "$work/1/parser.c" "$work/2/parser.c"
-cmp "$work/1/voiles" "$work/2/voiles"
-"$previous" emit-c "$root/bootstrap/compiler.voil" > "$work/compiler.c"
-"$previous" emit-digits-c "$root/bootstrap/digits.voil" > "$work/digits.c"
 # 每列為來源單元與編譯開關。順序同時決定兩代的連結順序。
 # utf8 和 collection_access 分別共用 SOURCE_POSITION 和 BORROWS。
 units='
@@ -116,11 +101,6 @@ units='
     single_expr:SINGLE_EXPR
     single_file:SINGLE_FILE
 '
-for spec in $units; do
-    unit=${spec%:*}
-    "$previous" emit-c "$src/$unit.voil" > "$work/$unit.c"
-done
-
 link_compiler() (
     cd "$1"
     set --
@@ -142,19 +122,84 @@ link_compiler() (
     done
     cc -std=c11 -O2 -Wall -Wextra -Werror "$@" "$src/position_host.c" "$src/compiler_host.c" -o compiler
 )
+rebuild() {
+    unit=$1
+    input=$2
+    mode=$3
+    "$producer/lexer" "$input" --compact > "$work/$unit.tokens"
+    "$producer/compiler" "$mode" "$input" --tokens "$work/$unit.tokens" > "$work/rebuilt/$unit.c"
+}
+rebuild_compiler() {
+    rebuild compiler "$root/bootstrap/compiler.voil" emit-c
+    rebuild digits "$root/bootstrap/digits.voil" emit-digits-c
+    for spec in $units; do
+        name=${spec%:*}
+        rebuild "$name" "$src/$name.voil" emit-c
+    done
+}
+link_tables() (
+    dir=$1
+    (cd "$dir" && cc -std=c11 -O2 -Wall -Wextra -Werror -I"$src" tables.c "$src/text_tables.c" -o text_tables)
+    "$dir/text_tables" < "$root/src/grapheme_data.rs" > "$dir/seed_tables.h"
+)
+publish() {
+    cp "$work/rebuilt/seed_tables.h" "$out/seed_tables.h"
+    cp "$root/src/Unicode-License.txt" "$out/Unicode-License.txt"
+    cp "$root/src/struct_stage/native_os.c" "$root/src/struct_stage/native_collection.c" "$root/src/struct_stage/native_scalar.c" "$root/src/struct_stage/native_decimal.c" "$root/src/struct_stage/native_text.c" "$out/"
+    cp "$src/seed_runtime.h" "$src/seed_machine.h" "$out/"
+    mv "$work/rebuilt/compiler" "$out/compiler"
+    if [ -z "$parent" ]; then
+        mv "$work/rebuilt/voiles" "$out/voiles"
+    fi
+    mv "$work/rebuilt/lexer" "$out/lexer"
+}
+# 上代只供應編譯器與詞法器。所有連結輸入與表格資料都取自本次來源。
+if [ -n "$parent" ]; then
+    producer=$parent
+    mkdir "$work/rebuilt"
+    rebuild_compiler
+    rebuild tables "$src/text_tables.voil" emit-c
+    link_compiler "$work/rebuilt"
+    link_tables "$work/rebuilt"
+    # 多檔詞法器整體產碼，沿用 build 的診斷路徑與翻譯單元名稱。
+    (cd "$root" && VOILES_PROGRAM_DIAGNOSTICS=1 "$producer/compiler" emit-c bootstrap/lexer/main.voil > "$work/program.c")
+    (cd "$work" && cc -std=c11 -O2 -I"$src" program.c -o rebuilt/lexer)
+    publish
+    exit 0
+fi
+
+# 最初的翻譯器只讀解析器子集。seed.c 僅供獨立對照測試。
+mkdir "$work/initial"
+cp "$src/primer.c" "$src/parser_ops.def" "$work/initial/"
+(cd "$work/initial" && cc -std=c11 -O2 -Wall -Wextra -Werror primer.c -o "$work/seed")
+link_parser() (
+    cd "$1"
+    cc -std=c11 -O2 -Wall -Wextra -Werror -I"$src" "-DVOILES_VERSION=\"$version\"" parser.c "$src/stage.c" -o voiles
+)
+previous=$work/seed
+for generation in 1 2; do
+    dir=$work/$generation
+    mkdir "$dir"
+    "$previous" emit-c "$src/parser.voil" > "$dir/parser.c"
+    link_parser "$dir"
+    previous=$dir/voiles
+done
+cmp "$work/1/parser.c" "$work/2/parser.c"
+cmp "$work/1/voiles" "$work/2/voiles"
+"$previous" emit-c "$root/bootstrap/compiler.voil" > "$work/compiler.c"
+"$previous" emit-digits-c "$root/bootstrap/digits.voil" > "$work/digits.c"
+for spec in $units; do
+    unit=${spec%:*}
+    "$previous" emit-c "$src/$unit.voil" > "$work/$unit.c"
+done
+
 cp "$work/2/parser.c" "$work/parser.c"
 link_compiler "$work"
 cp "$src/seed_runtime.h" "$src/seed_machine.h" "$work/"
 # 診斷位置會寫入原生產物。兩代都使用穩定的專案相對路徑。
 (cd "$root" && "$work/compiler" build bootstrap/lexer/main.voil -o "$work/lexer")
 mkdir "$work/rebuilt"
-rebuild() {
-    unit=$1
-    input=$2
-    mode=$3
-    "$work/lexer" "$input" --compact > "$work/$unit.tokens"
-    "$work/compiler" "$mode" "$input" --tokens "$work/$unit.tokens" > "$work/rebuilt/$unit.c"
-}
+producer=$work
 # 簽章預掃描必須跨過完整記號，字串內部的插值與跳脫不另切記號。
 printf '%s' 'fn main()->int{
     var i:int=42
@@ -177,11 +222,9 @@ cmp "$work/typed.c" "$work/rebuilt/typed.c"
 rebuild scanner "$root/bootstrap/lexer/scanner.voil" emit-c
 cmp "$work/scanner.c" "$work/rebuilt/scanner.c"
 rebuild parser "$src/parser.voil" emit-c
-rebuild compiler "$root/bootstrap/compiler.voil" emit-c
-rebuild digits "$root/bootstrap/digits.voil" emit-digits-c
+rebuild_compiler
 for spec in $units; do
     unit=${spec%:*}
-    rebuild "$unit" "$src/$unit.voil" emit-c
     cmp "$work/$unit.c" "$work/rebuilt/$unit.c"
 done
 cmp "$work/digits.c" "$work/rebuilt/digits.c"
@@ -209,15 +252,8 @@ cmp "$work/from-compiler.rs" "$work/from-seed.rs"
 rebuild tables "$src/text_tables.voil" emit-c
 cmp "$work/tables.c" "$work/rebuilt/tables.c"
 for dir in "$work" "$work/rebuilt"; do
-    (cd "$dir" && cc -std=c11 -O2 -Wall -Wextra -Werror -I"$src" tables.c "$src/text_tables.c" -o text_tables)
-    "$dir/text_tables" < "$root/src/grapheme_data.rs" > "$dir/seed_tables.h"
+    link_tables "$dir"
 done
 cmp "$work/text_tables" "$work/rebuilt/text_tables"
 cmp "$work/seed_tables.h" "$work/rebuilt/seed_tables.h"
-cp "$work/rebuilt/seed_tables.h" "$out/seed_tables.h"
-cp "$root/src/Unicode-License.txt" "$out/Unicode-License.txt"
-cp "$root/src/struct_stage/native_os.c" "$root/src/struct_stage/native_collection.c" "$root/src/struct_stage/native_scalar.c" "$root/src/struct_stage/native_decimal.c" "$root/src/struct_stage/native_text.c" "$out/"
-cp "$src/seed_runtime.h" "$src/seed_machine.h" "$out/"
-mv "$work/rebuilt/compiler" "$out/compiler" || { rm -f -- "$out/seed_runtime.h"; exit 1; }
-mv "$work/rebuilt/voiles" "$out/voiles" || { rm -f -- "$out/compiler" "$out/seed_runtime.h"; exit 1; }
-mv "$work/rebuilt/lexer" "$out/lexer" || { rm -f -- "$out/voiles" "$out/compiler" "$out/seed_runtime.h"; exit 1; }
+publish
