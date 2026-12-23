@@ -76,6 +76,8 @@ jobs:
           python3 tools/驗證原生工具鏈.py target/public-cli/voiles
           python3 tools/核對M8詞數統計.py target/public-cli/voiles
           python3 tools/核對免Rust廣域矩陣.py target/public-cli/voiles
+      - name: 在無 Rust 的環境驗證兩代原生開發包及搬移
+        run: python3 tools/核對原生開發包.py target/public-cli
       - name: 逐案記錄四個公開入口與產物的差異
         run: python3 tools/核對種子公開差距.py target/p02/voiles target/public-cli/voiles --all-modes --strict
 

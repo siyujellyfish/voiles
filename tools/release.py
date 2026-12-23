@@ -1,34 +1,56 @@
-"""從種子連建兩代，重製及驗證 Linux x86-64 預覽發行包。"""
+"""連建兩代，重製及驗證 Linux x86-64 預覽發行包或原生開發包。"""
 import argparse
 from hashlib import sha256
 from io import BytesIO
 import os
 from pathlib import Path
 import platform
+import shutil
 import subprocess
 import tarfile
 from tempfile import TemporaryDirectory
-from bootstrap import ROOT, build_reference
+from bootstrap import ROOT, build_native, build_reference
+from native_delivery import EXECUTABLES, delivery
 
 VERSION = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
 NAME = f"voiles-{VERSION}-linux-x86_64"
+NATIVE_NAME = f"voiles-{VERSION}-native-linux-x86_64"
 
 
 def output(*args):
     return subprocess.check_output(args, cwd=ROOT, encoding="utf-8").strip()
 
 
-def package(binary, source, toolchain, dest):
-    members = {"voiles": binary.read_bytes(), "SOURCE": f"{source}\n".encode("utf-8"),
-               "TOOLCHAIN": f"{toolchain}\n".encode("utf-8")}
-    for path in ["release/使用說明.md", "release/變更紀錄.md", "src/Unicode-License.txt"]:
-        members[Path(path).name] = (ROOT / path).read_bytes()
-    for path in sorted((ROOT / "examples/入門").rglob("*.voil")):
-        members[str(path.relative_to(ROOT))] = path.read_bytes()
+def package(binary, source, toolchain, dest, *, native=False):
+    members = {"SOURCE": f"{source}\n".encode("utf-8"), "TOOLCHAIN": f"{toolchain}\n".encode("utf-8")}
+    if native:
+        base = NATIVE_NAME
+        programs = EXECUTABLES
+        for name, (data, _) in delivery(binary.parent).items():
+            members[name] = data
+        if members["Unicode-License.txt"] != (ROOT / "src/Unicode-License.txt").read_bytes():
+            raise RuntimeError("原生工具鏈的 Unicode 授權檔與來源不同")
+        members["使用說明.md"] = (ROOT / "release/原生工具鏈.md").read_bytes()
+        members["變更紀錄.md"] = (ROOT / "release/變更紀錄.md").read_bytes()
+        # 只納入版控內的範例，不夾帶使用者在範例目錄建置的產物。
+        examples = output("git", "ls-files", "-z", "--", "examples").split("\0")
+        for name in filter(None, examples):
+            path = ROOT / name
+            if path.is_symlink() or not path.is_file():
+                raise RuntimeError(f"範例必須是一般檔案 {name}")
+            members[name] = path.read_bytes()
+    else:
+        base = NAME
+        programs = {"voiles"}
+        members["voiles"] = binary.read_bytes()
+        for path in ["release/使用說明.md", "release/變更紀錄.md", "src/Unicode-License.txt"]:
+            members[Path(path).name] = (ROOT / path).read_bytes()
+        for path in sorted((ROOT / "examples/入門").rglob("*.voil")):
+            members[str(path.relative_to(ROOT))] = path.read_bytes()
     with tarfile.open(dest, "w:xz", format=tarfile.GNU_FORMAT) as archive:
         for name, data in sorted(members.items()):
-            info = tarfile.TarInfo(f"{NAME}/{name}")
-            info.mode = 0o755 if name == "voiles" else 0o644
+            info = tarfile.TarInfo(f"{base}/{name}")
+            info.mode = 0o755 if name in programs else 0o644
             info.size = len(data)
             archive.addfile(info, BytesIO(data))
 
@@ -58,35 +80,110 @@ def validate(archive, work):
         verify([exe], 5, "")
 
 
-def release(seed, directory):
+def validate_native(archive, work, source, toolchain):
+    """解開開發包後只從搬移後的目錄取得工具、範例與執行期。"""
+    with tarfile.open(archive, "r:xz") as packed:
+        packed.extractall(work, filter="data")
+    installed = (work / NATIVE_NAME).rename(work / "搬移後 原生工具鏈")
+    for name, value in (("SOURCE", source), ("TOOLCHAIN", toolchain)):
+        if (installed / name).read_text(encoding="utf-8") != value + "\n":
+            raise RuntimeError(f"開發包來源資訊不符 {name}")
+    for name in EXECUTABLES:
+        if not os.access(installed / name, os.X_OK):
+            raise RuntimeError(f"安裝後無法執行 {name}")
+    tools = work / "bin"
+    tools.mkdir()
+    for name in ("cc", "as", "ld"):
+        (tools / name).symlink_to(Path(shutil.which(name)).resolve(strict=True))
+
+    def verify(*args, stdout="", need_cc=False, cwd=work):
+        env = {"PATH": str(tools) if need_cc else "/missing", "LC_ALL": "C.UTF-8"}
+        proc = subprocess.run(args, cwd=cwd, capture_output=True, encoding="utf-8", env=env, timeout=60)
+        if (proc.returncode, proc.stdout, proc.stderr) != (0, stdout, ""):
+            raise RuntimeError(str(proc))
+
+    cli = installed / "voiles"
+    project = installed / "examples/詞數統計"
+    entry = project / "main.voil"
+    sample = project / "sample.txt"
+    verify(cli, "--version", stdout=f"voiles {VERSION}\n")
+    verify(cli, installed / "examples/入門/基本加法.voil")
+    verify(cli, "check", entry)
+    verify(cli, "run", installed / "examples/入門/多檔/main.voil", stdout="42\n", need_cc=True)
+    verify(cli, "run", entry, "--", sample, stdout="3\n0\n", need_cc=True)
+    verify(cli, "test", project, need_cc=True)
+    verify(cli, "test", cwd=project, need_cc=True)
+    data = work / "輸入.txt"
+    shutil.copyfile(sample, data)
+    for action in ("build", "pack"):
+        verify(cli, action, entry, "-o", work / action, need_cc=True)
+    # 移除暫存安裝複本，確認程式啟動時不讀取工具鏈或專案。
+    shutil.rmtree(installed)
+    for action in ("build", "pack"):
+        verify(work / action, data, stdout="3\n")
+    elf = output("readelf", "-lWd", work / "pack")
+    if "INTERP" in elf or "(NEEDED)" in elf:
+        raise RuntimeError("pack 產物含動態相依")
+    print("原生開發包搬移、五個公開命令及兩個獨立產物通過")
+
+
+def release(seed, directory, *, native=False):
     if platform.system() != "Linux" or platform.machine() != "x86_64":
         raise RuntimeError("此發行目標需要 Linux x86-64")
     if output("git", "status", "--porcelain", "--untracked-files=normal"):
         raise RuntimeError("發行包須對應可追溯的來源提交，請使用乾淨 checkout")
     source = output("git", "rev-parse", "HEAD")
-    toolchain = output("rustc", "-vV") + "\n" + output("cc", "--version").splitlines()[0] + "\n" + output("ld", "--version").splitlines()[0]
+    if os.path.lexists(directory):
+        raise FileExistsError(directory)
+    toolchain = output("cc", "--version").splitlines()[0] + "\n" + output("ld", "--version").splitlines()[0]
+    if not native:
+        toolchain = output("rustc", "-vV") + "\n" + toolchain
     with TemporaryDirectory() as tmp:
         root = Path(tmp)
-        seed = seed or build_reference(root / "seed")
-        first = build_reference(root / "stage1", seed, standalone=True)
-        second = build_reference(root / "stage2", first, standalone=True)
+        if native:
+            first = build_native(root / "stage1", seed)
+            second = build_native(root / "stage2", first)
+            if delivery(first.parent) != delivery(second.parent):
+                raise RuntimeError("兩代原生交付內容或權限不同")
+        else:
+            seed = seed or build_reference(root / "seed")
+            first = build_reference(root / "stage1", seed, standalone=True)
+            second = build_reference(root / "stage2", first, standalone=True)
         a, b = root / "a.tar.xz", root / "b.tar.xz"
-        package(first, source, toolchain, a)
-        package(second, source, toolchain, b)
+        package(first, source, toolchain, a, native=native)
+        package(second, source, toolchain, b, native=native)
         digest = sha256(b.read_bytes()).hexdigest()
         if sha256(a.read_bytes()).hexdigest() != digest:
             raise RuntimeError("兩代發行包 SHA-256 不同")
-        validate(b, root / "extracted")
+        if native:
+            validate_native(b, root / "extracted", source, toolchain)
+        else:
+            validate(b, root / "extracted")
+        if source != output("git", "rev-parse", "HEAD") or output("git", "status", "--porcelain"):
+            raise RuntimeError("封裝期間來源提交或工作目錄已改變")
         directory.mkdir(parents=True, exist_ok=False)
-        name = NAME + ".tar.xz"
-        (directory / name).write_bytes(b.read_bytes())
-        (directory / "SHA256SUMS").write_text(f"{digest}  {name}\n", encoding="utf-8")
+        name = (NATIVE_NAME if native else NAME) + ".tar.xz"
+        # 僅清理本次獨占建立的檔案，避免輸出失敗留下不完整的交付。
+        created = []
+        try:
+            with (directory / name).open("xb") as stream:
+                created.append(directory / name)
+                stream.write(b.read_bytes())
+            with (directory / "SHA256SUMS").open("x", encoding="utf-8") as stream:
+                created.append(directory / "SHA256SUMS")
+                stream.write(f"{digest}  {name}\n")
+        except BaseException:
+            for path in created:
+                path.unlink(missing_ok=True)
+            directory.rmdir()
+            raise
         print(f"{digest}  {name}")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
-    parser.add_argument("--seed", type=Path)
+    parser.add_argument("--seed", type=Path, help="上一代同模式的 voiles 或原生工具鏈目錄")
+    parser.add_argument("--native", action="store_true", help="建立免 Rust 的多檔開發包")
     args = parser.parse_args()
-    release(args.seed.resolve(strict=True) if args.seed else None, args.directory)
+    release(args.seed.resolve(strict=True) if args.seed else None, args.directory, native=args.native)
