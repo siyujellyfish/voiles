@@ -1,5 +1,5 @@
 #!/bin/sh
-# UTF-8。Linux x86-64 GNU 公開 CLI 候選版。
+# UTF-8。Linux x86-64 GNU 原生公開 CLI。
 set -eu
 parent=
 if [ "$#" = 3 ] && [ "$1" = --from ] && [ -n "$2" ]; then
