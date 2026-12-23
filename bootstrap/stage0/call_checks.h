@@ -124,7 +124,10 @@ static int64_t call_host(void *context,const char *op,const char *fact) {
             ++g->aliases_seen;
             return 1;
         }
-        if(!strcmp(fact,"later")) return last_alias_read[g->aliases_seen-1]>g->last_read;
+        if(!strcmp(fact,"later")) {
+            size_t read=last_alias_read[g->aliases_seen-1];
+            return read!=SIZE_MAX && read>g->last_read;
+        }
         if(!strcmp(fact,"keep_read")) { g->last_read=last_alias_read[g->aliases_seen-1]; return 0; }
         abort();
     }
@@ -188,7 +191,7 @@ static int check_graph(CallGraph *g) {
 static void advance_alias_reads(CallGraph *g,size_t end) {
     while(g->aliases_seen<end) {
         size_t read=last_alias_read[g->aliases_seen++];
-        if(read>g->last_read) g->last_read=read;
+        if(read!=SIZE_MAX && read>g->last_read) g->last_read=read;
     }
 }
 static void build_call_edges(CallGraph *g) {
