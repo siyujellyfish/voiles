@@ -3,7 +3,7 @@ typedef struct {
     const char *path, *data, *body;
     size_t parent, child, order;
     int finished;
-    Names qualifiers, aliases, symbols, owners;
+    Names qualifiers, aliases, symbols, owners, alias_sites;
     size_t functions_begin, functions_end, ints_begin, ints_end, texts_begin, texts_end;
 } SeedModule;
 static SeedModule *modules, *active_module;
@@ -31,7 +31,12 @@ static size_t exported_index(Span owner,const Names *table,Span member) {
 }
 
 static int import_name_taken(Span n) {
-    return is_qualifier(n) || contains(&imported_aliases,n);
+    size_t index=first_name_index(&imported_aliases,n);
+    if(public_cli && active_module && index<active_module->alias_sites.count) {
+        cursor=active_module->alias_sites.items[index].p;
+        error("靜態錯誤: 匯入名稱已宣告");
+    }
+    return is_qualifier(n) || index!=SIZE_MAX;
 }
 static int alias_exports(size_t i,const Names *table) {
     return !active_module || exported_index(active_module->owners.items[i],table,imported_symbols.items[i])!=SIZE_MAX;

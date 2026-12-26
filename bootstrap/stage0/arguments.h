@@ -100,6 +100,15 @@ static void store_signature(SeedSignature sig) {
     signatures[signature_count++]=sig;
 }
 
+static void duplicate_parameter(Span parameter) {
+    if(public_cli && !single_source_io && !host_imported) {
+        cursor=parameter.p+parameter.n;
+        space();
+        error("語法錯誤: 函式參數名稱不得重複");
+    }
+    error("重複形參");
+}
+
 #ifdef VOILES_HEADER_SCAN
 #include "event_unit.h"
 extern int64_t voiles_header_scan_entry(SeedMachine *);
@@ -193,7 +202,7 @@ static void scan_scalar_signatures(void) {
     HeaderScan frame={0};
     switch(run_header_scan(&frame,0)) {
         case 0: cursor=saved; return;
-        case -1: error("重複形參"); break;
+        case -1: duplicate_parameter(frame.parameter); break;
         case -4: error("重複函式"); break;
         default: abort();
     }
@@ -220,7 +229,7 @@ static int scan_scalar_header(void) {
             kind=scan_signature_type();
             if(!kind.n) goto skip;
         }
-        if(contains(&sig.names,n)) error("重複形參");
+        if(contains(&sig.names,n)) duplicate_parameter(n);
         append(&sig.names,n);
         append(&sig.types,kind);
     } while(take(","));
@@ -697,7 +706,14 @@ static size_t argument_slot(ArgumentOrder *order,size_t position) {
     int failure=resolve_argument(order,&position);
     if(failure==1) reject_return_call("未知具名引數");
     if(failure==2) error("具名引數之後需要參數名稱");
-    if(failure==3) error("重複具名引數");
+    if(failure==3) {
+        /* 參考前端的純具名引數沿用建構式語法。位置引數重複指定仍保留原診斷。 */
+        if(public_cli && !single_source_io && !host_imported && order->named) {
+            --cursor;
+            error("靜態錯誤: VB16：DuplicateField，建立結構時不得重複指定同一欄位");
+        }
+        error("重複具名引數");
+    }
     if(failure || position>=order->signature->names.count) abort();
     return position;
 }

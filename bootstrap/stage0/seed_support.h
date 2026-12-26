@@ -1075,7 +1075,8 @@ static void register_call(Names *table,Span target) {
         *rows=next;
     }
     (*rows)[table->count-1]=(ReturnSite){diagnostic.origin,
-        !host_imported && diagnostic.role==VALUE_RETURN ? value_message(diagnostic) : NULL};
+        !host_imported && (diagnostic.role==VALUE_RETURN || diagnostic.role==VALUE_TEXT)
+            ? value_message(diagnostic) : NULL};
 }
 #include "call_checks.h"
 #include "arguments.h"

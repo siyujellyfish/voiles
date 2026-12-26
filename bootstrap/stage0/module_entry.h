@@ -454,6 +454,10 @@ static void bind_import(size_t i) {
     else if(exported_index(owner,&functions,n)==SIZE_MAX &&
             exported_index(owner,&shared_ints,n)==SIZE_MAX &&
             exported_index(owner,&shared_text,n)==SIZE_MAX) {
+        if(public_cli) {
+            cursor=active_module->alias_sites.items[i].p;
+            error("靜態錯誤: 找不到可匯入的公開宣告");
+        }
         cursor=n.p;
         error("未知模組成員");
     }
@@ -471,12 +475,24 @@ static int import_action(ImportFrame *f,const char *key) {
     } else if(!strcmp(key,"alias") || !strcmp(key,"original") || !strcmp(key,"qualified")) {
         SeedModule *m=&modules[f->current];
         int qualified=!strcmp(key,"qualified");
-        if(public_cli && !strcmp(key,"original")) error("具名匯入需要 as 別名");
+        if(public_cli && !strcmp(key,"original")) {
+            cursor=f->module.p+f->module.n;
+            cursor+=strspn(cursor," \t");
+            error("語法錯誤: 具名匯入需要 as 別名");
+        }
         Span alias=qualified ? f->module : !strcmp(key,"alias") ? name() : f->symbol;
-        if(contains(&m->qualifiers,alias) || contains(&m->aliases,alias)) error("無效或重複的匯入名稱");
+        if(contains(&m->qualifiers,alias) || contains(&m->aliases,alias)) {
+            if(public_cli) { cursor=f->site; error("靜態錯誤: 匯入名稱已宣告"); }
+            error("無效或重複的匯入名稱");
+        }
         if(qualified) append(&m->qualifiers,alias);
         else {
+            if(public_cli && f->symbol.p[0]=='_') {
+                cursor=f->site;
+                error("靜態錯誤: 找不到可匯入的公開宣告");
+            }
             check_module(f->symbol,alias);
+            if(public_cli) append(&m->alias_sites,(Span){f->site,0});
             append(&m->aliases,alias);
             append(&m->symbols,f->symbol);
             append(&m->owners,f->module);
@@ -609,5 +625,5 @@ static void release_module(size_t i) {
     /* 入口的路徑由 argv 借入，來源由驅動最後釋放。 */
     if(i) { free((void *)m->path); free((void *)m->data); }
     free(m->qualifiers.items); free(m->aliases.items);
-    free(m->symbols.items); free(m->owners.items);
+    free(m->symbols.items); free(m->owners.items); free(m->alias_sites.items);
 }
