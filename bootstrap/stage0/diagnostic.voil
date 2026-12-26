@@ -10,6 +10,11 @@ fn flow()->int{
 
 # 只比對已取得的完整首字，不再逐次試讀來源。
 fn statement_kind()->int{
+    if(host.diagnostic_word("break") != 0 or host.diagnostic_word("continue") != 0){
+        if(host.diagnostic_fact("public_cli") == 0 or host.diagnostic_fact("single_source") != 0){return 0}
+        if(host.diagnostic_fact("in_loop") == 0){return 3}
+        return 0
+    }
     if(host.diagnostic_word("return") != 0){return 1}
     if(host.diagnostic_word("if") != 0 or host.diagnostic_word("try") != 0){return 2}
     if(host.diagnostic_word("with") != 0 or host.diagnostic_word("while") != 0 or host.diagnostic_word("for") != 0){return 2}
@@ -139,13 +144,79 @@ fn quoted_scan(strict:int)->int{
     return status
 }
 
-# 逐字元原生分類，voil 決定續讀或返回；2 代表段末，0 代表跨度結束。
-fn source_span()->int{
-    var state:int = host.diagnostic_fact("span_next")
-    while(state == 1){
-        state = host.diagnostic_fact("span_next")
+# 只比對同長度的完整名稱，避免前綴誤判。
+fn reserved_name()->int{
+    const width:int = host.diagnostic_fact("name_width")
+    if(width == 2){
+        if(host.diagnostic_word("fn") != 0){return 1}
+        if(host.diagnostic_word("if") != 0){return 1}
+        if(host.diagnostic_word("or") != 0){return 1}
+        if(host.diagnostic_word("is") != 0){return 1}
+        return 0
     }
-    return state
+    if(width == 3){
+        if(host.diagnostic_word("var") != 0){return 1}
+        if(host.diagnostic_word("for") != 0){return 1}
+        if(host.diagnostic_word("and") != 0){return 1}
+        if(host.diagnostic_word("not") != 0){return 1}
+        if(host.diagnostic_word("try") != 0){return 1}
+        return 0
+    }
+    if(width == 4){
+        if(host.diagnostic_word("else") != 0){return 1}
+        if(host.diagnostic_word("true") != 0){return 1}
+        if(host.diagnostic_word("none") != 0){return 1}
+        return 0
+    }
+    if(width == 5){
+        if(host.diagnostic_word("const") != 0){return 1}
+        if(host.diagnostic_word("share") != 0){return 1}
+        if(host.diagnostic_word("false") != 0){return 1}
+        if(host.diagnostic_word("async") != 0){return 1}
+        if(host.diagnostic_word("while") != 0){return 1}
+        if(host.diagnostic_word("break") != 0){return 1}
+        return 0
+    }
+    if(width == 6){
+        if(host.diagnostic_word("return") != 0){return 1}
+        if(host.diagnostic_word("struct") != 0){return 1}
+        if(host.diagnostic_word("import") != 0){return 1}
+        if(host.diagnostic_word("except") != 0){return 1}
+        return 0
+    }
+    if(width == 8){
+        if(host.diagnostic_word("continue") != 0){return 1}
+        return 0
+    }
+    return 0
+}
+
+# 原始來源與精簡記號使用同一套 ASCII 名稱和數字規則。
+fn name_start(byte:int)->int{
+    if(byte == 95 or (byte >= 65 and byte <= 90) or (byte >= 97 and byte <= 122)){return 1}
+    return 0
+}
+fn decimal_byte(byte:int)->int{
+    if(byte >= 48 and byte <= 57){return 1}
+    return 0
+}
+fn name_byte(byte:int)->int{
+    if(decimal_byte(byte) != 0){return 1}
+    return name_start(byte)
+}
+
+fn source_span()->int{
+    const numeric:int = host.diagnostic_fact("span_numeric")
+    var status:int = 0
+    var byte:int = host.diagnostic_fact("span_byte")
+    while(byte >= 0){
+        if(numeric != 0){
+            if(decimal_byte(byte) == 0){return status}
+        }else if(name_byte(byte) == 0){return status}
+        status = status + host.diagnostic_fact("span_advance")
+        byte = host.diagnostic_fact("span_byte")
+    }
+    return 2
 }
 
 # 僅註解外的換行分隔語句。保留普通引號，交回字串解析。
@@ -216,9 +287,9 @@ fn token_span(mode:int)->int{
     var byte:int = host.diagnostic_fact("validate_next")
     while(byte >= 0){
         if(mode == 10){
-            if(byte != 95 and (byte < 65 or byte > 90) and (byte < 97 or byte > 122) and (byte < 48 or byte > 57)){return 1}
+            if(name_byte(byte) == 0){return 1}
         }else if(mode == 11){
-            if(byte < 48 or byte > 57){return 2}
+            if(decimal_byte(byte) == 0){return 2}
         }else{
             if(byte == 34 or byte == 13 or byte == 10){return 3}
             if(byte == 92){
@@ -236,19 +307,20 @@ fn token_span(mode:int)->int{
 # 名稱先讀完整跨度才核對截斷與分類，數字則先拒絕種類錯誤或截斷。
 fn token_shape()->int{
     const kind:int = host.diagnostic_fact("shape_kind")
-    if(host.diagnostic_fact("shape_name") != 0){
+    const first_byte:int = host.diagnostic_fact("shape_first")
+    const after:int = host.diagnostic_fact("shape_after")
+    if(name_start(first_byte) != 0){
         const checked:int = host.diagnostic_fact("check_name")
-        if(host.diagnostic_fact("following_word") != 0){return 1}
+        if(name_byte(after) != 0){return 1}
         if(host.diagnostic_fact("shape_keyword") != 0){
             if(kind != 1){return 2}
         }else if(kind != 2){return 2}
         return checked
     }
-    if(host.diagnostic_fact("shape_digit") != 0){
-        if(kind != 3 or host.diagnostic_fact("following_digit") != 0){return 3}
+    if(decimal_byte(first_byte) != 0){
+        if(kind != 3 or decimal_byte(after) != 0){return 3}
         return host.diagnostic_fact("check_integer")
     }
-    const first_byte:int = host.diagnostic_fact("shape_first")
     if(first_byte == 34){
         if(kind != 4 or host.diagnostic_fact("shape_single") != 0){return 4}
         if(host.diagnostic_fact("shape_last") != 34){return 4}
@@ -426,6 +498,7 @@ fn resume_segments()->int{
 # 0 保留原始錯誤，1 欄位，2 一般語句，3 控制流程。
 fn main()->int{
     const mode:int = host.diagnostic_fact("delimiter_mode")
+    if(mode == 25){return reserved_name()}
     if(mode == 24){return resume_segments()}
     if(mode == 1){return scan_delimiters()}
     if(mode == 2){return merge_delimiters()}
@@ -449,6 +522,16 @@ fn main()->int{
     if(mode == 22){return separators()}
     if(mode == 23){return literal_keys()}
     # 純流程查詢不需要來源。診斷以原語句位置為準，無有效來源時保留原錯誤。
+    if(host.diagnostic_fact("query_pattern") != 0){
+        if(host.diagnostic_fact("scalar") == 0){return 0}
+        return host.diagnostic_fact("has_pattern")
+    }
+    # 0 沿用原錯誤，1 可套用區域宣告訊息，2 亦可套用回傳值訊息。
+    if(host.diagnostic_fact("query_reject") != 0){
+        if(host.diagnostic_fact("public_cli") == 0 or host.diagnostic_fact("host_imported") != 0){return 0}
+        if(host.diagnostic_fact("return_value") != 0){return 2}
+        return 1
+    }
     # 缺少必要符號時，只有這四種用途沿用外層值診斷。
     if(host.diagnostic_fact("query_expect") != 0){
         if(host.diagnostic_fact("text_value") != 0 or host.diagnostic_fact("text_return") != 0){return 1}

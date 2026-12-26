@@ -357,6 +357,8 @@ static void check_fixed_names(void) {
         buffer[n]='_';
         assert(keyword((Span){buffer,n}));
         assert(!keyword((Span){buffer,n+1}));
+        buffer[n]='0';
+        assert(!keyword((Span){buffer,n+1}));
         buffer[0]='Z';
         assert(!keyword((Span){buffer,n}));
     }
@@ -2105,6 +2107,8 @@ static void check_delimiter_boundaries(void) {
 
 /* 對每個用途組合全部五個流程旗標及四個診斷條件。 */
 static void check_message_selection(void) {
+    int saved_public=public_cli,saved_host=host_imported;
+    unsigned saved_depth=loop_depth;
     int saved_program=program_diagnostics,saved_single=single_source_io;
     const char *input="original";
     size_t count=0;
@@ -2129,10 +2133,31 @@ static void check_message_selection(void) {
                 assert(expected);
             }
             assert(value_message(site)==expected);
+            if(bits&1) site.pattern.token.p=input;
+            public_cli=!!(bits&2);
+            host_imported=!!(bits&4);
+            assert(pattern_failure(site)==(role==VALUE_SCALAR && (bits&1)));
+            assert(rejection_kind(site)==((bits&6)==2 ? (role==VALUE_RETURN ? 2 : 1) : 0));
             ++count;
         }
     }
     program_diagnostics=saved_program;
+    single_source_io=saved_single;
+#ifdef VOILES_DIAGNOSTIC
+    const char *words[]={"break","continue","breakfast","continue_","continue2"};
+    for(unsigned bits=0;bits<8;bits++) {
+        public_cli=!!(bits&1);
+        single_source_io=!!(bits&2);
+        loop_depth=bits&4;
+        for(size_t i=0;i<sizeof words/sizeof *words;i++) {
+            DiagnosticSite d={.origin.token={words[i],strlen(words[i])}};
+            assert(diagnostic_choice(d,QUERY_KIND)==(bits==1 && i<2 ? 3 : 0));
+        }
+    }
+#endif
+    public_cli=saved_public;
+    host_imported=saved_host;
+    loop_depth=saved_depth;
     single_source_io=saved_single;
     printf("診斷用途與流程選擇 %zu 組通過\n",count);
 }
@@ -2449,13 +2474,15 @@ static void check_trivia_boundaries(void) {
 #ifdef VOILES_DIAGNOSTIC
 /* 把每一種位元組放在次段開頭，逐一比對首代的名稱及數字規則。 */
 static void check_token_byte_classes(void) {
-    char input[2049];
+    char input[2050];
+    input[2049]=0;
     memset(input,'0',2048);
     for(int mode=10;mode<=11;mode++) {
         for(int c=0;c<=255;c++) {
             input[2048]=(char)c;
             int accepted=mode==10 ? word(input[2048]) : digit(input[2048]);
-            TokenSpan q={.next=input,.end=input+sizeof input,.mode=mode};
+            assert(scan_source_span(input,mode==11)==input+2048+accepted);
+            TokenSpan q={.next=input,.end=input+2049,.mode=mode};
             SeedMachine machine={.context=&q,.host=token_span_host};
             int64_t result=run_scan_unit(voiles_diagnostic_entry,machine,&q.budget,&q.next,SCAN_MORE,0);
             assert(result==(accepted ? 0 : mode==10 ? 1 : 2));

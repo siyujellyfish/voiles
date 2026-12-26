@@ -37,7 +37,7 @@ static const struct { const char *plain,*flow; } value_messages[]={
 #ifdef VOILES_DIAGNOSTIC
 #include "seed_machine.h"
 extern int64_t voiles_diagnostic_entry(SeedMachine *);
-enum DiagnosticMode { QUERY_VALUE, QUERY_FLOW, QUERY_STATEMENT, QUERY_KIND, QUERY_PENDING, QUERY_EXPECT, QUERY_NAME };
+enum DiagnosticMode { QUERY_VALUE, QUERY_FLOW, QUERY_STATEMENT, QUERY_KIND, QUERY_PENDING, QUERY_EXPECT, QUERY_NAME, QUERY_PATTERN, QUERY_REJECT };
 typedef struct {
     DiagnosticSite site;
     enum DiagnosticMode mode;
@@ -51,6 +51,14 @@ static int64_t diagnostic_fact(void *context,const char *op,const char *fact) {
     if(!strcmp(op,"diagnostic_word") && query->mode==QUERY_KIND) return is(d->origin.token,fact);
     if(strcmp(op,"diagnostic_fact")) abort();
     if(!strcmp(fact,"delimiter_mode")) return 0;
+    if(!strcmp(fact,"query_pattern")) return query->mode==QUERY_PATTERN;
+    if(!strcmp(fact,"query_reject")) return query->mode==QUERY_REJECT;
+    if(!strcmp(fact,"scalar")) return d->role==VALUE_SCALAR;
+    if(!strcmp(fact,"has_pattern")) return d->pattern.token.p!=NULL;
+    if(!strcmp(fact,"return_value")) return d->role==VALUE_RETURN;
+    if(!strcmp(fact,"public_cli")) return public_cli;
+    if(!strcmp(fact,"host_imported")) return host_imported;
+    if(!strcmp(fact,"in_loop")) return loop_depth!=0;
     if(!strcmp(fact,"query_expect")) return query->mode==QUERY_EXPECT;
     if(!strcmp(fact,"query_name")) return query->mode==QUERY_NAME;
     if(!strcmp(fact,"text_value")) return d->role==VALUE_TEXT;
@@ -86,6 +94,8 @@ static int query_diagnostic(DiagnosticQuery *query) {
 static int diagnostic_choice(DiagnosticSite d,enum DiagnosticMode mode) {
     return query_diagnostic(&(DiagnosticQuery){.site=d,.mode=mode});
 }
+static int pattern_failure(DiagnosticSite d) { return diagnostic_choice(d,QUERY_PATTERN); }
+static int rejection_kind(DiagnosticSite d) { return diagnostic_choice(d,QUERY_REJECT); }
 static int expected_value(void) { return diagnostic_choice(diagnostic,QUERY_EXPECT); }
 static int public_name_error(void) { return diagnostic_choice(diagnostic,QUERY_NAME); }
 static int flow_diagnostic(DiagnosticSite d) { return diagnostic_choice(d,QUERY_FLOW); }
@@ -100,6 +110,11 @@ static const char *value_message(DiagnosticSite d) {
     }
 }
 #else
+static int pattern_failure(DiagnosticSite d) { return d.role==VALUE_SCALAR && d.pattern.token.p; }
+static int rejection_kind(DiagnosticSite d) {
+    if(!public_cli || host_imported) return 0;
+    return d.role==VALUE_RETURN ? 2 : 1;
+}
 static int expected_value(void) {
     return diagnostic.role==VALUE_TEXT || diagnostic.role==VALUE_TEXT_RESULT ||
            diagnostic.role==VALUE_RECORD_RESULT || diagnostic.role==VALUE_UPPER;
@@ -129,7 +144,7 @@ static void statement_error(DiagnosticSite d,const char *message) {
 }
 static void value_failure_at(DiagnosticSite d,const char *reason) {
     /* 在 match 處理臂內，純量初值無法成立時由整個 match 回報存取證明。 */
-    if(d.role==VALUE_SCALAR && d.pattern.token.p) {
+    if(pattern_failure(d)) {
         d.origin=d.pattern;
         d.role=VALUE_EFFECT;
     }
@@ -139,11 +154,11 @@ static void value_failure_at(DiagnosticSite d,const char *reason) {
 }
 static void value_failure(const char *reason) { value_failure_at(diagnostic,reason); }
 static void reject_return_call(const char *reason) {
-    if(public_cli && !host_imported && diagnostic.role==VALUE_RETURN) value_failure(reason);
+    if(rejection_kind(diagnostic)==2) value_failure(reason);
     error(reason);
 }
 static void reject_local(const char *reason,const char *message) {
-    if(public_cli && !host_imported) statement_error(diagnostic,message);
+    if(rejection_kind(diagnostic)) statement_error(diagnostic,message);
     error(reason);
 }
 static void reject_duplicate_int(void) {

@@ -129,11 +129,8 @@ static int64_t token_shape_host(void *context,const char *op,const char *key) {
     if(strcmp(op,"diagnostic_fact")) abort();
     if(!strcmp(key,"delimiter_mode")) return 20;
     if(!strcmp(key,"shape_kind")) return q->kind;
-    if(!strcmp(key,"shape_name")) return first(*p);
-    if(!strcmp(key,"shape_digit")) return digit(*p);
     if(!strcmp(key,"shape_keyword")) return keyword((Span){p,(size_t)(end-p)});
-    if(!strcmp(key,"following_word")) return word(*end);
-    if(!strcmp(key,"following_digit")) return digit(*end);
+    if(!strcmp(key,"shape_after")) return (unsigned char)*end;
     if(!strcmp(key,"shape_first")) return (unsigned char)*p;
     if(!strcmp(key,"shape_second")) return (unsigned char)p[1];
     if(!strcmp(key,"shape_last")) return (unsigned char)end[-1];
