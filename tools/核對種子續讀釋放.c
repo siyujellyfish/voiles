@@ -7,6 +7,62 @@
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#ifdef VOILES_DIAGNOSTIC
+#include <errno.h>
+static int interrupts, failure;
+static pid_t test_wait(pid_t pid,int *status,int options) {
+    assert(pid==42 && options==0);
+    if(interrupts) { --interrupts; errno=EINTR; return -1; }
+    if(failure) { errno=failure; return -1; }
+    *status=7<<8;
+    return pid;
+}
+#define waitpid test_wait
+#include "platform_unit.h"
+#undef waitpid
+
+static void check_platform(void) {
+    ChildWait child={.pid=42};
+    interrupts=4098;
+    assert(!run_segments((SegmentRun){.step=wait_segment,.frame=&child}));
+    assert(!interrupts && WIFEXITED(child.status) && WEXITSTATUS(child.status)==7);
+    interrupts=2049;
+    failure=ECHILD;
+    assert(run_segments((SegmentRun){.step=wait_segment,.frame=&child})==ECHILD);
+    assert(!interrupts);
+
+    char block[8192],readback[8192];
+    BodyCopy copy={tmpfile(),tmpfile()};
+    assert(copy.input && copy.output);
+    for(int i=0;i<2050;i++) {
+        memset(block,i,sizeof block);
+        assert(fwrite(block,1,sizeof block,copy.input)==sizeof block);
+    }
+    assert(fputc(42,copy.input)==42);
+    rewind(copy.input);
+    assert(!run_segments((SegmentRun){.step=copy_segment,.frame=&copy}));
+    rewind(copy.output);
+    for(int i=0;i<2050;i++) {
+        memset(block,i,sizeof block);
+        assert(fread(readback,1,sizeof readback,copy.output)==sizeof readback);
+        assert(!memcmp(block,readback,sizeof block));
+    }
+    assert(fgetc(copy.output)==42 && fgetc(copy.output)==EOF && feof(copy.output));
+    fclose(copy.output);
+    rewind(copy.input);
+    copy.output=fmemopen(readback,16,"w");
+    assert(copy.output && !setvbuf(copy.output,NULL,_IONBF,0));
+    assert(run_segments((SegmentRun){.step=copy_segment,.frame=&copy})==COPY_WRITE_ERROR);
+    fclose(copy.input);
+    fclose(copy.output);
+    copy=(BodyCopy){fopen("/dev/null","w"),tmpfile()};
+    assert(copy.input && copy.output);
+    assert(run_segments((SegmentRun){.step=copy_segment,.frame=&copy})==COPY_READ_ERROR);
+    fclose(copy.input);
+    fclose(copy.output);
+}
+#endif
+
 static void observe_free(void *);
 #define free observe_free
 #define VOILES_SOURCE_DRIVER
@@ -158,6 +214,9 @@ static int64_t early_hit(SeedMachine *m) {
 }
 
 int main(void) {
+#ifdef VOILES_DIAGNOSTIC
+    check_platform();
+#endif
     for(size_t hit=2048;hit<=2050;hit++) {
         Probe s={.end=hit};
         SeedMachine m={.context=&s};
