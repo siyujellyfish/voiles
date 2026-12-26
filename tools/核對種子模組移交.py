@@ -82,7 +82,7 @@ def verify(seed, compiler, root):
     execute(OWNER + 'import other\nimport receiver\n' + BODY)
     compare(ENTRY.replace('receiver.take', 'take'), '不可直接呼叫')
     compare(ENTRY.replace('import receiver', 'import receiver\nimport other').replace('receiver.take', 'other.take'),
-            '需要模組整數函式')
+            'main.voil:6:1: 靜態錯誤: 需要已驗證的 int 返回值')
     compare(ENTRY.replace('from dep', 'from receiver'), '未知模組成員')
     compare(ENTRY.replace('move())', 'move()) + a.n'), 'main.voil:5:1: 靜態錯誤: 需要已驗證的 int 返回值')
     write('dep', BOX.replace('var n:', 'var _n:'))

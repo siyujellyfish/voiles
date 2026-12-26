@@ -115,15 +115,18 @@ static void integer_value(IntegerMode mode,Span n) {
     SeedMachine machine={.context=&frame,.host=integer_host};
     switch(voiles_integer_values_entry(&machine)) {
         case 0: return;
-        case -1: error("重複區域名稱"); break;
+        case -1:
+            statement_error(diagnostic,"靜態錯誤: 重複區域宣告");
+            error("重複區域名稱");
+            break;
         case -2: error("語法錯誤: 一般變數宣告必須標註型別"); break;
         case -3: cursor+=strspn(cursor," \t"); error("語法錯誤: const 宣告時必須立即初始化"); break;
         case -4: reject_condition_type(); reject_collection_return(); error("Optional 需要有效缺失比較縮限"); break;
         case -5: error("需要整數清單"); break;
         case -6: error("float 不可作為 int"); break;
         case -7: value_failure("未知或未初始化的區域名稱"); break;
-        case -8: error("私有模組成員"); break;
-        case -9: error("需要模組整數函式"); break;
+        case -8: value_failure("私有模組成員"); break;
+        case -9: value_failure("需要模組整數函式"); break;
         case -10: error("未知模組字串"); break;
         case -11: error("未知共享整數"); break;
         case -12: error("缺少 import host"); break;

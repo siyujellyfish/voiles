@@ -16,8 +16,8 @@ class PublicParity:
     # 合併請求 #1171 的實際呼叫數。避免誤刪迴圈或略過配對後仍以零差異通過。
     minimum = {"check": 632, "run": 368, "build": 358, "pack": 358, "產物": 592}
 
-    # 依 #1173 逐案重測，扣除區塊移交、借用權限與純量初值已對齊的案例。產物的診斷目前已經逐字相符。
-    diagnostic_limit = {"check": 108, "run": 8, "build": 8, "pack": 8, "產物": 0}
+    # 依 #1174 逐案重測，扣除控制轉移、宣告、純量賦值與模組呼叫已對齊的案例。產物的診斷目前已經逐字相符。
+    diagnostic_limit = {"check": 86, "run": 1, "build": 1, "pack": 1, "產物": 0}
 
     def __init__(self, reference, candidate, products):
         self.reference = reference

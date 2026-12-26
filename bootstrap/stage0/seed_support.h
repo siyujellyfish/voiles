@@ -380,7 +380,16 @@ static inline void finish_declaration(void) {
     error("語法錯誤: 語句之間必須換行");
 }
 static inline void expect(const char *s) {
+    const char *before=cursor;
     if(!take(s)) {
+        if(statement_ready(diagnostic)) {
+            if(!strcmp(s,"if") && (is(diagnostic.origin.token,"break") || is(diagnostic.origin.token,"continue")))
+                report_statement(diagnostic,value_messages[VALUE_EFFECT].plain);
+            if(!strcmp(s,"=") && is(diagnostic.origin.token,"const")) {
+                cursor=before+strspn(before," \t");
+                error("語法錯誤: const 宣告必須立即初始化");
+            }
+        }
         if(expected_value()) value_failure(s);
         error(s);
     }
@@ -1028,6 +1037,7 @@ static inline void begin_local(void) {
     if(mutable && !rust) append(&mutable_slots,pending_local);
     if(!local_allowed(DECLARE_INT,pending_local)) {
         if(single_source_io) { cursor=declaration; error("靜態錯誤: 同一作用域重複宣告變數"); }
+        statement_error(diagnostic,"靜態錯誤: 重複區域宣告");
         error("重複區域名稱");
     }
     space();
@@ -1137,9 +1147,9 @@ static inline void atom(void) {
         Span target=name();
         if(is_qualifier(target) && take(".")) {
             Span symbol=name();
-            if(symbol.p[0]=='_') error("私有模組成員");
+            if(symbol.p[0]=='_') value_failure("私有模組成員");
             if(!at("(") || exported_index(target,&functions,symbol)==SIZE_MAX || contains(&text_results,symbol))
-                error("需要模組整數函式");
+                value_failure("需要模組整數函式");
             checked_call(symbol,0,1,1);
         } else checked_call(target,0,1,0);
         (void)visit_borrows(0,AWAIT_BORROW);
@@ -1154,10 +1164,10 @@ static inline void atom(void) {
     }
     if(is_qualifier(n) && take(".")) {
         Span symbol=name();
-        if(symbol.p[0]=='_') error("私有模組成員");
+        if(symbol.p[0]=='_') value_failure("私有模組成員");
         if(at("(")) {
             size_t i=exported_index(n,&functions,symbol);
-            if(i==SIZE_MAX || contains(&text_results,symbol)) error("需要模組整數函式");
+            if(i==SIZE_MAX || contains(&text_results,symbol)) value_failure("需要模組整數函式");
             checked_call(symbol,0,0,1);
         } else if(contains(&shared_text,symbol)) {
             size_t id=exported_index(n,&shared_text,symbol);

@@ -222,7 +222,9 @@ static void native_assignment(void) {
         decimal_expression();
         fputs(";\n",out);
     } else {
-        expect("="); single_expression("assign");
+        expect("=");
+        diagnostic.role=VALUE_ASSIGN;
+        single_expression("assign");
         fputs("{\n",out);
         native_sum(0);
         fprintf(out,"local_%zu=operand_0; }\n",id);

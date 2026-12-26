@@ -88,7 +88,10 @@ static int64_t assign_host(void *context,const char *op,const char *key) {
         run_candidate((CandidateFrame){.assignment=1,.target=id,.mask=optional_mask(n),.use=OPTIONAL_ITEM});
     else if(!strcmp(key,"field")) record_write(id);
     else if(!strcmp(key,"decimal")) decimal_expression();
-    else if(!strcmp(key,"single")) single_expression("assign");
+    else if(!strcmp(key,"single")) {
+        diagnostic.role=VALUE_ASSIGN;
+        single_expression("assign");
+    }
     else if(!strcmp(key,"target")) f->n=name();
     else if(!strcmp(key,"commit")) mark_initialized(n);
     else abort();

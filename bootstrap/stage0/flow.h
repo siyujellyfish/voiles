@@ -28,13 +28,13 @@ static int flow_action(Span *proof,const char *key) {
         *proof=(Span){0};
         return checked_flow_exit(flow_if());
     }
-    if(!strcmp(key,"break")) { expect("break"); fputs("break;\n",out); return 1; }
+    if(!strcmp(key,"break")) { expect("break"); fputs("break;\n",out); return checked_flow_exit(1); }
     if(!strcmp(key,"continue")) {
         if(!loop_depth) abort();
         expect("continue");
         loop_continues[loop_depth-1]=1;
         fputs("continue;\n",out);
-        return 1;
+        return checked_flow_exit(1);
     }
     if(!strcmp(key,"simple")) { native_simple(); return 0; }
     if(!strcmp(key,"typed_return") && public_cli && !single_source_io && !host_imported) {

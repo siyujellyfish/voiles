@@ -3,7 +3,7 @@
 typedef enum {
     VALUE_OTHER, VALUE_RETURN, VALUE_TEXT, VALUE_SCALAR, VALUE_TEXT_RESULT,
     VALUE_RECORD_RESULT, VALUE_RECORD, VALUE_MEMBER, VALUE_REPLACE,
-    VALUE_LOWER, VALUE_UPPER, VALUE_EFFECT, VALUE_APPEND
+    VALUE_LOWER, VALUE_UPPER, VALUE_EFFECT, VALUE_APPEND, VALUE_ASSIGN
 } ValueRole;
 typedef struct {
     const char *path, *input;
@@ -29,6 +29,7 @@ static const struct { const char *plain,*flow; } value_messages[]={
     [VALUE_LOWER]={"靜態錯誤: 區間下界需要 int"},
     [VALUE_UPPER]={"靜態錯誤: 區間上界需要 int"},
     [VALUE_EFFECT]={"靜態錯誤: 此模組語句缺少共享存取證明"},
+    [VALUE_ASSIGN]={"靜態錯誤: 純量賦值型別不符", "靜態錯誤: 賦值型別不符"},
     [VALUE_APPEND]={"靜態錯誤: 容器操作的權限或參數型別不符"},
 };
 

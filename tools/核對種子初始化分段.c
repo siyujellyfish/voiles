@@ -2108,7 +2108,7 @@ static void check_message_selection(void) {
     int saved_program=program_diagnostics,saved_single=single_source_io;
     const char *input="original";
     size_t count=0;
-    for(int role=VALUE_OTHER;role<=VALUE_APPEND;role++) {
+    for(int role=VALUE_OTHER;role<=VALUE_ASSIGN;role++) {
         for(unsigned bits=0;bits<512;bits++) {
             DiagnosticSite site={.role=(ValueRole)role,.object_result=!!(bits&1),
                 .text_result=!!(bits&2),.typed_signature=!!(bits&4),
@@ -2120,7 +2120,7 @@ static void check_message_selection(void) {
             int ready=(bits&224)==160;
             int flow=!(bits&1) && (bits&30);
             int varied=role==VALUE_RETURN || role==VALUE_TEXT ||
-                       role==VALUE_SCALAR || role==VALUE_REPLACE;
+                       role==VALUE_SCALAR || role==VALUE_REPLACE || role==VALUE_ASSIGN;
             assert(flow_diagnostic(site)==flow && statement_ready(site)==ready);
             const char *expected=NULL;
             if(ready && site.field_error) expected=site.field_error;

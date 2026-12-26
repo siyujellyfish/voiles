@@ -392,7 +392,12 @@ static void collection_diagnostic(int result,int use,const char *receiver,const 
     switch(collection_error_site((CollectionError){result,use,declaration!=NULL})) {
         case 0: return;
         case 1: cursor=return_site; error("靜態錯誤: 回傳型別不符"); break;
-        case 2: cursor=receiver; error("靜態錯誤: 容器操作的權限或參數型別不符"); break;
+        case 2:
+            if(diagnostic.role==VALUE_RETURN && flow_diagnostic(diagnostic))
+                statement_error(diagnostic,value_messages[VALUE_RETURN].flow);
+            cursor=receiver;
+            error("靜態錯誤: 容器操作的權限或參數型別不符");
+            break;
         case 3: cursor=declaration; error("靜態錯誤: 容器需要具型別常值或有效的整筆移動來源"); break;
         default: abort();
     }
