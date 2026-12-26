@@ -333,19 +333,63 @@ fn precision_zeros()->int{
     return state
 }
 
-# 分隔符跨段時保留括號與區塊深度。3 表示繼續，-3 表示換段。
-fn separators()->int{
-    var status:int = host.diagnostic_fact("separator_step")
-    while(status == 3){status = host.diagnostic_fact("separator_step")}
-    return status
+# 只有前一個符號能結束語句，才檢查同一行的宣告或回傳。
+fn missing_separator()->int{
+    if(host.diagnostic_fact("newline") != 0 or host.diagnostic_fact("group") != 0){return 0}
+    const prev:int = host.diagnostic_fact("previous")
+    if(host.diagnostic_fact("depth") == 0){
+        if(prev != 125){return 0}
+        if(host.diagnostic_word("fn") != 0 or host.diagnostic_word("struct") != 0){return 2}
+        if(host.diagnostic_word("async") != 0 or host.diagnostic_word("share") != 0 or host.diagnostic_word("import") != 0){return 2}
+        return 0
+    }
+    if(prev != 34 and prev != 41 and prev != 93 and prev != 125 and host.diagnostic_fact("previous_word") == 0){return 0}
+    if(host.diagnostic_word("return") != 0 or host.diagnostic_word("var") != 0 or host.diagnostic_word("const") != 0){return 1}
+    return 0
 }
 
-# 字典鍵的來源位元組、探測槽位和擴容均使用固定上界的索引段。
-fn literal_keys()->int{
-    while(host.diagnostic_fact("key_more") != 0){
-        if(host.diagnostic_fact("key_step") != 0){return 1}
+# 宿主跨段保存原始前一符號與兩個深度。0 結束，-3 換段。
+fn separators()->int{
+    var status:int = 0
+    var symbol:int = host.diagnostic_fact("separator_next")
+    while(symbol > 0){
+        const reason:int = missing_separator()
+        if(reason != 0){return reason}
+        if(symbol == 123){status = status + host.diagnostic_fact("open_block")}
+        if(symbol == 125){
+            if(host.diagnostic_fact("depth") == 0){return 0}
+            status = status + host.diagnostic_fact("close_block")
+        }
+        if(symbol == 40 or symbol == 91){status = status + host.diagnostic_fact("open_group")}
+        if(symbol == 41 or symbol == 93){
+            if(host.diagnostic_fact("group") == 0){return 0}
+            status = status + host.diagnostic_fact("close_group")
+        }
+        symbol = host.diagnostic_fact("separator_next")
     }
-    return 0
+    return status + symbol
+}
+
+# 每段只選一次工作。探測遇空槽或相同鍵停止，碰撞才前進。
+fn literal_keys()->int{
+    var status:int = 0
+    if(host.diagnostic_fact("resizing") != 0){
+        while(host.diagnostic_fact("key_more") != 0){
+            status = status + host.diagnostic_fact("relocate_key")
+        }
+        return status
+    }
+    if(host.diagnostic_fact("hashing") != 0){
+        while(host.diagnostic_fact("key_more") != 0){
+            status = status + host.diagnostic_fact("hash_byte")
+        }
+        return status
+    }
+    while(host.diagnostic_fact("key_more") != 0){
+        if(host.diagnostic_fact("empty_slot") != 0 or host.diagnostic_fact("same_key") != 0){return 1}
+        status = status + host.diagnostic_fact("advance_slot")
+    }
+    return status
 }
 
 # 先採用欄位專屬診斷，再依語句用途選擇一般或控制流程訊息。

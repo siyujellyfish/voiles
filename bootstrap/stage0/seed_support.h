@@ -197,10 +197,11 @@ static inline int scan_seed_symbol(const char *unterminated) {
 
 typedef struct {
     size_t depth, group, budget;
-    int previous;
+    int previous, symbol, newline;
     const char *start;
 } SeparatorScan;
 
+#ifndef VOILES_DIAGNOSTIC
 static int separator_step(SeparatorScan *q) {
     int newline=scan_source_trivia();
     if(newline<0 || !*cursor) return 0;
@@ -219,15 +220,32 @@ static int separator_step(SeparatorScan *q) {
     q->previous=word(c) || c=='"' || c==')' || c==']' || c=='}' ? c : 0;
     return 3;
 }
-#ifdef VOILES_DIAGNOSTIC
+#else
 static int64_t separator_host(void *context,const char *op,const char *key) {
     SeparatorScan *q=context;
+    if(!strcmp(op,"diagnostic_word")) return is(((Span){q->start,(size_t)(cursor-q->start)}),key);
     if(strcmp(op,"diagnostic_fact")) abort();
     if(!strcmp(key,"delimiter_mode")) return 22;
-    if(strcmp(key,"separator_step")) abort();
-    if(!q->budget) return SCAN_MORE;
-    --q->budget;
-    return separator_step(q);
+    if(!strcmp(key,"separator_next")) {
+        if(!q->budget) return SCAN_MORE;
+        --q->budget;
+        q->newline=scan_source_trivia();
+        if(q->newline<0 || !*cursor) return 0;
+        q->start=cursor;
+        q->previous=q->symbol;
+        return q->symbol=scan_seed_symbol(NULL);
+    }
+    if(!strcmp(key,"newline")) return q->newline;
+    if(!strcmp(key,"depth")) return q->depth;
+    if(!strcmp(key,"group")) return q->group;
+    if(!strcmp(key,"previous")) return q->previous;
+    if(!strcmp(key,"previous_word")) return word(q->previous);
+    if(!strcmp(key,"open_block")) ++q->depth;
+    else if(!strcmp(key,"close_block") && q->depth) --q->depth;
+    else if(!strcmp(key,"open_group")) ++q->group;
+    else if(!strcmp(key,"close_group") && q->group) --q->group;
+    else abort();
+    return 0;
 }
 #endif
 

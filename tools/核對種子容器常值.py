@@ -125,3 +125,31 @@ with TemporaryDirectory() as directory:
     prefix = ''.join(f'var n{i}:int={i}\n' for i in range(410))
     verify(prefix + 'var label:str="} return var"\nvar x:str=42 return 0',
            public=True, valid=False, reason=':413:14: 語法錯誤: 語句之間必須換行')
+
+    # 先填滿連續 2049 槽。8192 從第 0 槽開始，跨段後才找到空槽或同鍵。
+    cluster = ''.join(f'{i}:1,' for i in range(2049))
+    verify('var d:dict{int,int}={' + cluster + '8192:42}\nreturn 0', public=True)
+    verify('var d:dict{int,int}={' + cluster + '8192:42,8192:1}\nreturn 0',
+           public=True, valid=False, reason='靜態錯誤: 字典常值的鍵重複')
+    # 長字串經多次擴容後仍可查到，尾端相異的鍵須能共存。
+    middle = ''.join(f'"k{i}":1,' for i in range(130))
+    text = 'var d:dict{str,int}={"' + long_key + '":1,' + middle + '"' + long_key + 'x":2'
+    verify(text + '}\nreturn 0', public=True)
+    verify(text + ',"' + long_key + '":3}\nreturn 0', public=True, valid=False,
+           reason='靜態錯誤: 字典常值的鍵重複')
+
+    # 函式開頭 8 個符號，錯誤宣告 6 個。將下一個關鍵字對準段尾兩側。
+    early = 'var x:str=42\n'
+    original = ':2:1: 靜態錯誤: 字串需要獨立初值'
+    for position in (2047, 2048, 2049, 4097):
+        pad = '0 ' * (position - 15)
+        verify(early + pad + 'return 0', public=True, valid=False,
+               reason=f':3:{len(pad)+1}: 語法錯誤: 語句之間必須換行')
+        verify(early + '(' + pad + 'return 0)', public=True, valid=False, reason=original)
+        verify(early + pad[:-2] + '} fn more()->int{', public=True, valid=False,
+               reason=f':3:{len(pad)+1}: 語法錯誤: 頂層宣告之間必須換行')
+    for tail in ('0 # } return\r\nreturn 0', '0 # var\rreturn 0', '0 returnValue',
+                 '[0 var x]', '"} return var"', '0 + return 0'):
+        verify(early + tail, public=True, valid=False, reason=original)
+    for tail in ('"return" const z:int=0', '(0) var z:int=0', '[0] return 0'):
+        verify(early + tail, public=True, valid=False, reason='語法錯誤: 語句之間必須換行')
