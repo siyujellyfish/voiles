@@ -100,6 +100,41 @@ static void store_signature(SeedSignature sig) {
     signatures[signature_count++]=sig;
 }
 
+/* 匯入模組與本檔同名的函式仍由正式宣告檢查拒絕。
+   預掃描不以匯入簽章覆蓋本檔，也不搶先回報後面的宣告。 */
+static int imported_signature(Span n) {
+    return public_cli && active_module && first_name_prefix(&functions,n,imported_count)!=SIZE_MAX;
+}
+static void reject_hidden_call(Span target) {
+    const char *saved=cursor;
+    if(imported_signature(target) && contains(&source_function_names,target) &&
+       uninitialized.count && take("(")) {
+        Span arg=peek_word();
+        if(arg.n) {
+            cursor=arg.p+arg.n;
+            if(at(")") || at(",")) require_initialized(arg);
+        }
+    }
+    cursor=saved;
+    error("不可直接呼叫未匯入的模組函式");
+}
+
+static void reject_duplicate_function(Span n) {
+    if(public_cli && !single_source_io && !host_imported &&
+       first_name_index(&functions,n)>=imported_count && contains(&functions,n)) {
+        /* 已讀取第二個名稱，參考前端在同檔重複宣告的函式本體之後回報。 */
+        const char *saved=cursor;
+        while(!at("{") && !at("}") && !at("fn") && scan_seed_symbol(NULL)) {}
+        if(at("{")) {
+            skip_block();
+            cursor+=strspn(cursor," \t");
+            error("語法錯誤: 不得重複宣告函式名稱");
+        }
+        cursor=saved;
+    }
+    error("重複函式");
+}
+
 static void duplicate_parameter(Span parameter) {
     if(public_cli && !single_source_io && !host_imported) {
         cursor=parameter.p+parameter.n;
@@ -165,7 +200,10 @@ static int64_t header_scan_host(void *context,const char *op,const char *key) {
         cursor=f->saved;
         return 0;
     }
-    if(!strcmp(key,"known")) return signature_of(sig->function)!=NULL;
+    if(!strcmp(key,"known")) {
+        if(!signature_of(sig->function)) return 0;
+        return imported_signature(sig->function) ? 2 : 1;
+    }
     if(!strcmp(key,"text")) return is(f->type,"str");
     if(!strcmp(key,"remember_text")) { append(&text_results,sig->function); return 0; }
     if(!strcmp(key,"commit")) {
@@ -250,7 +288,10 @@ static int scan_scalar_header(void) {
     if(collection_type_kind(sig.result)>=RECORD_LIST_BASE && sig.types.count>1 &&
        is(sig.types.items[0],"list[int]")) goto skip;
     if(!at("{")) goto skip;
-    if(signature_of(sig.function)) error("重複函式");
+    if(signature_of(sig.function)) {
+        if(imported_signature(sig.function)) goto skip;
+        error("重複函式");
+    }
     store_signature(sig);
     if(is(sig.result,"str")) append(&text_results,sig.function);
     return 1;

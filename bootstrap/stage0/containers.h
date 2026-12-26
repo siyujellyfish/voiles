@@ -756,6 +756,63 @@ static void collection_key(int kind) {
     parse_item(&f);
 }
 
+/* 只有常值建構需要偵測重複鍵。每份字典各自保存來源，跨段後沿用同一張表。
+   名稱和計算式不是常值，留給原有的求值器。 */
+typedef struct { Span spelling; uint64_t number; } LiteralKey;
+typedef struct { LiteralKey *slots; size_t count, capacity; } LiteralKeys;
+
+static size_t literal_key_slot(LiteralKey *slots,size_t capacity,LiteralKey key) {
+    uint64_t hash=key.number;
+    if(*key.spelling.p=='"') {
+        for(size_t i=0;i<key.spelling.n;i++)
+            hash=(hash^(unsigned char)key.spelling.p[i])*UINT64_C(1099511628211);
+    }
+    size_t i=(size_t)(hash^(hash>>32))&(capacity-1);
+    while(slots[i].spelling.p) {
+        if(*key.spelling.p=='"' ? same(slots[i].spelling,key.spelling) : slots[i].number==key.number) break;
+        i=(i+1)&(capacity-1);
+    }
+    return i;
+}
+
+static void remember_literal_key(LiteralKeys *keys,int kind) {
+    if(!public_literal() || !dict_kind(kind)) return;
+    space();
+    const char *start=cursor;
+    LiteralKey key={0};
+    if(text_key_kind(kind)) {
+        if(*cursor!='"') return;
+        (void)scan_seed_symbol(NULL);
+    } else if(bool_key_kind(kind)) {
+        if(take("true")) key.number=1;
+        else if(!take("false")) return;
+    } else {
+        if(!digit(*cursor)) return;
+        key.number=unsigned_literal();
+    }
+    key.spelling=(Span){start,(size_t)(cursor-start)};
+    int literal=at(":");
+    cursor=start;
+    if(!literal) return;
+    if(keys->count>=keys->capacity/2) {
+        if(keys->capacity>SIZE_MAX/2/sizeof(LiteralKey)) error("字典常值過大");
+        size_t capacity=keys->capacity ? keys->capacity*2 : 16;
+        LiteralKey *slots=calloc(capacity,sizeof *slots);
+        if(!slots) error("記憶體不足");
+        for(size_t i=0;i<keys->capacity;i++) {
+            LiteralKey old=keys->slots[i];
+            if(old.spelling.p) slots[literal_key_slot(slots,capacity,old)]=old;
+        }
+        free(keys->slots);
+        keys->slots=slots;
+        keys->capacity=capacity;
+    }
+    size_t index=literal_key_slot(keys->slots,keys->capacity,key);
+    if(keys->slots[index].spelling.p) error("靜態錯誤: 字典常值的鍵重複");
+    keys->slots[index]=key;
+    ++keys->count;
+}
+
 static void collection_insert(size_t id,int kind,int literal) {
     fputs("{\n",out);
     /* 空常值已由外層消耗。此處遇到結尾必是逗號之後，包含跨段續讀。 */
@@ -797,6 +854,7 @@ typedef struct {
     int kind, key, nested, optional, boolean, resume, mutable, in_literal;
     size_t id;
     Span binding;
+    LiteralKeys keys;
     const char *declaration, *type_start;
 } CollectionSyntax;
 
@@ -860,7 +918,12 @@ static int64_t collection_syntax_host(void *context,const char *op,const char *k
     if(!strcmp(key,"bool_key")) return bool_key_kind(k);
     if(!strcmp(key,"bool_value")) return bool_value_kind(k);
     if(!strcmp(key,"mask")) return element_mask(k);
-    if(!strcmp(key,"item")) { f->in_literal=1; collection_insert(f->id,k,1); return 0; }
+    if(!strcmp(key,"item")) {
+        f->in_literal=1;
+        remember_literal_key(&f->keys,k);
+        collection_insert(f->id,k,1);
+        return 0;
+    }
     if(!strcmp(key,"insert")) { collection_insert(f->id,k,0); return 0; }
     if(!strcmp(key,"append_record")) {
         diagnostic.role=VALUE_APPEND;
@@ -887,6 +950,7 @@ static void collection_binding(void) {
 #ifdef VOILES_COLLECTION_SYNTAX
     CollectionSyntax init={.phase=COLLECTION_INIT,.id=locals.count,.declaration=cursor};
     int result=parse_collection_syntax(&init);
+    free(init.keys.slots);
     if(result==-1) error("Optional 容器型別尚未移植");
     if(result==-2) error("未支援 Optional 容器候選集合");
     if(result==-3) error("巢狀容器型別尚未移植");
@@ -958,9 +1022,12 @@ static void collection_binding(void) {
         }
         fprintf(out,"node(%s,0,SEED_SITE);\n",dict?"DICT":"LIST");
         if(!take(dict?"}":"]")) {
+            LiteralKeys keys={0};
             do {
+                remember_literal_key(&keys,kind);
                 collection_insert(id,kind,1);
             } while(take(","));
+            free(keys.slots);
             literal_separator(dict?"}":"]");
         }
     } else {

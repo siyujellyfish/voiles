@@ -57,8 +57,11 @@ static SitePosition emitted_position(const char *site) {
     return result;
 }
 
+static const char *separator_error(const char *input,const char **site,const char *reason);
 static inline void report_at(const char *path,const char *input,const char *site,const char *reason) {
     size_t line,column;
+    if(public_cli && !single_source_io && !host_imported && !rust && input && input==source)
+        reason=separator_error(input,&site,reason);
     voiles_position(input,site,&line,&column);
     fprintf(stderr,"%s:%zu:%zu: %s\n",path,line,column,reason);
 }
@@ -190,6 +193,47 @@ static inline int scan_seed_symbol(const char *unterminated) {
         }
     }
     return c;
+}
+
+/* 參考前端先讀完整份語法才檢查型別。種子交錯解析和產碼，所以只有在
+   已經拒絕時才查找未能走到的語句邊界。不取代常值或其他明確的語法錯誤。 */
+static const char *separator_error(const char *input,const char **site,const char *reason) {
+    if(!strncmp(reason,"語法錯誤:",strlen("語法錯誤:")) ||
+       strstr(reason,"容器常值") || strstr(reason,"字典常值")) return reason;
+    const char *saved=cursor;
+    SeedToken *rows=tokens;
+    tokens=NULL;
+    cursor=input;
+    size_t depth=0, group=0;
+    int previous=0;
+    for(;;) {
+        int newline=scan_source_trivia();
+        if(newline<0 || !*cursor) break;
+        const char *start=cursor;
+        int c=scan_seed_symbol(NULL);
+        Span current={start,(size_t)(cursor-start)};
+        if(!newline && !group && previous) {
+            if(depth && (is(current,"return") || is(current,"var") || is(current,"const"))) {
+                *site=start;
+                reason="語法錯誤: 語句之間必須換行";
+                break;
+            }
+            if(!depth && previous=='}' && (is(current,"fn") || is(current,"struct") ||
+                    is(current,"async") || is(current,"share") || is(current,"import"))) {
+                *site=start;
+                reason="語法錯誤: 頂層宣告之間必須換行";
+                break;
+            }
+        }
+        if(c=='{') ++depth;
+        if(c=='}') { if(!depth) break; --depth; }
+        if(c=='(' || c=='[') ++group;
+        if(c==')' || c==']') { if(!group) break; --group; }
+        previous=word(c) || c=='"' || c==')' || c==']' || c=='}' ? c : 0;
+    }
+    cursor=saved;
+    tokens=rows;
+    return reason;
 }
 
 /* 診斷游標修整可只接受水平空白，或包括 CR/LF；不跨呼叫者下界。 */
@@ -396,6 +440,8 @@ static inline void expect(const char *s) {
 }
 static inline Span name(void) {
     space();
+    if(public_cli && !single_source_io && condition_site && *cursor=='=')
+        error("語法錯誤: 此階段不接受的運算式或來源形式");
     if(tokens) {
         const SeedToken *t=current_token();
         if(t->kind==1) { cursor=source+t->end; value_failure("關鍵字不能作為名稱"); }
@@ -1061,18 +1107,24 @@ static Names async_functions;
 /* 簽章表依語法順序登記，呼叫圖則在引數解析完才登記。
    巢狀呼叫或同一匯入別名的不同使用點不能拿函式名稱回推位置。 */
 typedef struct { SourceSpan origin; const char *message; } ReturnSite;
-static ReturnSite *scalar_sites, *unary_sites, *nullary_sites;
+static ReturnSite *scalar_sites, *unary_sites, *nullary_sites, *bool_sites;
 
 static void register_call(Names *table,Span target) {
     size_t old=table->capacity;
     append(table,target);
-    if(!public_cli || single_source_io || table==&seed_bool_calls) return;
-    ReturnSite **rows=table==&calls ? &scalar_sites : table==&unary_calls ? &unary_sites : &nullary_sites;
+    if(!public_cli || single_source_io) return;
+    ReturnSite **rows=table==&seed_bool_calls ? &bool_sites : table==&calls ? &scalar_sites : table==&unary_calls ? &unary_sites : &nullary_sites;
     if(old!=table->capacity) {
         if(table->capacity>SIZE_MAX/sizeof(ReturnSite)) error("呼叫表過大");
         ReturnSite *next=realloc(*rows,table->capacity*sizeof *next);
         if(!next) error("記憶體不足");
         *rows=next;
+    }
+    if(table==&seed_bool_calls) {
+        (*rows)[table->count-1]=(ReturnSite){diagnostic.origin,
+            !host_imported && condition_site && diagnostic.origin.token.p==condition_site ?
+            "靜態錯誤: 分支需要 bool 條件" : NULL};
+        return;
     }
     (*rows)[table->count-1]=(ReturnSite){diagnostic.origin,
         !host_imported && (diagnostic.role==VALUE_RETURN || diagnostic.role==VALUE_TEXT)
@@ -1088,7 +1140,7 @@ static inline void checked_call(Span target,int boolean,int awaited,int qualifie
         size_t slot=first_name_index(&imported_aliases,target);
         if(slot!=SIZE_MAX) target=imported_function(slot);
         else if(first_name_prefix(&functions,target,imported_count)!=SIZE_MAX)
-            error("不可直接呼叫未匯入的模組函式");
+            reject_hidden_call(target);
     }
     int reads_text=0;
     register_call(boolean ? &seed_bool_calls : &calls,target);
@@ -1409,6 +1461,13 @@ static inline void single_decl_type(void) {
 #endif
     cursor=saved;
 }
+static void reject_main_result(const char *site,const char *reason) {
+    if(public_cli && !single_source_io && !host_imported) {
+        cursor=site;
+        error("靜態錯誤: 跨檔直線執行需要已驗證的 int 函式簽章");
+    }
+    error(reason);
+}
 #ifdef VOILES_FUNCTION_HEADERS
 #include "function_entry.h"
 #endif
@@ -1437,7 +1496,7 @@ static inline void begin_function(void) {
         check_await(WAIT_ENTRY,n);
         append(&async_functions,n);
     }
-    if (import_name_taken(n) || record_type(n) || contains(&functions,n)) error("重複函式");
+    if (import_name_taken(n) || record_type(n) || contains(&functions,n)) reject_duplicate_function(n);
     append(&functions,n);
     locals.count=0;
     if(!rust && !host_imported) {
@@ -1488,12 +1547,12 @@ static inline void begin_function(void) {
         if(asynchronous) check_await(WAIT_RESULT,(Span){"bool",4});
         if(is(n,"main")) {
             if(single_source_io) { cursor=function_site; error("靜態錯誤: 首版入口 fn main() 必須標註 -> int"); }
-            error("main 必須返回 int");
+            reject_main_result(function_site,"main 必須返回 int");
         }
         append(&seed_bool_functions,n);
     } else if(!rust && take("str")) {
         if(asynchronous) check_await(WAIT_TEXT,(Span){"str",3});
-        if(is(n,"main")) error("需要整數入口");
+        if(is(n,"main")) reject_main_result(function_site,"需要整數入口");
         text_result=uses_text=1;
         append(&text_results,n);
     } else if(!rust && record_type(peek_word())) {
@@ -1740,6 +1799,13 @@ static inline void begin_if(void) {
 #endif
 static inline void boolean_expression(void);
 static unsigned condition_depth;
+static void missing_comparison(void) {
+    if(public_cli && !single_source_io && condition_site && at("!")) {
+        space();
+        error("語法錯誤: if 條件需要右括號");
+    }
+    value_failure("需要比較運算子");
+}
 #ifdef VOILES_BOOLEAN_LOGIC
 #include "boolean_logic.h"
 #else
@@ -1798,7 +1864,7 @@ static inline const char *read_comparison(void) {
             return operators[i];
         }
     }
-    value_failure("需要比較運算子");
+    missing_comparison();
     return NULL;
 }
 static inline size_t open_negations(void) {

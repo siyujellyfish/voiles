@@ -103,6 +103,17 @@ def verify(seed, compiler, root):
     write('other', 'fn Box()->int{return 3}')
     compare(OWNER + 'import other\nfn main()->int{return B()}', '匯入名稱不是函式')
     compare(OWNER + 'struct B{var n:int}\nfn main()->int{return 0}', 'main.voil:1:1: 靜態錯誤: 匯入名稱已宣告', detail='重複結構')
+    # 同名預掃描不應讓未匯入的函式變成可直接呼叫，也不能漏掉重複宣告。
+    write('other', 'fn identity(n:int)->int{return n}')
+    local = '\nfn identity(value:int)->int{return value}'
+    prefix = 'import other\nfn main()->int{'
+    compare(prefix + 'var n:int\nn=identity(n)\nreturn n}' + local,
+            'main.voil:2:16: 靜態錯誤: 此執行路徑需要初值', detail='重複函式')
+    compare(prefix + 'return identity(42)}' + local, '不可直接呼叫未匯入的模組函式')
+    compare(prefix + 'return 42}' + local, '重複函式')
+    compare(prefix + 'return identity(42)}', '不可直接呼叫未匯入的模組函式')
+    compare(prefix + 'return other.identity(42)}')
+
     write('receiver', 'fn wrong()->int{return later()}')
     write('other', 'fn later()->int{return 42}')
     compare('import receiver\nimport other\nfn main()->int{return 0}', '模組內有未知呼叫')

@@ -16,8 +16,8 @@ class PublicParity:
     # 合併請求 #1171 的實際呼叫數。避免誤刪迴圈或略過配對後仍以零差異通過。
     minimum = {"check": 632, "run": 368, "build": 358, "pack": 358, "產物": 592}
 
-    # 依 #1175 重測，扣除容器常值、控制語法、匯入及參數與字串初值已對齊的案例。產物的診斷目前已經逐字相符。
-    diagnostic_limit = {"check": 24, "run": 1, "build": 1, "pack": 1, "產物": 0}
+    # 命令和交付產物的診斷均逐字核對，包括失敗時的來源位置。
+    diagnostic_minimum = {"check": 322, "run": 73, "build": 62, "pack": 62, "產物": 18}
 
     def __init__(self, reference, candidate, products):
         self.reference = reference
@@ -43,9 +43,7 @@ class PublicParity:
                     "reference": expected[2].replace(prefix, ""),
                     "native": actual[2].replace(prefix, ""),
                 }, ensure_ascii=False))
-        # 成功時兩串流都須一致。錯誤文字及位置另有 CLI 逐字回歸。
-        if (expected[:2] != actual[:2] or bool(expected[2]) != bool(actual[2])
-                or (expected[0] == 0 and expected[2] != actual[2])):
+        if expected != actual:
             self.errors.append((mode, context, expected, actual))
 
     def __call__(self, cli, *args):
@@ -81,5 +79,5 @@ class PublicParity:
         for mode, minimum in self.minimum.items():
             if self.counts[mode] < minimum:
                 raise AssertionError((mode, "對照次數少於既有基準", self.counts[mode], minimum))
-            if self.different[mode] > self.diagnostic_limit[mode]:
-                raise AssertionError((mode, "診斷差異超出基準", self.different[mode], self.diagnostic_limit[mode]))
+            if self.diagnostics[mode] < self.diagnostic_minimum[mode]:
+                raise AssertionError((mode, "診斷次數少於既有基準", self.diagnostics[mode], self.diagnostic_minimum[mode]))
