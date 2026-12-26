@@ -129,7 +129,7 @@ static int64_t dispatch(void *context,const char *op,const char *arg) {
         if(!strcmp(op,"function")) {
             if(contains(&functions,n)) error("重複函式");
             append(&functions,n);
-        } else append(&calls,n);
+        } else register_call(&calls,n);
         fputs("v_",out); write_span(n);
     } else if(!strcmp(op,"method")) {
         if(!host_imported) error("缺少 import host");

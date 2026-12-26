@@ -1,4 +1,5 @@
 """比較初代 C 驗證與重建後的 Voiles 驗證，含多個錯誤的優先順序。"""
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -61,6 +62,21 @@ with tempfile.TemporaryDirectory() as directory:
             expected = (1, '', f'{path}:2:{diagnostic}\n') if diagnostic else (0, '42\n' if mode == 'run' else '', '')
             if (result.returncode, result.stdout, result.stderr) != expected:
                 raise AssertionError((args, expected, result))
+
+    # 同名目標、跨越擴容邊界、前向呼叫與巢狀實參必須指回正確的 return。
+    public = dict(os.environ, VOILES_PUBLIC_CLI='1')
+    for count in (0, 31, 32, 33, 65):
+        before = ''.join(f'var n{i}:int = convert("42")\n' for i in range(count))
+        for expr in ('convert(1)', 'convert()', 'convert(make(1))', 'flag()'):
+            source = ('fn main()->int{\n' + before + '  return ' + expr + '\n}\n'
+                      'fn convert(s:str)->int{return s.to_int()}\n'
+                      'fn make()->str{return "42"}\nfn flag()->bool{return true}\n')
+            path.write_text(source, encoding='utf-8')
+            expected = (1, '', f'{path}:{count+2}:3: 靜態錯誤: 需要已驗證的 int 返回值\n')
+            for compiler in compilers:
+                result = subprocess.run([compiler, 'emit-c', path], env=public, capture_output=True,
+                                        encoding='utf-8', timeout=15)
+                assert (result.returncode, result.stdout, result.stderr) == expected, (expr, expected, result)
 
     def verify_signature(lines, accepted, *, compact=False):
         path.write_text('\n'.join(lines) + '\n', encoding='utf-8')

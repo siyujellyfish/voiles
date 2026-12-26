@@ -5,6 +5,12 @@ static int same_argument_type(Span a,Span b) {
     return !active_module || record_type(a)==record_type(b);
 }
 
+static int signature_failure(int code,const ReturnSite *rows,size_t index) {
+    if(rows && rows[index].message)
+        report_statement((DiagnosticSite){.origin=rows[index].origin},rows[index].message);
+    return code;
+}
+
 /* 各表按解析順序遍歷，完整走完一張表時自動重置。 */
 #ifdef VOILES_SIGNATURES
 #include "event_unit.h"
@@ -97,6 +103,11 @@ static int verify_signatures(void) {
     }
 #endif
     if(result < -1 || result>9) abort();
+    if(result>1 && result!=7) {
+        if(!state.cursor) abort();
+        const ReturnSite *rows=state.phase==2 ? unary_sites : state.phase==4 ? nullary_sites : scalar_sites;
+        return signature_failure((int)result,rows,state.cursor-1);
+    }
     return (int)result;
 }
 #else
@@ -104,24 +115,24 @@ static int verify_signatures(void) {
     for(size_t i=0;i<seed_bool_calls.count;i++)
         if(!contains(&seed_bool_functions,seed_bool_calls.items[i])) return 1;
     for(size_t i=0;i<calls.count;i++)
-        if(contains(&seed_bool_functions,calls.items[i])) return 2;
+        if(contains(&seed_bool_functions,calls.items[i])) return signature_failure(2,scalar_sites,i);
     for(size_t i=0;i<unary_calls.count;i++) {
         size_t j=0;
         while(j<unary_functions.count && !same(unary_functions.items[j],unary_calls.items[i])) ++j;
-        if(j==unary_functions.count) return 3;
+        if(j==unary_functions.count) return signature_failure(3,unary_sites,i);
         if(!rust && named_arguments.items[i].n && !same(named_arguments.items[i],parameters.items[j]))
-            return 4;
+            return signature_failure(4,unary_sites,i);
         Span expected=parameter_types.items[j], actual=argument_types.items[i];
-        if(!same_argument_type(expected,actual)) return 5;
+        if(!same_argument_type(expected,actual)) return signature_failure(5,unary_sites,i);
     }
-    for(size_t i=0;i<calls.count;i++) if(contains(&decimal_functions,calls.items[i])) return 6;
+    for(size_t i=0;i<calls.count;i++) if(contains(&decimal_functions,calls.items[i])) return signature_failure(6,scalar_sites,i);
     for(size_t i=0;i<nullary_calls.count;i++)
-        if(contains(&unary_functions,nullary_calls.items[i]) || signature_of(nullary_calls.items[i])) return 3;
+        if(contains(&unary_functions,nullary_calls.items[i]) || signature_of(nullary_calls.items[i])) return signature_failure(3,nullary_sites,i);
     int module=list_functions.count && !contains(&functions,(Span){"main",4});
     if(!module && !contains(&functions,(Span){"main",4})) return 7;
-    for(size_t i=0;i<list_functions.count;i++) if(contains(&calls,list_functions.items[i])) return 8;
+    for(size_t i=0;i<list_functions.count;i++) if(contains(&calls,list_functions.items[i])) return signature_failure(8,scalar_sites,i);
     for(size_t i=0;i<calls.count;i++)
-        if(!contains(&functions,calls.items[i])) return 9;
+        if(!contains(&functions,calls.items[i])) return signature_failure(9,scalar_sites,i);
     return -module;
 }
 #endif
@@ -145,6 +156,8 @@ static int verify_program_calls(void) {
     };
     verify_calls();
     int result=verify_signatures();
+    free(scalar_sites); free(unary_sites); free(nullary_sites);
+    scalar_sites=unary_sites=nullary_sites=NULL;
 #ifdef VOILES_SINGLE_EXPR
     free(single_calls);
     single_calls=NULL;

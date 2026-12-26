@@ -695,7 +695,7 @@ static int resolve_argument(ArgumentOrder *order,size_t *slot) {
 
 static size_t argument_slot(ArgumentOrder *order,size_t position) {
     int failure=resolve_argument(order,&position);
-    if(failure==1) error("未知具名引數");
+    if(failure==1) reject_return_call("未知具名引數");
     if(failure==2) error("具名引數之後需要參數名稱");
     if(failure==3) error("重複具名引數");
     if(failure || position>=order->signature->names.count) abort();
@@ -811,6 +811,13 @@ static int call_step(CallArguments *f,const char *key) {
     return 0;
 }
 
+static void check_next_argument(void) {
+    if(public_cli && !single_source_io && !host_imported && at(",")) {
+        space();
+        error("語法錯誤: 需要合法的名稱或型別名稱");
+    }
+}
+
 #ifdef VOILES_CALL_ARGUMENTS
 #include "indexed_unit.h"
 extern int64_t voiles_call_arguments_entry(SeedMachine *);
@@ -826,7 +833,11 @@ static int64_t call_arguments_host(void *context,const char *op,const char *key)
         else abort();
         return 0;
     }
-    if(!strcmp(op,"expect")) { expect(key); return 0; }
+    if(!strcmp(op,"expect")) {
+        expect(key);
+        if(!strcmp(key,",")) check_next_argument();
+        return 0;
+    }
     if(!strcmp(op,"at")) return at(key);
     if(!strcmp(op,"call_step")) return call_step(f,key);
     if(strcmp(op,"call_kind")) abort();
@@ -867,13 +878,13 @@ static int multi_call(SeedSignature *sig) {
 #else
     fputs("({\n",out);
     while(call_step(&frame,"next")) {
-        if(frame.index>1) expect(",");
+        if(frame.index>1) { expect(","); check_next_argument(); }
         call_step(&frame,"resolve");
         Span type=sig->types.items[frame.slot];
         call_step(&frame,optional_signature_mask(type)?"optional":collection_type_kind(type)?"collection":
                   is(type,"float")?"float":is(type,"str")?"text":is(type,"bool")?"bool":"integer");
     }
-    if(sig->scalar || public_cli) (void)take(",");
+    if((sig->scalar || public_cli) && take(",")) check_next_argument();
     expect(")");
     call_step(&frame,"invoke");
     while(call_step(&frame,"next")) {

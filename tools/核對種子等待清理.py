@@ -157,7 +157,8 @@ def verify(first, rebuilt, root):
             detail='等待需要 async 函式')
     for call, reason in [('_hidden()', '私有模組成員'),
                          ('missing()', '需要模組整數函式'), ('job', '需要模組整數函式')]:
-        compare('import leaf\nfn main()->int{return await leaf.' + call + '}', reason)
+        compare('import leaf\nfn main()->int{return await leaf.' + call + '}',
+                'main.voil:2:16: 靜態錯誤: 需要已驗證的 int 返回值', detail=reason)
 
 
 if __name__ == '__main__':

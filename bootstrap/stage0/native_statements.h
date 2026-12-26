@@ -210,6 +210,7 @@ static void native_assignment(void) {
                 statement_error(diagnostic,"靜態錯誤: 缺少可寫區域純量");
                 error("不可重綁字串借用");
             }
+            diagnostic.role=VALUE_TEXT_ASSIGN;
             invalidate_borrows(id);
             fputs("{ AUTO_TEXT rhs=",out);
             text_expression();
@@ -222,7 +223,7 @@ static void native_assignment(void) {
         decimal_expression();
         fputs(";\n",out);
     } else {
-        expect("="); single_expression("assign");
+        expect("="); diagnostic.role=VALUE_ASSIGN; single_expression("assign");
         fputs("{\n",out);
         native_sum(0);
         fprintf(out,"local_%zu=operand_0; }\n",id);
