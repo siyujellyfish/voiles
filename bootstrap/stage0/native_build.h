@@ -6,6 +6,9 @@
 extern char **environ;
 #include <sys/wait.h>
 #include <unistd.h>
+#ifdef VOILES_DIAGNOSTIC
+#include "platform_unit.h"
+#endif
 
 static char *join_path(const char *base,const char *tail) {
     size_t a=strlen(base), b=strlen(tail);
@@ -42,8 +45,15 @@ static int invoke(char *const args[],int output,int linking) {
         execvp(args[0],args);
         perror(args[0]); _exit(1);
     }
+#ifdef VOILES_DIAGNOSTIC
+    ChildWait child={.pid=pid};
+    int cause=(int)run_segments((SegmentRun){.frame=&child,.step=wait_segment});
+    if(cause) { errno=cause; perror("waitpid"); return 1; }
+    int status=child.status;
+#else
     int status;
     while(waitpid(pid,&status,0)==-1) if(errno!=EINTR) {perror("waitpid");return 1;}
+#endif
     if(WIFEXITED(status) && WEXITSTATUS(status)==0) return 0;
     if(linking) {
         if(WIFSIGNALED(status)) fprintf(stderr,"原生建置失敗（signal: %d）\n",WTERMSIG(status));

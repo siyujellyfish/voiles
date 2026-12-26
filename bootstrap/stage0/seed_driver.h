@@ -342,11 +342,21 @@ static void finish_output(void) {
     if(ferror(out)) error("無法讀取種子產物");
 }
 
+#ifdef VOILES_DIAGNOSTIC
+#include "platform_unit.h"
+static void copy_body(void) {
+    BodyCopy copy={out,stdout};
+    int64_t result=run_segments((SegmentRun){.frame=&copy,.step=copy_segment});
+    if(result==COPY_WRITE_ERROR) error("無法寫入輸出");
+    if(result==COPY_READ_ERROR) error("無法讀取種子產物");
+}
+#else
 static void copy_body(void) {
     char buf[8192]; size_t n;
     while((n=fread(buf,1,sizeof buf,out))) if(fwrite(buf,1,n,stdout)!=n) error("無法寫入輸出");
     if(ferror(out)) error("無法讀取種子產物");
 }
+#endif
 
 #ifdef VOILES_COMPILE_DRIVER
 #include "seed_machine.h"

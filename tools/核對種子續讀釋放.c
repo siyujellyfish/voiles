@@ -7,6 +7,62 @@
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#ifdef VOILES_DIAGNOSTIC
+#include <errno.h>
+static int interrupts, failure;
+static pid_t test_wait(pid_t pid,int *status,int options) {
+    assert(pid==42 && options==0);
+    if(interrupts) { --interrupts; errno=EINTR; return -1; }
+    if(failure) { errno=failure; return -1; }
+    *status=7<<8;
+    return pid;
+}
+#define waitpid test_wait
+#include "platform_unit.h"
+#undef waitpid
+
+static void check_platform(void) {
+    ChildWait child={.pid=42};
+    interrupts=4098;
+    assert(!run_segments((SegmentRun){.step=wait_segment,.frame=&child}));
+    assert(!interrupts && WIFEXITED(child.status) && WEXITSTATUS(child.status)==7);
+    interrupts=2049;
+    failure=ECHILD;
+    assert(run_segments((SegmentRun){.step=wait_segment,.frame=&child})==ECHILD);
+    assert(!interrupts);
+
+    char block[8192],readback[8192];
+    BodyCopy copy={tmpfile(),tmpfile()};
+    assert(copy.input && copy.output);
+    for(int i=0;i<2050;i++) {
+        memset(block,i,sizeof block);
+        assert(fwrite(block,1,sizeof block,copy.input)==sizeof block);
+    }
+    assert(fputc(42,copy.input)==42);
+    rewind(copy.input);
+    assert(!run_segments((SegmentRun){.step=copy_segment,.frame=&copy}));
+    rewind(copy.output);
+    for(int i=0;i<2050;i++) {
+        memset(block,i,sizeof block);
+        assert(fread(readback,1,sizeof readback,copy.output)==sizeof readback);
+        assert(!memcmp(block,readback,sizeof block));
+    }
+    assert(fgetc(copy.output)==42 && fgetc(copy.output)==EOF && feof(copy.output));
+    fclose(copy.output);
+    rewind(copy.input);
+    copy.output=fmemopen(readback,16,"w");
+    assert(copy.output && !setvbuf(copy.output,NULL,_IONBF,0));
+    assert(run_segments((SegmentRun){.step=copy_segment,.frame=&copy})==COPY_WRITE_ERROR);
+    fclose(copy.input);
+    fclose(copy.output);
+    copy=(BodyCopy){fopen("/dev/null","w"),tmpfile()};
+    assert(copy.input && copy.output);
+    assert(run_segments((SegmentRun){.step=copy_segment,.frame=&copy})==COPY_READ_ERROR);
+    fclose(copy.input);
+    fclose(copy.output);
+}
+#endif
+
 static void observe_free(void *);
 #define free observe_free
 #define VOILES_SOURCE_DRIVER
@@ -74,7 +130,9 @@ static void check_tables(size_t a,size_t b,size_t c,size_t d) {
 /* 每次重入都應取得新的機器步數，位置仍由原框架持有。 */
 enum Fault { VALID, SHORT, LIMIT, OVER, FALSE_PAUSE, LOST_PAUSE, EARLY, STUCK, REVERSE,
              NO_PROGRESS, RETREAT, ZERO_WIDTH, NO_RESUME };
-static char bytes[8195];
+/* 首段加上一次完整續讀批次，最後多留兩個方向檢查的哨位。 */
+enum { BATCH_END=2048*(1+2048) };
+static char bytes[BATCH_END+3];
 typedef struct {
     size_t n,end,limit,calls,budget;
     int backwards,resume;
@@ -148,7 +206,26 @@ static void probe(size_t end,enum Fault mode) {
        s.calls!=calls || s.n!=end || cursor!=bytes+1+end) _Exit(75);
 }
 
+/* 即使在批次末端提前命中，結果也不能被續讀旗標截斷或誤判。 */
+static int64_t early_hit(SeedMachine *m) {
+    Probe *s=enter(m);
+    s->n=s->limit;
+    return s->calls==s->end ? INT64_MIN : 0;
+}
+
 int main(void) {
+#ifdef VOILES_DIAGNOSTIC
+    check_platform();
+#endif
+    for(size_t hit=2048;hit<=2050;hit++) {
+        Probe s={.end=hit};
+        SeedMachine m={.context=&s};
+        assert(run_indexed_unit(early_hit,m,&s.n,&s.limit,5000,1)==INT64_MIN);
+        assert(s.calls==hit && s.n==hit);
+    }
+    probe(BATCH_END-1,VALID);
+    probe(BATCH_END,VALID);
+    probe(BATCH_END+1,VALID);
     const size_t sizes[]={0,1,2047,2048,2049,4095,4096,4097,8192,8193};
     for(size_t i=0;i<sizeof sizes/sizeof *sizes;i++) {
         size_t n=sizes[i];
