@@ -768,20 +768,20 @@ typedef struct {
 } KeyScan;
 static size_t literal_key_slot(LiteralKey *,size_t,LiteralKey);
 
-static int key_step(KeyScan *q) {
-    size_t i=q->next++;
-    if(q->old) {
-        LiteralKey old=q->old[i];
-        if(old.spelling.p) q->slots[literal_key_slot(q->slots,q->capacity,old)]=old;
-    } else if(!q->slots) {
-        q->hash=(q->hash^(unsigned char)q->key.spelling.p[i])*UINT64_C(1099511628211);
-    } else {
-        LiteralKey old=q->slots[q->index];
-        if(!old.spelling.p || (*q->key.spelling.p=='"' ?
-            same(old.spelling,q->key.spelling) : old.number==q->key.number)) return 1;
-        q->index=(q->index+1)&(q->capacity-1);
-    }
-    return 0;
+static void relocate_key(KeyScan *q) {
+    LiteralKey old=q->old[q->next++];
+    if(old.spelling.p) q->slots[literal_key_slot(q->slots,q->capacity,old)]=old;
+}
+static void hash_key_byte(KeyScan *q) {
+    q->hash=(q->hash^(unsigned char)q->key.spelling.p[q->next++])*UINT64_C(1099511628211);
+}
+static int same_literal_key(KeyScan *q) {
+    LiteralKey old=q->slots[q->index];
+    return old.number==q->key.number && (*q->key.spelling.p!='"' || same(old.spelling,q->key.spelling));
+}
+static void advance_slot(KeyScan *q) {
+    ++q->next;
+    q->index=(q->index+1)&(q->capacity-1);
 }
 #ifdef VOILES_DIAGNOSTIC
 #include "indexed_unit.h"
@@ -789,9 +789,18 @@ static int64_t key_host(void *context,const char *op,const char *key) {
     KeyScan *q=context;
     if(strcmp(op,"diagnostic_fact")) abort();
     if(!strcmp(key,"delimiter_mode")) return 23;
+    if(!strcmp(key,"resizing")) return q->old!=NULL;
+    if(!strcmp(key,"hashing")) return q->slots==NULL;
     if(!strcmp(key,"key_more")) return q->next<q->limit;
-    if(!strcmp(key,"key_step") && q->next<q->limit) return key_step(q);
-    abort();
+    if(q->next>=q->limit) abort();
+    if(!strcmp(key,"relocate_key") && q->old) relocate_key(q);
+    else if(!strcmp(key,"hash_byte") && !q->slots) hash_key_byte(q);
+    else if(!q->slots || q->old || q->index>=q->capacity) abort();
+    else if(!strcmp(key,"empty_slot")) return !q->slots[q->index].spelling.p;
+    else if(!strcmp(key,"same_key")) return same_literal_key(q);
+    else if(!strcmp(key,"advance_slot")) advance_slot(q);
+    else abort();
+    return 0;
 }
 #endif
 static int scan_keys(KeyScan *q,size_t end) {
@@ -799,14 +808,17 @@ static int scan_keys(KeyScan *q,size_t end) {
     SeedMachine machine={.context=q,.host=key_host};
     return (int)run_indexed_unit(voiles_diagnostic_entry,machine,&q->next,&q->limit,end,2048);
 #else
-    while(q->next<end) if(key_step(q)) return 1;
+    while(q->next<end) {
+        if(q->old) relocate_key(q);
+        else if(!q->slots) hash_key_byte(q);
+        else if(!q->slots[q->index].spelling.p || same_literal_key(q)) return 1;
+        else advance_slot(q);
+    }
     return 0;
 #endif
 }
 static size_t literal_key_slot(LiteralKey *slots,size_t capacity,LiteralKey key) {
-    KeyScan bytes={.key=key,.hash=key.number};
-    if(*key.spelling.p=='"') scan_keys(&bytes,key.spelling.n);
-    size_t start=(size_t)(bytes.hash^(bytes.hash>>32))&(capacity-1);
+    size_t start=(size_t)(key.number^(key.number>>32))&(capacity-1);
     KeyScan probe={.key=key,.slots=slots,.capacity=capacity,.index=start};
     if(!scan_keys(&probe,capacity)) abort();
     return probe.index;
@@ -831,6 +843,12 @@ static void remember_literal_key(LiteralKeys *keys,int kind) {
     int literal=at(":");
     cursor=start;
     if(!literal) return;
+    /* 字串快取雜湊供擴容重用。命中後仍逐位元組核對來源拼字。 */
+    if(*start=='"') {
+        KeyScan bytes={.key=key};
+        scan_keys(&bytes,key.spelling.n);
+        key.number=bytes.hash;
+    }
     if(keys->count>=keys->capacity/2) {
         if(keys->capacity>SIZE_MAX/2/sizeof(LiteralKey)) error("字典常值過大");
         size_t capacity=keys->capacity ? keys->capacity*2 : 16;
