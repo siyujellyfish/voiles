@@ -80,6 +80,20 @@ static unsigned loop_depth;
 #ifdef VOILES_LOCAL_RULES
 static size_t fixed_name_id(Span,const char *const *,size_t);
 #endif
+#ifdef VOILES_DIAGNOSTIC
+static int64_t keyword_host(void *context,const char *op,const char *key) {
+    Span *name=context;
+    if(!strcmp(op,"diagnostic_word")) return is(*name,key);
+    if(strcmp(op,"diagnostic_fact")) abort();
+    if(!strcmp(key,"delimiter_mode")) return 25;
+    if(!strcmp(key,"name_width")) return name->n;
+    abort();
+}
+static inline int keyword(Span result) {
+    SeedMachine machine={.context=&result,.host=keyword_host};
+    return (int)voiles_diagnostic_entry(&machine);
+}
+#else
 static inline int keyword(Span result) {
     static const char *const words[]={
         "fn","const","var","share","if","else","return","true","false","struct",
@@ -94,6 +108,7 @@ static inline int keyword(Span result) {
     return 0;
 #endif
 }
+#endif
 #include "token_input.h"
 static inline void space(void) {
     if(tokens) {
@@ -153,13 +168,12 @@ static int64_t source_span_host(void *context,const char *op,const char *key) {
     SourceSpanScan *q=context;
     if(strcmp(op,"diagnostic_fact")) abort();
     if(!strcmp(key,"delimiter_mode")) return 5;
-    if(!strcmp(key,"span_next")) {
-        if(!q->budget) return 2;
-        int matches=q->numeric ? digit(*q->next) : word(*q->next);
-        if(!matches) return 0;
+    if(!strcmp(key,"span_numeric")) return q->numeric;
+    if(!strcmp(key,"span_byte")) return q->budget ? (unsigned char)*q->next : -1;
+    if(!strcmp(key,"span_advance") && q->budget && *q->next) {
         --q->budget;
         ++q->next;
-        return 1;
+        return 0;
     }
     abort();
 }
@@ -406,14 +420,15 @@ static inline void statement_site(void) {
     int kind=diagnostic_choice(diagnostic,QUERY_KIND);
     diagnostic.role=kind==1 ? VALUE_RETURN : VALUE_OTHER;
     if(kind==2) diagnostic.control_flow=1;
+    if(kind==3) statement_error(diagnostic,value_messages[VALUE_EFFECT].plain);
 #else
     diagnostic.role=starts("return") ? VALUE_RETURN : VALUE_OTHER;
     if(starts("if") || starts("try") || starts("with") || starts("while") || starts("for"))
         diagnostic.control_flow=1;
+    if(public_cli && !single_source_io && !loop_depth && (starts("break") || starts("continue")))
+        statement_error(diagnostic,value_messages[VALUE_EFFECT].plain);
 #endif
     if(!public_cli) return;
-    if(!single_source_io && !loop_depth && (starts("break") || starts("continue")))
-        statement_error(diagnostic,value_messages[VALUE_EFFECT].plain);
     SitePosition position=emitted_position(cursor);
     fputs("\n#undef SEED_SITE\n#define SEED_SITE \"",out);
     emit_site_path(out,file);
