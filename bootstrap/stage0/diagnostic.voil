@@ -256,18 +256,23 @@ fn quoted_output(path:int)->int{
 }
 
 # 優先檢查原位置及前後一筆。跳躍、回溯或換表時仍可對全表二分搜尋。
+fn token_boundary()->int{
+    if(host.diagnostic_fact("token_missing") != 0){return 1}
+    return host.diagnostic_fact("token_inside")
+}
+
 fn token_search()->int{
     const direction:int = host.diagnostic_fact("token_here")
-    if(direction == 0){return 0}
-    if(direction == 1 and host.diagnostic_fact("token_after") == 0){return 0}
-    if(direction == 2 and host.diagnostic_fact("token_before") == 0){return 0}
+    if(direction == 0){return token_boundary()}
+    if(direction == 1 and host.diagnostic_fact("token_after") == 0){return token_boundary()}
+    if(direction == 2 and host.diagnostic_fact("token_before") == 0){return token_boundary()}
     # 由 voil 選擇半區，同一次宿主呼叫僅探測該半區的一個中點。
     var state:int = host.diagnostic_fact("token_probe")
     while(state != 0){
         if(state == 1){state = host.diagnostic_fact("token_right_probe")}
         else{state = host.diagnostic_fact("token_left_probe")}
     }
-    return 0
+    return token_boundary()
 }
 
 fn token_number()->int{
@@ -341,6 +346,7 @@ fn token_load()->int{
     var step:int = host.diagnostic_fact("row_next")
     while(step == 1){
         if(host.diagnostic_fact("row_position") == 0){return 1}
+        if(host.diagnostic_fact("row_past_end") != 0 or host.diagnostic_fact("row_reversed") != 0){return 1}
         const kind:int = host.diagnostic_fact("row_kind")
         if(kind == 9){
             if(host.diagnostic_fact("row_at_end") == 0 or host.diagnostic_fact("row_empty") == 0 or host.diagnostic_fact("row_last") == 0){return 2}
@@ -494,10 +500,54 @@ fn resume_segments()->int{
     return 0
 }
 
+# 原始拼字已吻合。名稱不可截斷，精簡記號還須落在完整跨度末端。
+fn accept_prefix()->int{
+    const first_byte:int = host.diagnostic_fact("prefix_first")
+    if(name_byte(first_byte) != 0){
+        const after:int = host.diagnostic_fact("prefix_after")
+        if(name_byte(after) != 0){return 0}
+    }
+    if(host.diagnostic_fact("compact_input") != 0){return host.diagnostic_fact("prefix_end")}
+    return 1
+}
+
+# 回查依序使用較早的座標或檔首。向前時每隔至少 512 位元組保留一個舊座標。
+fn position_anchor()->int{
+    if(host.diagnostic_fact("before_latest") != 0){
+        if(host.diagnostic_fact("before_earlier") != 0){return 0}
+        return 1
+    }
+    if(host.diagnostic_fact("anchor_gap") >= 512){return 3}
+    return 2
+}
+
+fn recheck_separator()->int{
+    if(host.diagnostic_fact("public_cli") == 0 or host.diagnostic_fact("single_source") != 0){return 0}
+    if(host.diagnostic_fact("host_imported") != 0 or host.diagnostic_fact("rust") != 0){return 0}
+    if(host.diagnostic_fact("same_source") == 0 or host.diagnostic_fact("syntax_error") != 0){return 0}
+    if(host.diagnostic_fact("collection_error") != 0 or host.diagnostic_fact("dict_error") != 0){return 0}
+    return 1
+}
+
+fn expected_symbol()->int{
+    if(host.diagnostic_fact("text_value") != 0 or host.diagnostic_fact("text_return") != 0){return 1}
+    if(host.diagnostic_fact("record_return") != 0 or host.diagnostic_fact("upper") != 0){return 1}
+    if(host.diagnostic_fact("public_cli") == 0 or host.diagnostic_fact("single_source") != 0){return 0}
+    if(host.diagnostic_fact("host_imported") != 0){return 0}
+    if(host.diagnostic_fact("text_assignment") != 0){return host.diagnostic_word("[")}
+    if(host.diagnostic_fact("return_value") == 0){return 0}
+    if(host.diagnostic_word(")") != 0 or host.diagnostic_word(",") != 0){return 1}
+    if(host.diagnostic_word("to_int") != 0 or host.diagnostic_word("[") != 0){return 1}
+    return 0
+}
+
 # 先採用欄位專屬診斷，再依語句用途選擇一般或控制流程訊息。
 # 0 保留原始錯誤，1 欄位，2 一般語句，3 控制流程。
 fn main()->int{
     const mode:int = host.diagnostic_fact("delimiter_mode")
+    if(mode == 26){return accept_prefix()}
+    if(mode == 27){return position_anchor()}
+    if(mode == 28){return recheck_separator()}
     if(mode == 25){return reserved_name()}
     if(mode == 24){return resume_segments()}
     if(mode == 1){return scan_delimiters()}
@@ -532,11 +582,10 @@ fn main()->int{
         if(host.diagnostic_fact("return_value") != 0){return 2}
         return 1
     }
-    # 缺少必要符號時，只有這四種用途沿用外層值診斷。
-    if(host.diagnostic_fact("query_expect") != 0){
-        if(host.diagnostic_fact("text_value") != 0 or host.diagnostic_fact("text_return") != 0){return 1}
-        if(host.diagnostic_fact("record_return") != 0 or host.diagnostic_fact("upper") != 0){return 1}
-        return 0
+    if(host.diagnostic_fact("query_expect") != 0){return expected_symbol()}
+    if(host.diagnostic_fact("query_condition") != 0){
+        if(host.diagnostic_fact("public_cli") == 0 or host.diagnostic_fact("single_source") != 0){return 0}
+        return host.diagnostic_fact("has_condition")
     }
     if(host.diagnostic_fact("query_name") != 0){
         if(host.diagnostic_fact("single_source") != 0){return 0}

@@ -2105,6 +2105,88 @@ static void check_delimiter_boundaries(void) {
     free(input);
 }
 
+/* 以初代公開契約核對缺符號、條件賦值及拒絕後的換行重掃。 */
+static void check_source_policy(void) {
+    DiagnosticSite saved=diagnostic;
+    int pub=public_cli,single=single_source_io,host=host_imported,old_rust=rust;
+    const char *old_condition=condition_site,*old_source=source,*old_cursor=cursor;
+    const char *symbols[]={")",",","to_int","[","]","to_int2","(","="};
+    const char *reasons[]={"原錯誤","語法錯誤: 原訊息","無效容器常值","字典常值重複"};
+    const char input[]="fn main()->int{var x:int=1 return 0}";
+    const char other[]="fn main()->int{var x:int=1 return 0}";
+    assert(!tokens);
+    source=cursor=input;
+    for(unsigned bits=0;bits<32;bits++) {
+        public_cli=!!(bits&1);
+        single_source_io=!!(bits&2);
+        host_imported=!!(bits&4);
+        rust=!!(bits&8);
+        condition_site=(bits&16) ? input : NULL;
+        assert(condition_assignment()==((bits&19)==17));
+        for(size_t i=0;i<4;i++) {
+            const char *site=input;
+            const char *reason=separator_error(bits&16 ? other : input,&site,reasons[i]);
+            if(bits==1 && !i) {
+                assert(site==strstr(input,"return") && strstr(reason,"語句之間必須換行"));
+            } else assert(reason==reasons[i] && site==input);
+            assert(cursor==input && !tokens);
+        }
+        for(int role=VALUE_OTHER;role<=VALUE_APPEND;role++) {
+            diagnostic.role=(ValueRole)role;
+            for(size_t i=0;i<sizeof symbols/sizeof *symbols;i++) {
+                int general=role==VALUE_TEXT || role==VALUE_TEXT_RESULT ||
+                            role==VALUE_RECORD_RESULT || role==VALUE_UPPER;
+                int special=(bits&7)==1 && ((role==VALUE_RETURN && i<4) ||
+                                             (role==VALUE_TEXT_ASSIGN && i==3));
+                assert(expected_value(symbols[i])==(general || special));
+            }
+        }
+    }
+    public_cli=pub; single_source_io=single; host_imported=host; rust=old_rust;
+    diagnostic=saved; condition_site=old_condition;
+    source=old_source; cursor=old_cursor;
+}
+
+/* 比對從來源起點重算的位置，涵蓋跨段 CRLF、回查、換檔及邊界。 */
+static void check_position_policy(void) {
+    const char *old=source;
+    static char text[16400],other[16400];
+    memset(text,'a',sizeof text-1);
+    memset(other,'b',sizeof other-1);
+    text[511]='\r'; text[512]='\n'; text[8191]='\r'; text[8192]='\n';
+    other[512]='\r'; other[8192]='\n';
+    const size_t offsets[]={0,511,512,513,514,1025,1026,512,1,8191,8192,8193,16399,8192,8192,0};
+    for(int pass=0;pass<3;pass++) {
+        source=pass==1 ? other : text;
+        for(size_t i=0;i<sizeof offsets/sizeof *offsets;i++) {
+            size_t line,column;
+            const char *site=source+offsets[i];
+            voiles_position(source,site,&line,&column);
+            SitePosition got=emitted_position(site);
+            assert(got.at==site && got.line==line && got.column==column);
+        }
+    }
+    source=old;
+}
+
+static void check_token_prefix(void) {
+    const char *old=source,*saved=cursor;
+    assert(!tokens && !token_count);
+    SeedToken rows[]={{0,7,2},{8,10,1},{11,12,5},{12,13,5},{14,16,6},{16,16,9}};
+    for(int compact=0;compact<=1;compact++) {
+        tokens=compact ? rows : NULL;
+        token_count=compact ? 6 : 0;
+        source=cursor="return2 if == ->";
+        assert(!starts("return") && cursor==source);
+        assert(take("return2") && cursor==source+7);
+        assert(starts("if") && cursor==source+7);
+        assert(take("if") && take("==") && cursor==source+13);
+        if(compact) assert(!starts("-") && cursor==source+13);
+        assert(take("->") && cursor==source+16);
+    }
+    tokens=NULL; token_count=0; source=old; cursor=saved;
+}
+
 /* 對每個用途組合全部五個流程旗標及四個診斷條件。 */
 static void check_message_selection(void) {
     int saved_public=public_cli,saved_host=host_imported;
@@ -3111,6 +3193,9 @@ int main(int argc,char **argv) {
     check_delimiter_boundaries();
     check_quote_fraction();
     check_site_paths();
+    check_source_policy();
+    check_position_policy();
+    check_token_prefix();
     check_message_selection();
     check_read_diagnostics();
     check_source_spans();

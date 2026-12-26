@@ -37,7 +37,7 @@ static const struct { const char *plain,*flow; } value_messages[]={
 #ifdef VOILES_DIAGNOSTIC
 #include "seed_machine.h"
 extern int64_t voiles_diagnostic_entry(SeedMachine *);
-enum DiagnosticMode { QUERY_VALUE, QUERY_FLOW, QUERY_STATEMENT, QUERY_KIND, QUERY_PENDING, QUERY_EXPECT, QUERY_NAME, QUERY_PATTERN, QUERY_REJECT };
+enum DiagnosticMode { QUERY_VALUE, QUERY_FLOW, QUERY_STATEMENT, QUERY_KIND, QUERY_PENDING, QUERY_EXPECT, QUERY_NAME, QUERY_PATTERN, QUERY_REJECT, QUERY_CONDITION };
 typedef struct {
     DiagnosticSite site;
     enum DiagnosticMode mode;
@@ -49,7 +49,11 @@ static int64_t diagnostic_fact(void *context,const char *op,const char *fact) {
     DiagnosticQuery *query=context;
     const DiagnosticSite *d=&query->site;
     if(!strcmp(op,"diagnostic_word") && query->mode==QUERY_KIND) return is(d->origin.token,fact);
+    if(!strcmp(op,"diagnostic_word") && query->mode==QUERY_EXPECT) return is(query->name,fact);
     if(strcmp(op,"diagnostic_fact")) abort();
+    if(!strcmp(fact,"query_condition")) return query->mode==QUERY_CONDITION;
+    if(!strcmp(fact,"has_condition")) return condition_site!=NULL;
+    if(!strcmp(fact,"text_assignment")) return d->role==VALUE_TEXT_ASSIGN;
     if(!strcmp(fact,"delimiter_mode")) return 0;
     if(!strcmp(fact,"query_pattern")) return query->mode==QUERY_PATTERN;
     if(!strcmp(fact,"query_reject")) return query->mode==QUERY_REJECT;
@@ -96,7 +100,11 @@ static int diagnostic_choice(DiagnosticSite d,enum DiagnosticMode mode) {
 }
 static int pattern_failure(DiagnosticSite d) { return diagnostic_choice(d,QUERY_PATTERN); }
 static int rejection_kind(DiagnosticSite d) { return diagnostic_choice(d,QUERY_REJECT); }
-static int expected_value(void) { return diagnostic_choice(diagnostic,QUERY_EXPECT); }
+static int expected_value(const char *symbol) {
+    DiagnosticQuery q={.site=diagnostic,.mode=QUERY_EXPECT,.name={symbol,strlen(symbol)}};
+    return query_diagnostic(&q);
+}
+static int condition_assignment(void) { return diagnostic_choice(diagnostic,QUERY_CONDITION); }
 static int public_name_error(void) { return diagnostic_choice(diagnostic,QUERY_NAME); }
 static int flow_diagnostic(DiagnosticSite d) { return diagnostic_choice(d,QUERY_FLOW); }
 static int statement_ready(DiagnosticSite d) { return diagnostic_choice(d,QUERY_STATEMENT); }
@@ -115,7 +123,13 @@ static int rejection_kind(DiagnosticSite d) {
     if(!public_cli || host_imported) return 0;
     return d.role==VALUE_RETURN ? 2 : 1;
 }
-static int expected_value(void) {
+static int condition_assignment(void) { return public_cli && !single_source_io && condition_site; }
+static int expected_value(const char *s) {
+    if(public_cli && !single_source_io && !host_imported) {
+        if(diagnostic.role==VALUE_TEXT_ASSIGN && !strcmp(s,"[")) return 1;
+        if(diagnostic.role==VALUE_RETURN &&
+           (!strcmp(s,")") || !strcmp(s,",") || !strcmp(s,"to_int") || !strcmp(s,"["))) return 1;
+    }
     return diagnostic.role==VALUE_TEXT || diagnostic.role==VALUE_TEXT_RESULT ||
            diagnostic.role==VALUE_RECORD_RESULT || diagnostic.role==VALUE_UPPER;
 }

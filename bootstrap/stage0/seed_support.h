@@ -37,6 +37,20 @@ static void voiles_position(const char *start,const char *end,size_t *line,size_
 /* 產碼時同一來源通常向前讀。後序輸出的外層運算子可能稍早，
    留一個較早的座標供回查。來源切換或更早的位置從檔首重算。 */
 typedef struct { const char *at; size_t line, column; } SitePosition;
+#ifdef VOILES_DIAGNOSTIC
+#include "seed_machine.h"
+extern int64_t voiles_diagnostic_entry(SeedMachine *);
+typedef struct { const char *site,*latest,*earlier; } PositionQuery;
+static int64_t position_query_host(void *context,const char *op,const char *key) {
+    const PositionQuery *q=context;
+    if(strcmp(op,"diagnostic_fact")) abort();
+    if(!strcmp(key,"delimiter_mode")) return 27;
+    if(!strcmp(key,"before_latest")) return q->site<q->latest;
+    if(!strcmp(key,"before_earlier")) return q->site<q->earlier;
+    if(!strcmp(key,"anchor_gap")) return q->latest-q->earlier;
+    abort();
+}
+#endif
 static SitePosition emitted_position(const char *site) {
     static const char *base;
     static SitePosition latest, earlier;
@@ -44,14 +58,25 @@ static SitePosition emitted_position(const char *site) {
         base=source;
         earlier=latest=(SitePosition){source,1,1};
     }
+    if(site==latest.at) return latest;
+#ifdef VOILES_DIAGNOSTIC
+    PositionQuery q={site,latest.at,earlier.at};
+    SeedMachine machine={.context=&q,.host=position_query_host};
+    int64_t slot=voiles_diagnostic_entry(&machine);
+    if(slot<0 || slot>3) abort();
+    SitePosition from=slot==0 ? (SitePosition){source,1,1} : slot==1 ? earlier : latest;
+    int rotate=slot==3;
+#else
     SitePosition from=latest;
     if(site<latest.at) from=site>=earlier.at ? earlier : (SitePosition){source,1,1};
+    int rotate=latest.at-earlier.at>=512;
+#endif
     if(site==from.at) return from;
     size_t rows,bytes;
     voiles_position(from.at,site,&rows,&bytes);
     SitePosition result={site,from.line+rows-1,rows==1 ? from.column+bytes-1 : bytes};
     if(site>latest.at) {
-        if(latest.at-earlier.at>=512) earlier=latest;
+        if(rotate) earlier=latest;
         latest=result;
     }
     return result;
@@ -60,8 +85,7 @@ static SitePosition emitted_position(const char *site) {
 static const char *separator_error(const char *input,const char **site,const char *reason);
 static inline void report_at(const char *path,const char *input,const char *site,const char *reason) {
     size_t line,column;
-    if(public_cli && !single_source_io && !host_imported && !rust && input && input==source)
-        reason=separator_error(input,&site,reason);
+    reason=separator_error(input,&site,reason);
     voiles_position(input,site,&line,&column);
     fprintf(stderr,"%s:%zu:%zu: %s\n",path,line,column,reason);
 }
@@ -263,11 +287,35 @@ static int64_t separator_host(void *context,const char *op,const char *key) {
 }
 #endif
 
+#ifdef VOILES_DIAGNOSTIC
+typedef struct { const char *input,*reason; } SeparatorQuery;
+static int64_t separator_query_host(void *context,const char *op,const char *key) {
+    const SeparatorQuery *q=context;
+    if(strcmp(op,"diagnostic_fact")) abort();
+    if(!strcmp(key,"delimiter_mode")) return 28;
+    if(!strcmp(key,"public_cli")) return public_cli;
+    if(!strcmp(key,"single_source")) return single_source_io;
+    if(!strcmp(key,"host_imported")) return host_imported;
+    if(!strcmp(key,"rust")) return rust;
+    if(!strcmp(key,"same_source")) return q->input && q->input==source;
+    if(!strcmp(key,"syntax_error")) return !strncmp(q->reason,"語法錯誤:",strlen("語法錯誤:"));
+    if(!strcmp(key,"collection_error")) return strstr(q->reason,"容器常值")!=NULL;
+    if(!strcmp(key,"dict_error")) return strstr(q->reason,"字典常值")!=NULL;
+    abort();
+}
+#endif
 /* 參考前端先讀完整份語法才檢查型別。種子交錯解析和產碼，所以只有在
    已經拒絕時才查找未能走到的語句邊界。不取代常值或其他明確的語法錯誤。 */
 static const char *separator_error(const char *input,const char **site,const char *reason) {
+#ifdef VOILES_DIAGNOSTIC
+    SeparatorQuery query={input,reason};
+    SeedMachine policy={.context=&query,.host=separator_query_host};
+    if(!voiles_diagnostic_entry(&policy)) return reason;
+#else
+    if(!public_cli || single_source_io || host_imported || rust || !input || input!=source) return reason;
     if(!strncmp(reason,"語法錯誤:",strlen("語法錯誤:")) ||
        strstr(reason,"容器常值") || strstr(reason,"字典常值")) return reason;
+#endif
     const char *saved=cursor;
     SeedToken *rows=tokens;
     tokens=NULL;
@@ -383,6 +431,32 @@ static inline void skip_precision_zeros(void) {
     while(*cursor=='0' && cursor[1]=='0') ++cursor;
 #endif
 }
+#ifdef VOILES_DIAGNOSTIC
+typedef struct { const char *token; size_t size; } PrefixQuery;
+static int64_t prefix_host(void *context,const char *op,const char *key) {
+    const PrefixQuery *q=context;
+    if(strcmp(op,"diagnostic_fact")) abort();
+    if(!strcmp(key,"delimiter_mode")) return 26;
+    if(!strcmp(key,"prefix_first")) return (unsigned char)*q->token;
+    if(!strcmp(key,"prefix_after")) return (unsigned char)cursor[q->size];
+    if(!strcmp(key,"compact_input")) return tokens!=NULL;
+    if(!strcmp(key,"prefix_end") && tokens) {
+        const SeedToken *t=current_token();
+        size_t end=t->start+q->size;
+        return scan_symbol_chain(t,end)->end==end;
+    }
+    abort();
+}
+static inline int take(const char *token) {
+    space();
+    PrefixQuery q={token,strlen(token)};
+    if(strncmp(cursor,token,q.size)) return 0;
+    SeedMachine machine={.context=&q,.host=prefix_host};
+    if(!voiles_diagnostic_entry(&machine)) return 0;
+    cursor+=q.size;
+    return 1;
+}
+#else
 static inline int take(const char *token) {
     space();
     size_t size=strlen(token);
@@ -397,6 +471,7 @@ static inline int take(const char *token) {
     cursor+=size;
     return 1;
 }
+#endif
 static inline void reject_condition_type(void) {
     if(statement_ready((DiagnosticSite){.origin.token.p=condition_site})) {
         cursor=condition_site;
@@ -481,19 +556,13 @@ static inline void finish_declaration(void) {
 }
 static inline void expect(const char *s) {
     if(!take(s)) {
-        if(public_cli && !single_source_io && !host_imported) {
-            if(diagnostic.role==VALUE_TEXT_ASSIGN && !strcmp(s,"[")) value_failure(s);
-            if(diagnostic.role==VALUE_RETURN &&
-               (!strcmp(s,")") || !strcmp(s,",") || !strcmp(s,"to_int") || !strcmp(s,"[")))
-                value_failure(s);
-        }
-        if(expected_value()) value_failure(s);
+        if(expected_value(s)) value_failure(s);
         error(s);
     }
 }
 static inline Span name(void) {
     space();
-    if(public_cli && !single_source_io && condition_site && *cursor=='=')
+    if(*cursor=='=' && condition_assignment())
         error("語法錯誤: 此階段不接受的運算式或來源形式");
     if(tokens) {
         const SeedToken *t=current_token();

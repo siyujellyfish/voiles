@@ -23,6 +23,9 @@ static int64_t token_search_host(void *context,const char *op,const char *key) {
     if(!strcmp(key,"token_right_probe")) q->low=q->mid+1;
     else if(!strcmp(key,"token_left_probe")) q->high=q->mid;
     else if(!strcmp(key,"delimiter_mode")) return 8;
+    else if(!strcmp(key,"token_missing")) return q->low>=token_count;
+    else if(!strcmp(key,"token_inside") && q->low<=token_count)
+        return q->low && tokens[q->low-1].end>q->offset;
     else if(!strcmp(key,"token_here")) return token_candidate(q,token_hint);
     else if(!strcmp(key,"token_after")) return token_candidate(q,token_hint+1);
     else if(!strcmp(key,"token_before")) return token_candidate(q,token_hint-1);
@@ -37,7 +40,10 @@ static const SeedToken *current_token(void) {
 #ifdef VOILES_DIAGNOSTIC
     TokenSearch q={.high=token_count,.offset=offset};
     SeedMachine machine={.context=&q,.host=token_search_host};
-    if(voiles_diagnostic_entry(&machine) || q.low!=q.high) abort();
+    int64_t result=voiles_diagnostic_entry(&machine);
+    if(q.low!=q.high || q.low>token_count || result<0 || result>1) abort();
+    if(result) error("解析位置不在記號邊界");
+    if(q.low==token_count) abort();
     size_t low=q.low;
 #else
     size_t low=0, high=token_count;
@@ -46,9 +52,9 @@ static const SeedToken *current_token(void) {
         if(tokens[mid].start<offset) low=mid+1;
         else high=mid;
     }
-#endif
     if(low==token_count || (low && tokens[low-1].end>offset))
         error("解析位置不在記號邊界");
+#endif
 #ifdef VOILES_DIAGNOSTIC
     token_hint=low;
 #endif
@@ -270,7 +276,9 @@ static int64_t token_load_host(void *context,const char *op,const char *key) {
         q->item=(SeedToken){q->start,q->end,(unsigned)q->kind};
         return 1;
     }
-    if(!strcmp(key,"row_position")) return q->start==(size_t)(cursor-source) && q->end<=q->length && q->end>=q->start;
+    if(!strcmp(key,"row_position")) return q->start==(size_t)(cursor-source);
+    if(!strcmp(key,"row_past_end")) return q->end>q->length;
+    if(!strcmp(key,"row_reversed")) return q->end<q->start;
     /* 類別欄位先按 size_t 讀取，過大的值不可截成合法的類別或 EOF。 */
     if(!strcmp(key,"row_kind")) return q->kind>9 ? 10 : (int64_t)q->kind;
     if(!strcmp(key,"row_at_end")) return q->end==q->length;
