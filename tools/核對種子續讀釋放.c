@@ -213,7 +213,32 @@ static int64_t early_hit(SeedMachine *m) {
     return s->calls==s->end ? INT64_MIN : 0;
 }
 
+/* 超過單機五十萬步，並在外層換批前嵌入一個有獨立額度的巡覽。 */
+static int64_t nested_batch(SeedMachine *m) {
+    Probe *s=enter(m);
+    if(s->calls==2049) {
+        Probe inner={.end=4098};
+        SeedMachine machine={.context=&inner};
+        assert(run_indexed_unit(early_hit,machine,&inner.n,&inner.limit,5000,1)==INT64_MIN);
+        assert(inner.calls==inner.end);
+    }
+    s->n=s->limit;
+    return 0;
+}
+
+#ifdef VOILES_DIAGNOSTIC
+static void invalid_batch(int mode) {
+    SegmentRun run={.pending=mode!=2};
+    SegmentDriver driver={.run=&run,.count=mode==0 ? 2047 : 2048};
+    segment_host(&driver,"diagnostic_fact",mode==1 ? "segment_next" : "segment_batch");
+}
+#endif
+
 int main(void) {
+    Probe long_run={.end=1048578};
+    SeedMachine machine={.context=&long_run};
+    assert(!run_indexed_unit(nested_batch,machine,&long_run.n,&long_run.limit,long_run.end,1));
+    assert(long_run.calls==long_run.end && long_run.n==long_run.end);
 #ifdef VOILES_DIAGNOSTIC
     check_platform();
 #endif
@@ -238,13 +263,21 @@ int main(void) {
     check_tables(1,2047,2048,1);
     check_tables(2047,2,2046,2);
     /* 異常續讀必須被拒絕，不能退化成重複讀取或靜默結束。 */
-    for(int i=SHORT;i<=NO_RESUME;i++) {
+    int last=NO_RESUME;
+#ifdef VOILES_DIAGNOSTIC
+    last+=3;
+#endif
+    for(int i=SHORT;i<=last;i++) {
         pid_t child=fork();
         if(child==0) {
             struct rlimit limit={0,0};
             if(setrlimit(RLIMIT_CORE,&limit)) _Exit(76);
             alarm(3);
-            probe(4097,i);
+#ifdef VOILES_DIAGNOSTIC
+            if(i>NO_RESUME) invalid_batch(i-NO_RESUME-1);
+            else
+#endif
+                probe(4097,i);
             _Exit(77);
         }
         int status;

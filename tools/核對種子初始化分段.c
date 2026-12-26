@@ -2758,6 +2758,10 @@ static void check_source_boundaries(void) {
         table[2+span].start++;
         assert(scan_symbol_chain(table+2,LARGE)==table+1+span);
         table[2+span].start--;
+        table[2+span].kind=1;
+        assert(scan_symbol_chain(table+2,LARGE)==table+1+span);
+        assert(scan_symbol_chain(table+2+span,LARGE)==table+2+span);
+        table[2+span].kind=5;
     }
     assert(scan_symbol_chain(table+LARGE,LARGE+1)==table+LARGE);
     cursor=input;
@@ -2849,6 +2853,16 @@ static void check_final_source_scans(void) {
     source=cursor=input;
     skip_precision_zeros();
     assert(cursor==input+LARGE-1 && !strcmp(cursor,"07f"));
+    for(size_t span=2047;span<=2050;span++) {
+        memset(input,'0',span);
+        input[span]=0;
+        source=cursor=input;
+        skip_precision_zeros();
+        assert(cursor==input+span-1 && !strcmp(cursor,"0"));
+    }
+    source=cursor="";
+    skip_precision_zeros();
+    assert(cursor==source);
     source=cursor="0f";
     skip_precision_zeros();
     assert(cursor==source);

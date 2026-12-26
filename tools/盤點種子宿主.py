@@ -60,6 +60,11 @@ def review_table(text):
         raise AssertionError('宿主巡覽清冊缺少唯一的核對表格')
     rows = text.split(start)[1].split(end)[0].strip().splitlines()
     expected, totals = Counter(), Counter()
+    # 空表可能是誤刪。只有明列零且無其他資料列才接受，仍須比對預處理結果。
+    if len(rows) == 3 and rows[2].startswith('| 合計 | — | — | 0 | '):
+        cols = rows[2].split('|')
+        if len(cols) == 7 and cols[5].strip() and not cols[6]:
+            return expected, totals
     for row in rows[2:]:
         cols = [part.strip() for part in row.split('|')]
         if len(cols) != 7 or cols[0] or cols[-1] or cols[1] not in GROUPS or not cols[5]:
@@ -264,6 +269,15 @@ def self_test(cc):
     sample_table = ('<!-- compiler-loops-begin -->\n標題\n分隔\n'
                     '| 分段 | f.c | first×2、second | 3 | 例 |\n<!-- compiler-loops-end -->')
     assert review_table(sample_table)[0] == {('f.c', 'first'): 2, ('f.c', 'second'): 1}
+    row = '| 分段 | f.c | first×2、second | 3 | 例 |'
+    zero = '| 合計 | — | — | 0 | 無巡覽 |'
+    assert review_table(sample_table.replace(row, zero)) == (Counter(), Counter())
+    for invalid in ('', zero.replace('0', '1'), zero + '\n' + row, zero.replace('無巡覽', '')):
+        try:
+            review_table(sample_table.replace(row, invalid))
+        except AssertionError:
+            continue
+        raise AssertionError('收下無效的零巡覽宣告')
     for invalid in ('first×2、first', 'first×0、second', 'first、second'):
         try:
             review_table(sample_table.replace('first×2、second', invalid))
@@ -319,8 +333,18 @@ def inventory(root, cc, check=False):
     for relative, number, modes_text, line in candidates:
         print(f'loop_candidate,{relative},{number},{modes_text},{line}')
     # 候選不是已遷移比例，仍需逐項語意分類。
-    if not totals['compiler'] or not totals['seed']:
+    if not totals['seed'] or not totals['parser']:
         raise AssertionError('缺少有效宿主候選')
+    # 後代允許零巡覽，但必須真的取得兩個入口及後代驅動的有效來源。
+    active = results['compiler'][1]
+    for entry in ('compiler_host.c', 'position_host.c', 'segment_unit.h'):
+        if not active[directory / entry]:
+            raise AssertionError(f'未取得後代有效來源：{entry}')
+    driver = directory / 'segment_unit.h'
+    enabled = ' '.join(line for i, line in enumerate(code_mask(sources[driver]).splitlines(), 1)
+                       if i in active[driver])
+    if not re.search(r'\bvoiles_diagnostic_entry\s*\(\s*&', enabled):
+        raise AssertionError('未啟用後代分段驅動')
     if check:
         check_inputs(root, directory, sources, modes, results, cc)
         check_boundaries(root, directory, sources, results['compiler'][1])
