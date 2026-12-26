@@ -320,20 +320,21 @@ static int64_t symbol_chain_host(void *context,const char *op,const char *key) {
     SymbolChain *q=context;
     if(strcmp(op,"diagnostic_fact")) abort();
     if(!strcmp(key,"delimiter_mode")) return 15;
-    if(!strcmp(key,"chain_next")) {
-        if(q->next==q->limit) return 0;
-        const SeedToken *t=&tokens[q->next];
-        if(t->end>=q->end || t->kind!=5 || t[1].kind!=5 || t->end!=t[1].start) return 2;
-        ++q->next;
-        return 1;
-    }
+    if(!strcmp(key,"chain_more")) return q->next<q->limit;
+    if(q->next>=q->limit || q->next+1>=token_count) abort();
+    const SeedToken *t=&tokens[q->next];
+    if(!strcmp(key,"chain_before_end")) return t->end<q->end;
+    if(!strcmp(key,"chain_kind")) return t->kind;
+    if(!strcmp(key,"chain_successor")) return t[1].kind;
+    if(!strcmp(key,"chain_adjacent")) return t->end==t[1].start;
+    if(!strcmp(key,"chain_advance")) { ++q->next; return 0; }
     abort();
 }
 #endif
 static const SeedToken *scan_symbol_chain(const SeedToken *t,size_t end) {
 #ifdef VOILES_DIAGNOSTIC
     /* 最後一筆沒有後繼，不對它讀取 t[1]。 */
-    if(t->end>=end || t->kind!=5 || !token_count) return t;
+    if(t->end>=end || !token_count) return t;
     SymbolChain q={.next=(size_t)(t-tokens),.end=end};
     SeedMachine machine={.context=&q,.host=symbol_chain_host};
     int64_t result=run_indexed_unit(voiles_diagnostic_entry,machine,&q.next,&q.limit,token_count-1,2048);
@@ -350,19 +351,17 @@ static int64_t precision_zero_host(void *context,const char *op,const char *key)
     PrecisionZero *q=context;
     if(strcmp(op,"diagnostic_fact")) abort();
     if(!strcmp(key,"delimiter_mode")) return 18;
-    if(!strcmp(key,"zero_next")) {
-        if(!q->budget) return 2;
-        if(*cursor!='0' || cursor[1]!='0') return 0;
-        --q->budget;
-        ++cursor;
-        return 1;
-    }
+    if(!strcmp(key,"zero_more")) return q->budget!=0;
+    if(!q->budget || !*cursor) abort();
+    if(!strcmp(key,"zero_byte")) return (unsigned char)*cursor;
+    if(!strcmp(key,"zero_successor")) return (unsigned char)cursor[1];
+    if(!strcmp(key,"zero_advance")) { --q->budget; ++cursor; return 0; }
     abort();
 }
 #endif
 static inline void skip_precision_zeros(void) {
 #ifdef VOILES_DIAGNOSTIC
-    if(*cursor!='0' || cursor[1]!='0') return;
+    if(!*cursor) return;
     PrecisionZero q={0};
     SeedMachine machine={.context=&q,.host=precision_zero_host};
     if(run_scan_unit(voiles_diagnostic_entry,machine,&q.budget,&cursor,2,0)) abort();
