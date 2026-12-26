@@ -195,6 +195,13 @@ static int parse_patterns(PatternFrame *p) {
 static int native_match(void) {
     PatternFrame frame={0};
     int result=parse_patterns(&frame);
+    if(public_cli && !single_source_io && !host_imported) {
+        if(result==-1) {
+            cursor-=sizeof("case")-1;
+            error("語法錯誤: 需要 case，且預設分支只能出現在末尾");
+        }
+        if(result==-3) error("語法錯誤: match 需要至少一個 case");
+    }
     if(result==-1) error("萬用模式必須是最後一臂");
     if(result==-2) value_failure("重複模式");
     if(result==-3) error("缺少模式");

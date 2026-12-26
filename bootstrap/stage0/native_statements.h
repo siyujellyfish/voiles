@@ -277,6 +277,10 @@ static int handler_action(HandlerFrame *frame,const char *key) {
     if(!strcmp(key,"outer")) { set_handler(frame->outer); return 0; }
     if(!strcmp(key,"except")) {
         diagnostic.role=VALUE_OTHER;
+        if(public_cli && !single_source_io && !host_imported && !at("except")) {
+            space();
+            error("語法錯誤: try 區塊需要具型別的 except");
+        }
         expect("except");
         frame->kind=name();
         frame->base=locals.count;

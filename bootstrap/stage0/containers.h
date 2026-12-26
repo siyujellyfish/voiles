@@ -614,12 +614,33 @@ static void optional_binding(void) {
 
 typedef struct { size_t id; int kind, literal, lookup, resume; } ItemFrame;
 
+/* 兩代共用公開常值的診斷。查詢、方法引數及私有入口沿用原解析器。 */
+static int public_literal(void) {
+    return public_cli && program_diagnostics && !single_source_io && !host_imported;
+}
+static void literal_separator(const char *symbol) {
+    if(public_literal() && !at(symbol)) {
+        space();
+        if(!strcmp(symbol,":")) error("語法錯誤: dict 鍵和值之間需要冒號");
+        if(!strcmp(symbol,"[")) error("語法錯誤: list 常值需要左方括號");
+        if(!strcmp(symbol,"]")) error("語法錯誤: list 元素之間需要逗號");
+        if(!strcmp(symbol,"}")) error("語法錯誤: dict 項目之間需要逗號");
+    }
+    expect(symbol);
+}
+static void literal_integer(void) {
+    if(!public_literal()) return;
+    space();
+    if(at("]")) error("語法錯誤: 逗號之後需要元素");
+    if(at("true") || at("false") || at("\"")) error("靜態錯誤: 容器常值與宣告型別不符");
+}
+
 #ifdef VOILES_COLLECTION_ITEMS
 #include "seed_machine.h"
 extern int64_t voiles_collection_items_entry(SeedMachine *);
 static int64_t item_host(void *context,const char *op,const char *key) {
     ItemFrame *f=context;
-    if(!strcmp(op,"expect")) { expect(key); return 0; }
+    if(!strcmp(op,"expect")) { if(f->literal) literal_separator(key); else expect(key); return 0; }
     if(!strcmp(op,"collection_take")) return take(key);
     if(!strcmp(op,"at")) return at(key);
     if(!strcmp(op,"item_write")) { fputs(key,out); return 0; }
@@ -642,7 +663,10 @@ static int64_t item_host(void *context,const char *op,const char *key) {
     else if(!strcmp(key,"literal_key")) text_literal(0);
     else if(!strcmp(key,"local_key")) fprintf(out,"%zu",text_id(name()));
     else if(!strcmp(key,"boolean")) boolean_expression();
-    else if(!strcmp(key,"integer")) native_sum(0);
+    else if(!strcmp(key,"integer")) {
+        if(f->literal) literal_integer();
+        native_sum(0);
+    }
     else if(!strcmp(key,"candidate"))
         optional_value_at(element_mask(f->kind),OPTIONAL_ITEM,f->literal ? last_emitted_site : NULL);
     else abort();
@@ -676,6 +700,7 @@ static int item_step(ItemFrame *f,const char *key) {
         fputs("AUTO_NODE child=node(LIST,0,SEED_SITE);\n",out);
     } else if(!strcmp(key,"number")) {
         fputs("{\n",out);
+        if(f->literal) literal_integer();
         native_sum(0);
         fputs("add_item(child,NULL,node(INTEGER,operand_0,SEED_SITE),SEED_SITE); }\n",out);
     } else if(!strcmp(key,"save_child")) {
@@ -695,6 +720,7 @@ static int item_step(ItemFrame *f,const char *key) {
         else fprintf(out,"add_item(local_%zu,NULL,move_node(&candidate),SEED_SITE); }\n",id);
     } else if(!strcmp(key,"integer") || !strcmp(key,"boolean")) {
         int boolean=!strcmp(key,"boolean");
+        if(f->literal && !boolean) literal_integer();
         if(boolean) boolean_expression(); else native_sum(0);
         const char *tag=boolean?"BOOLEAN":"INTEGER", *value=boolean?"done || part":"operand_0";
         if(dict_kind(kind))
@@ -711,14 +737,14 @@ static void parse_item(ItemFrame *f) {
         if(text_key_kind(k)) item_step(f,at("\"")?"literal_key":"local_key");
         else item_step(f,bool_key_kind(k)?"boolean_key":"integer_key");
         if(f->lookup) return;
-        expect(f->literal?":":",");
+        if(f->literal) literal_separator(":"); else expect(",");
     }
     if(nested_kind(k)) {
-        expect("[");
+        if(f->literal) literal_separator("["); else expect("[");
         item_step(f,"child");
         if(!take("]")) {
             do { item_step(f,"number"); } while(take(","));
-            expect("]");
+            if(f->literal) literal_separator("]"); else expect("]");
         }
         item_step(f,"save_child");
     } else item_step(f,element_mask(k)?"candidate":bool_value_kind(k)?"boolean":"integer");
@@ -732,6 +758,15 @@ static void collection_key(int kind) {
 
 static void collection_insert(size_t id,int kind,int literal) {
     fputs("{\n",out);
+    /* 空常值已由外層消耗。此處遇到結尾必是逗號之後，包含跨段續讀。 */
+    if(literal && public_literal()) {
+        space();
+        if(dict_kind(kind)) {
+            if(at("}")) error("語法錯誤: 逗號之後需要鍵值");
+            if(text_key_kind(kind) && (digit(*cursor) || at("true") || at("false")))
+                error("靜態錯誤: 容器常值與宣告型別不符");
+        } else if(at("]")) error("語法錯誤: 逗號之後需要元素");
+    }
     ItemFrame f={.id=id,.kind=kind,.literal=literal};
     parse_item(&f);
 }
@@ -759,7 +794,7 @@ extern int64_t voiles_collection_syntax_entry(SeedMachine *);
 enum CollectionPhase { COLLECTION_INIT, COLLECTION_METHOD };
 typedef struct {
     enum CollectionPhase phase;
-    int kind, key, nested, optional, boolean, resume, mutable;
+    int kind, key, nested, optional, boolean, resume, mutable, in_literal;
     size_t id;
     Span binding;
     const char *declaration, *type_start;
@@ -770,7 +805,12 @@ static int64_t collection_syntax_host(void *context,const char *op,const char *k
     int k=f->kind;
     if(!strcmp(op,"collection_take")) return take(key);
     if(!strcmp(op,"at")) return at(key);
-    if(!strcmp(op,"expect")) { expect(key); return 0; }
+    if(!strcmp(op,"expect")) {
+        if(f->in_literal)
+            literal_separator(key);
+        else expect(key);
+        return 0;
+    }
     if(!strcmp(op,"collection_write")) { fputs(key,out); return 0; }
     if(strcmp(op,"collection_step")) abort();
     if(!strcmp(key,"resume")) return f->resume;
@@ -820,7 +860,7 @@ static int64_t collection_syntax_host(void *context,const char *op,const char *k
     if(!strcmp(key,"bool_key")) return bool_key_kind(k);
     if(!strcmp(key,"bool_value")) return bool_value_kind(k);
     if(!strcmp(key,"mask")) return element_mask(k);
-    if(!strcmp(key,"item")) { collection_insert(f->id,k,1); return 0; }
+    if(!strcmp(key,"item")) { f->in_literal=1; collection_insert(f->id,k,1); return 0; }
     if(!strcmp(key,"insert")) { collection_insert(f->id,k,0); return 0; }
     if(!strcmp(key,"append_record")) {
         diagnostic.role=VALUE_APPEND;
@@ -921,7 +961,7 @@ static void collection_binding(void) {
             do {
                 collection_insert(id,kind,1);
             } while(take(","));
-            expect(dict?"}":"]");
+            literal_separator(dict?"}":"]");
         }
     } else {
         if(kind==1 && standard_call_ahead()==STANDARD_BYTES) emit_standard(name());
