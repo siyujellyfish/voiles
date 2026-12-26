@@ -121,16 +121,11 @@ static void reject_hidden_call(Span target) {
 
 static void reject_duplicate_function(Span n) {
     if(public_cli && !single_source_io && !host_imported &&
-       first_name_index(&functions,n)>=imported_count && contains(&functions,n)) {
+       contains(&functions,n) && !imported_signature(n)) {
         /* 已讀取第二個名稱，參考前端在同檔重複宣告的函式本體之後回報。 */
-        const char *saved=cursor;
-        while(!at("{") && !at("}") && !at("fn") && scan_seed_symbol(NULL)) {}
-        if(at("{")) {
-            skip_block();
-            cursor+=strspn(cursor," \t");
-            error("語法錯誤: 不得重複宣告函式名稱");
-        }
-        cursor=saved;
+        skip_block();
+        cursor+=strspn(cursor," \t");
+        error("語法錯誤: 不得重複宣告函式名稱");
     }
     error("重複函式");
 }

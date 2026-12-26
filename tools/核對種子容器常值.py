@@ -118,3 +118,10 @@ with TemporaryDirectory() as directory:
            'a.set("a",40)\nwith a["a"] as x{with b["a"] as y{return x+y}}',
            public=True, execute=True)
     verify('var a:dict{str,int}={"a":1,"a":42}\nwith a["a"] as x{return x}', execute=True)
+    long_key = '水' * 2049
+    verify('var d:dict{str,int}={"' + long_key + '":1,"' + long_key + '":2}\nreturn 0',
+           public=True, valid=False, reason='靜態錯誤: 字典常值的鍵重複')
+    # 經過多段正常宣告與引號內的假關鍵字，仍只採真正的語句邊界。
+    prefix = ''.join(f'var n{i}:int={i}\n' for i in range(410))
+    verify(prefix + 'var label:str="} return var"\nvar x:str=42 return 0',
+           public=True, valid=False, reason=':413:14: 語法錯誤: 語句之間必須換行')

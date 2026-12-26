@@ -761,18 +761,55 @@ static void collection_key(int kind) {
 typedef struct { Span spelling; uint64_t number; } LiteralKey;
 typedef struct { LiteralKey *slots; size_t count, capacity; } LiteralKeys;
 
+typedef struct {
+    size_t next, limit, capacity, index;
+    LiteralKey key, *slots, *old;
+    uint64_t hash;
+} KeyScan;
+static size_t literal_key_slot(LiteralKey *,size_t,LiteralKey);
+
+static int key_step(KeyScan *q) {
+    size_t i=q->next++;
+    if(q->old) {
+        LiteralKey old=q->old[i];
+        if(old.spelling.p) q->slots[literal_key_slot(q->slots,q->capacity,old)]=old;
+    } else if(!q->slots) {
+        q->hash=(q->hash^(unsigned char)q->key.spelling.p[i])*UINT64_C(1099511628211);
+    } else {
+        LiteralKey old=q->slots[q->index];
+        if(!old.spelling.p || (*q->key.spelling.p=='"' ?
+            same(old.spelling,q->key.spelling) : old.number==q->key.number)) return 1;
+        q->index=(q->index+1)&(q->capacity-1);
+    }
+    return 0;
+}
+#ifdef VOILES_DIAGNOSTIC
+#include "indexed_unit.h"
+static int64_t key_host(void *context,const char *op,const char *key) {
+    KeyScan *q=context;
+    if(strcmp(op,"diagnostic_fact")) abort();
+    if(!strcmp(key,"delimiter_mode")) return 23;
+    if(!strcmp(key,"key_more")) return q->next<q->limit;
+    if(!strcmp(key,"key_step") && q->next<q->limit) return key_step(q);
+    abort();
+}
+#endif
+static int scan_keys(KeyScan *q,size_t end) {
+#ifdef VOILES_DIAGNOSTIC
+    SeedMachine machine={.context=q,.host=key_host};
+    return (int)run_indexed_unit(voiles_diagnostic_entry,machine,&q->next,&q->limit,end,2048);
+#else
+    while(q->next<end) if(key_step(q)) return 1;
+    return 0;
+#endif
+}
 static size_t literal_key_slot(LiteralKey *slots,size_t capacity,LiteralKey key) {
-    uint64_t hash=key.number;
-    if(*key.spelling.p=='"') {
-        for(size_t i=0;i<key.spelling.n;i++)
-            hash=(hash^(unsigned char)key.spelling.p[i])*UINT64_C(1099511628211);
-    }
-    size_t i=(size_t)(hash^(hash>>32))&(capacity-1);
-    while(slots[i].spelling.p) {
-        if(*key.spelling.p=='"' ? same(slots[i].spelling,key.spelling) : slots[i].number==key.number) break;
-        i=(i+1)&(capacity-1);
-    }
-    return i;
+    KeyScan bytes={.key=key,.hash=key.number};
+    if(*key.spelling.p=='"') scan_keys(&bytes,key.spelling.n);
+    size_t start=(size_t)(bytes.hash^(bytes.hash>>32))&(capacity-1);
+    KeyScan probe={.key=key,.slots=slots,.capacity=capacity,.index=start};
+    if(!scan_keys(&probe,capacity)) abort();
+    return probe.index;
 }
 
 static void remember_literal_key(LiteralKeys *keys,int kind) {
@@ -799,10 +836,8 @@ static void remember_literal_key(LiteralKeys *keys,int kind) {
         size_t capacity=keys->capacity ? keys->capacity*2 : 16;
         LiteralKey *slots=calloc(capacity,sizeof *slots);
         if(!slots) error("記憶體不足");
-        for(size_t i=0;i<keys->capacity;i++) {
-            LiteralKey old=keys->slots[i];
-            if(old.spelling.p) slots[literal_key_slot(slots,capacity,old)]=old;
-        }
+        KeyScan resize={.old=keys->slots,.slots=slots,.capacity=capacity};
+        scan_keys(&resize,keys->capacity);
         free(keys->slots);
         keys->slots=slots;
         keys->capacity=capacity;

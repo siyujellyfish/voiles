@@ -1,4 +1,4 @@
-"""連建兩代，重製及驗證 Linux x86-64 預覽發行包或原生開發包。"""
+"""連建兩代並驗證 Linux x86-64 原生工具鏈。--reference 保留 P30 單檔格式。"""
 import argparse
 from hashlib import sha256
 from io import BytesIO
@@ -21,7 +21,7 @@ def output(*args):
     return subprocess.check_output(args, cwd=ROOT, encoding="utf-8").strip()
 
 
-def package(binary, source, toolchain, dest, *, native=False):
+def package(binary, source, toolchain, dest, *, native=True):
     members = {"SOURCE": f"{source}\n".encode("utf-8"), "TOOLCHAIN": f"{toolchain}\n".encode("utf-8")}
     if native:
         base = NATIVE_NAME
@@ -88,6 +88,8 @@ def validate_native(archive, work, source, toolchain):
     for name, value in (("SOURCE", source), ("TOOLCHAIN", toolchain)):
         if (installed / name).read_text(encoding="utf-8") != value + "\n":
             raise RuntimeError(f"開發包來源資訊不符 {name}")
+    if (installed / "Unicode-License.txt").read_bytes() != (ROOT / "src/Unicode-License.txt").read_bytes():
+        raise RuntimeError("解包後的 Unicode 授權檔與來源不同")
     for name in EXECUTABLES:
         if not os.access(installed / name, os.X_OK):
             raise RuntimeError(f"安裝後無法執行 {name}")
@@ -127,7 +129,16 @@ def validate_native(archive, work, source, toolchain):
     print("原生開發包搬移、五個公開命令及兩個獨立產物通過")
 
 
-def release(seed, directory, *, native=False):
+def verify_delivery(directory, name, digest):
+    """以建置期間的摘要回讀實際交付的檔案，避免只核對暫存壓縮包。"""
+    expected = f"{digest}  {name}\n".encode("utf-8")
+    if (directory / "SHA256SUMS").read_bytes() != expected:
+        raise RuntimeError("交付校驗碼或檔名不符")
+    if sha256((directory / name).read_bytes()).hexdigest() != digest:
+        raise RuntimeError("交付壓縮包與驗收版本不同")
+
+
+def release(seed, directory, *, native=True):
     if platform.system() != "Linux" or platform.machine() != "x86_64":
         raise RuntimeError("此發行目標需要 Linux x86-64")
     if output("git", "status", "--porcelain", "--untracked-files=normal"):
@@ -172,6 +183,7 @@ def release(seed, directory, *, native=False):
             with (directory / "SHA256SUMS").open("x", encoding="utf-8") as stream:
                 created.append(directory / "SHA256SUMS")
                 stream.write(f"{digest}  {name}\n")
+            verify_delivery(directory, name, digest)
         except BaseException:
             for path in created:
                 path.unlink(missing_ok=True)
@@ -184,6 +196,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--seed", type=Path, help="上一代同模式的 voiles 或原生工具鏈目錄")
-    parser.add_argument("--native", action="store_true", help="建立免 Rust 的多檔開發包")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--native", dest="native", action="store_true", help="建立免 Rust 的原生工具鏈（預設）")
+    mode.add_argument("--reference", dest="native", action="store_false", help="使用 Rust 重建 P30 單檔格式")
+    parser.set_defaults(native=True)
     args = parser.parse_args()
     release(args.seed.resolve(strict=True) if args.seed else None, args.directory, native=args.native)

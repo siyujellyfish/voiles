@@ -195,6 +195,42 @@ static inline int scan_seed_symbol(const char *unterminated) {
     return c;
 }
 
+typedef struct {
+    size_t depth, group, budget;
+    int previous;
+    const char *start;
+} SeparatorScan;
+
+static int separator_step(SeparatorScan *q) {
+    int newline=scan_source_trivia();
+    if(newline<0 || !*cursor) return 0;
+    q->start=cursor;
+    int c=scan_seed_symbol(NULL);
+    Span current={q->start,(size_t)(cursor-q->start)};
+    if(!newline && !q->group && q->previous) {
+        if(q->depth && (is(current,"return") || is(current,"var") || is(current,"const"))) return 1;
+        if(!q->depth && q->previous=='}' && (is(current,"fn") || is(current,"struct") ||
+            is(current,"async") || is(current,"share") || is(current,"import"))) return 2;
+    }
+    if(c=='{') ++q->depth;
+    if(c=='}') { if(!q->depth) return 0; --q->depth; }
+    if(c=='(' || c=='[') ++q->group;
+    if(c==')' || c==']') { if(!q->group) return 0; --q->group; }
+    q->previous=word(c) || c=='"' || c==')' || c==']' || c=='}' ? c : 0;
+    return 3;
+}
+#ifdef VOILES_DIAGNOSTIC
+static int64_t separator_host(void *context,const char *op,const char *key) {
+    SeparatorScan *q=context;
+    if(strcmp(op,"diagnostic_fact")) abort();
+    if(!strcmp(key,"delimiter_mode")) return 22;
+    if(strcmp(key,"separator_step")) abort();
+    if(!q->budget) return SCAN_MORE;
+    --q->budget;
+    return separator_step(q);
+}
+#endif
+
 /* 參考前端先讀完整份語法才檢查型別。種子交錯解析和產碼，所以只有在
    已經拒絕時才查找未能走到的語句邊界。不取代常值或其他明確的語法錯誤。 */
 static const char *separator_error(const char *input,const char **site,const char *reason) {
@@ -204,32 +240,17 @@ static const char *separator_error(const char *input,const char **site,const cha
     SeedToken *rows=tokens;
     tokens=NULL;
     cursor=input;
-    size_t depth=0, group=0;
-    int previous=0;
-    for(;;) {
-        int newline=scan_source_trivia();
-        if(newline<0 || !*cursor) break;
-        const char *start=cursor;
-        int c=scan_seed_symbol(NULL);
-        Span current={start,(size_t)(cursor-start)};
-        if(!newline && !group && previous) {
-            if(depth && (is(current,"return") || is(current,"var") || is(current,"const"))) {
-                *site=start;
-                reason="語法錯誤: 語句之間必須換行";
-                break;
-            }
-            if(!depth && previous=='}' && (is(current,"fn") || is(current,"struct") ||
-                    is(current,"async") || is(current,"share") || is(current,"import"))) {
-                *site=start;
-                reason="語法錯誤: 頂層宣告之間必須換行";
-                break;
-            }
-        }
-        if(c=='{') ++depth;
-        if(c=='}') { if(!depth) break; --depth; }
-        if(c=='(' || c=='[') ++group;
-        if(c==')' || c==']') { if(!group) break; --group; }
-        previous=word(c) || c=='"' || c==')' || c==']' || c=='}' ? c : 0;
+    SeparatorScan q={0};
+#ifdef VOILES_DIAGNOSTIC
+    SeedMachine machine={.context=&q,.host=separator_host};
+    int status=(int)run_scan_unit(voiles_diagnostic_entry,machine,&q.budget,&cursor,SCAN_MORE,0);
+#else
+    int status;
+    do { status=separator_step(&q); } while(status==3);
+#endif
+    if(status) {
+        *site=q.start;
+        reason=status==1 ? "語法錯誤: 語句之間必須換行" : "語法錯誤: 頂層宣告之間必須換行";
     }
     cursor=saved;
     tokens=rows;

@@ -18,7 +18,7 @@ cli=./target/dev-cli/voiles
 
 不使用 Python 時，可用 `sh tools/bootstrap-cli.sh target/public-cli` 建置同一套工具鏈。已有同版工具鏈時，執行 `python3 tools/bootstrap.py --previous target/dev-cli/voiles target/next-cli` 或 `sh tools/bootstrap-cli.sh --from target/dev-cli target/next-cli` 即可直接重建。上一代需保留可執行的 `compiler` 和 `lexer`。`--native` 仍可明確指定原生模式。
 
-Rust 參考版使用 `python3 tools/bootstrap.py --reference target/reference`，需另備 stable rustc。要用參考版重建下一代，請再次指定 `--reference` 並以 `--previous` 傳入參考版的 `voiles`。兩種模式不會自動互換。已發行的預覽版與 P30 單檔發行流程仍使用原有工具鏈。
+Rust 參考版使用 `python3 tools/bootstrap.py --reference target/reference`，需另備 stable rustc。要用參考版重建下一代，請再次指定 `--reference` 並以 `--previous` 傳入參考版的 `voiles`。兩種模式不會自動互換。已發行的預覽版與明示的 P30 單檔發行流程仍使用原有工具鏈。
 
 ## 建置與交付
 
@@ -32,9 +32,9 @@ Rust 參考版使用 `python3 tools/bootstrap.py --reference target/reference`�
 
 ### 封裝原生開發工具鏈
 
-使用乾淨的 Git 工作目錄，另備支援 tarfile 資料過濾的 Python、Git、readelf 及靜態 glibc。執行 `python3 tools/release.py --native target/native-dist`，會連建兩代、比對兩份壓縮包、驗證搬移，再輸出檔名含 native 的 tar.xz 及 SHA256SUMS。已有同版工具鏈時可加入 `--seed target/dev-cli/voiles`。輸出目錄須尚未存在。
+使用乾淨的 Git 工作目錄，另備支援 tarfile 資料過濾的 Python、Git、readelf 及靜態 glibc。執行 `python3 tools/release.py target/native-dist`，會連建兩代、比對兩份壓縮包、驗證搬移，再輸出檔名含 native 的 tar.xz 及 SHA256SUMS。已有同版工具鏈時可加入 `--seed target/dev-cli/voiles`。輸出目錄須尚未存在。
 
-進入輸出目錄執行 `sha256sum -c SHA256SUMS`，成功後才解壓縮。安裝及執行條件見[原生工具鏈說明](release/原生工具鏈.md)。開發包需要相容的系統程式庫，與 `voiles pack` 產生的個別靜態應用程式分開交付。未加 `--native` 的 release.py 仍驗證原有 P30 單檔格式。
+進入輸出目錄執行 `sha256sum -c SHA256SUMS`，成功後才解壓縮。安裝及執行條件見[原生工具鏈說明](release/原生工具鏈.md)。開發包需要相容的系統程式庫，與 `voiles pack` 產生的個別靜態應用程式分開交付。`--native` 仍可明示。重建 P30 單檔格式請用 `python3 tools/release.py --reference target/reference-dist`，需要 Rust stable 和隔離執行環境。兩種模式的 `--seed` 必須與目標格式相符。
 
 ## 從最小種子重建
 
