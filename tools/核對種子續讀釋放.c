@@ -74,7 +74,9 @@ static void check_tables(size_t a,size_t b,size_t c,size_t d) {
 /* 每次重入都應取得新的機器步數，位置仍由原框架持有。 */
 enum Fault { VALID, SHORT, LIMIT, OVER, FALSE_PAUSE, LOST_PAUSE, EARLY, STUCK, REVERSE,
              NO_PROGRESS, RETREAT, ZERO_WIDTH, NO_RESUME };
-static char bytes[8195];
+/* 首段加上一次完整續讀批次，最後多留兩個方向檢查的哨位。 */
+enum { BATCH_END=2048*(1+2048) };
+static char bytes[BATCH_END+3];
 typedef struct {
     size_t n,end,limit,calls,budget;
     int backwards,resume;
@@ -148,7 +150,23 @@ static void probe(size_t end,enum Fault mode) {
        s.calls!=calls || s.n!=end || cursor!=bytes+1+end) _Exit(75);
 }
 
+/* 即使在批次末端提前命中，結果也不能被續讀旗標截斷或誤判。 */
+static int64_t early_hit(SeedMachine *m) {
+    Probe *s=enter(m);
+    s->n=s->limit;
+    return s->calls==s->end ? INT64_MIN : 0;
+}
+
 int main(void) {
+    for(size_t hit=2048;hit<=2050;hit++) {
+        Probe s={.end=hit};
+        SeedMachine m={.context=&s};
+        assert(run_indexed_unit(early_hit,m,&s.n,&s.limit,5000,1)==INT64_MIN);
+        assert(s.calls==hit && s.n==hit);
+    }
+    probe(BATCH_END-1,VALID);
+    probe(BATCH_END,VALID);
+    probe(BATCH_END+1,VALID);
     const size_t sizes[]={0,1,2047,2048,2049,4095,4096,4097,8192,8193};
     for(size_t i=0;i<sizeof sizes/sizeof *sizes;i++) {
         size_t n=sizes[i];

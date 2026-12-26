@@ -639,6 +639,11 @@ for unit in call_checks method_lookup flow_scan signatures call_arguments node_c
     env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror \
         "-Dvoiles_seed_entry=voiles_${symbol}_entry" -I"$src" -c "$work/$unit-probe.c" -o "$work/$unit-probe.o"
 done
+# 使用真正的後代分段驅動，重跑正常、跨批、故障注入與四表釋放。
+env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror -I"$src" \
+    -DVOILES_RELEASE_TABLES -DVOILES_DIAGNOSTIC "$root/tools/核對種子續讀釋放.c" \
+    "$work/release.o" "$work/diagnostic-probe.o" -o "$work/release-segments"
+"$work/release-segments"
 env -i PATH="$work/bin" cc -std=c11 -O2 -Wall -Wextra -Werror -DVOILES_LOCAL_RULES \
     -DVOILES_CALL_CHECKS -DVOILES_METHOD_LOOKUP -DVOILES_FLOW_SCAN -DVOILES_SIGNATURES \
     -DVOILES_CALL_ARGUMENTS -DVOILES_NODE_CALLS -DVOILES_STANDARD_CALLS -DVOILES_SIGNATURE_OUTPUT -DVOILES_FUNCTION_HEADERS -DVOILES_HEADER_SCAN -DVOILES_MODULE_RULES -DVOILES_OWNERSHIP -DVOILES_RECORD_RULES -DVOILES_NATIVE_RECORDS -DVOILES_NATIVE_PROTOTYPES -DVOILES_DIAGNOSTIC -DVOILES_DECIMAL_EXPRESSION -DVOILES_DECIMAL_LITERAL -DVOILES_INTEGER_VALUES \

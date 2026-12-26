@@ -392,10 +392,21 @@ fn literal_keys()->int{
     return status
 }
 
+# 首段由呼叫端執行。批次結束時只有最後一段仍有工作才重入。
+fn resume_segments()->int{
+    var left:int = 2048
+    while(left > 0){
+        if(host.diagnostic_fact("segment_next") == 0){return 0}
+        left = left - 1
+    }
+    return 1
+}
+
 # 先採用欄位專屬診斷，再依語句用途選擇一般或控制流程訊息。
 # 0 保留原始錯誤，1 欄位，2 一般語句，3 控制流程。
 fn main()->int{
     const mode:int = host.diagnostic_fact("delimiter_mode")
+    if(mode == 24){return resume_segments()}
     if(mode == 1){return scan_delimiters()}
     if(mode == 2){return merge_delimiters()}
     if(mode == 3){return quoted_scan(0)}

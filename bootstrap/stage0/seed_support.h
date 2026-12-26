@@ -960,15 +960,19 @@ static inline uint64_t unsigned_literal(void) {
 #include "seed_machine.h"
 typedef int64_t (*SourceUnit)(SeedMachine *);
 /* 各單元使用獨立於正常結果的續讀碼。每段使用新機器，保留呼叫端的狀態和游標。 */
+#include "segment_unit.h"
+typedef struct { int *resume; int64_t more; } SourceSegment;
+static int source_segment(SegmentRun *s) {
+    SourceSegment *q=s->frame;
+    const char *start=cursor;
+    if(segment_call(s)!=q->more) return 0;
+    if(!q->resume || cursor<=start) abort();
+    *q->resume=1;
+    return 1;
+}
 static int64_t run_source_unit(SourceUnit unit,SeedMachine initial,int *resume,int64_t more) {
-    for(;;) {
-        const char *start=cursor;
-        SeedMachine machine=initial;
-        int64_t result=unit(&machine);
-        if(result!=more) return result;
-        if(!resume || cursor<=start) abort();
-        *resume=1;
-    }
+    SourceSegment q={resume,more};
+    return run_segments((SegmentRun){.unit=unit,.initial=initial,.frame=&q,.step=source_segment});
 }
 #endif
 #include "single_expr.h"
