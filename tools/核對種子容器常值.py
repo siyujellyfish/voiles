@@ -104,3 +104,24 @@ with TemporaryDirectory() as directory:
         values = ''.join(item.format(i) for i in range(2048))
         verify('var a:' + start + values + ' # 續讀\n' + end + '\nreturn 0',
                public=True, valid=False, reason=':3:1: 語法錯誤: ' + reason)
+
+    # 公開入口每份常值獨立追蹤鍵。查詢和 set 仍可重用既有鍵。
+    for declaration in (
+        'var d:dict{str,int}={"甲":1,"甲":2}',
+        'var d:dict{str,list[int]}={"x":[1],"x":[]}',
+        'var d:dict{bool,int}={false:1,true:2,false:3}',
+        'var d:dict{int,int}={' + ''.join(f'{i}:1,' for i in range(2048)) + '\n0:2}',
+    ):
+        verify(declaration + '\nreturn 0', public=True, valid=False,
+               reason='靜態錯誤: 字典常值的鍵重複')
+    verify('var a:dict{str,int}={"a":1}\nvar b:dict{str,int}={"a":2}\n'
+           'a.set("a",40)\nwith a["a"] as x{with b["a"] as y{return x+y}}',
+           public=True, execute=True)
+    verify('var a:dict{str,int}={"a":1,"a":42}\nwith a["a"] as x{return x}', execute=True)
+    long_key = '水' * 2049
+    verify('var d:dict{str,int}={"' + long_key + '":1,"' + long_key + '":2}\nreturn 0',
+           public=True, valid=False, reason='靜態錯誤: 字典常值的鍵重複')
+    # 經過多段正常宣告與引號內的假關鍵字，仍只採真正的語句邊界。
+    prefix = ''.join(f'var n{i}:int={i}\n' for i in range(410))
+    verify(prefix + 'var label:str="} return var"\nvar x:str=42 return 0',
+           public=True, valid=False, reason=':413:14: 語法錯誤: 語句之間必須換行')

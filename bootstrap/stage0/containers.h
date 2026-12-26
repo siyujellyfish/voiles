@@ -756,6 +756,98 @@ static void collection_key(int kind) {
     parse_item(&f);
 }
 
+/* 只有常值建構需要偵測重複鍵。每份字典各自保存來源，跨段後沿用同一張表。
+   名稱和計算式不是常值，留給原有的求值器。 */
+typedef struct { Span spelling; uint64_t number; } LiteralKey;
+typedef struct { LiteralKey *slots; size_t count, capacity; } LiteralKeys;
+
+typedef struct {
+    size_t next, limit, capacity, index;
+    LiteralKey key, *slots, *old;
+    uint64_t hash;
+} KeyScan;
+static size_t literal_key_slot(LiteralKey *,size_t,LiteralKey);
+
+static int key_step(KeyScan *q) {
+    size_t i=q->next++;
+    if(q->old) {
+        LiteralKey old=q->old[i];
+        if(old.spelling.p) q->slots[literal_key_slot(q->slots,q->capacity,old)]=old;
+    } else if(!q->slots) {
+        q->hash=(q->hash^(unsigned char)q->key.spelling.p[i])*UINT64_C(1099511628211);
+    } else {
+        LiteralKey old=q->slots[q->index];
+        if(!old.spelling.p || (*q->key.spelling.p=='"' ?
+            same(old.spelling,q->key.spelling) : old.number==q->key.number)) return 1;
+        q->index=(q->index+1)&(q->capacity-1);
+    }
+    return 0;
+}
+#ifdef VOILES_DIAGNOSTIC
+#include "indexed_unit.h"
+static int64_t key_host(void *context,const char *op,const char *key) {
+    KeyScan *q=context;
+    if(strcmp(op,"diagnostic_fact")) abort();
+    if(!strcmp(key,"delimiter_mode")) return 23;
+    if(!strcmp(key,"key_more")) return q->next<q->limit;
+    if(!strcmp(key,"key_step") && q->next<q->limit) return key_step(q);
+    abort();
+}
+#endif
+static int scan_keys(KeyScan *q,size_t end) {
+#ifdef VOILES_DIAGNOSTIC
+    SeedMachine machine={.context=q,.host=key_host};
+    return (int)run_indexed_unit(voiles_diagnostic_entry,machine,&q->next,&q->limit,end,2048);
+#else
+    while(q->next<end) if(key_step(q)) return 1;
+    return 0;
+#endif
+}
+static size_t literal_key_slot(LiteralKey *slots,size_t capacity,LiteralKey key) {
+    KeyScan bytes={.key=key,.hash=key.number};
+    if(*key.spelling.p=='"') scan_keys(&bytes,key.spelling.n);
+    size_t start=(size_t)(bytes.hash^(bytes.hash>>32))&(capacity-1);
+    KeyScan probe={.key=key,.slots=slots,.capacity=capacity,.index=start};
+    if(!scan_keys(&probe,capacity)) abort();
+    return probe.index;
+}
+
+static void remember_literal_key(LiteralKeys *keys,int kind) {
+    if(!public_literal() || !dict_kind(kind)) return;
+    space();
+    const char *start=cursor;
+    LiteralKey key={0};
+    if(text_key_kind(kind)) {
+        if(*cursor!='"') return;
+        (void)scan_seed_symbol(NULL);
+    } else if(bool_key_kind(kind)) {
+        if(take("true")) key.number=1;
+        else if(!take("false")) return;
+    } else {
+        if(!digit(*cursor)) return;
+        key.number=unsigned_literal();
+    }
+    key.spelling=(Span){start,(size_t)(cursor-start)};
+    int literal=at(":");
+    cursor=start;
+    if(!literal) return;
+    if(keys->count>=keys->capacity/2) {
+        if(keys->capacity>SIZE_MAX/2/sizeof(LiteralKey)) error("字典常值過大");
+        size_t capacity=keys->capacity ? keys->capacity*2 : 16;
+        LiteralKey *slots=calloc(capacity,sizeof *slots);
+        if(!slots) error("記憶體不足");
+        KeyScan resize={.old=keys->slots,.slots=slots,.capacity=capacity};
+        scan_keys(&resize,keys->capacity);
+        free(keys->slots);
+        keys->slots=slots;
+        keys->capacity=capacity;
+    }
+    size_t index=literal_key_slot(keys->slots,keys->capacity,key);
+    if(keys->slots[index].spelling.p) error("靜態錯誤: 字典常值的鍵重複");
+    keys->slots[index]=key;
+    ++keys->count;
+}
+
 static void collection_insert(size_t id,int kind,int literal) {
     fputs("{\n",out);
     /* 空常值已由外層消耗。此處遇到結尾必是逗號之後，包含跨段續讀。 */
@@ -797,6 +889,7 @@ typedef struct {
     int kind, key, nested, optional, boolean, resume, mutable, in_literal;
     size_t id;
     Span binding;
+    LiteralKeys keys;
     const char *declaration, *type_start;
 } CollectionSyntax;
 
@@ -860,7 +953,12 @@ static int64_t collection_syntax_host(void *context,const char *op,const char *k
     if(!strcmp(key,"bool_key")) return bool_key_kind(k);
     if(!strcmp(key,"bool_value")) return bool_value_kind(k);
     if(!strcmp(key,"mask")) return element_mask(k);
-    if(!strcmp(key,"item")) { f->in_literal=1; collection_insert(f->id,k,1); return 0; }
+    if(!strcmp(key,"item")) {
+        f->in_literal=1;
+        remember_literal_key(&f->keys,k);
+        collection_insert(f->id,k,1);
+        return 0;
+    }
     if(!strcmp(key,"insert")) { collection_insert(f->id,k,0); return 0; }
     if(!strcmp(key,"append_record")) {
         diagnostic.role=VALUE_APPEND;
@@ -887,6 +985,7 @@ static void collection_binding(void) {
 #ifdef VOILES_COLLECTION_SYNTAX
     CollectionSyntax init={.phase=COLLECTION_INIT,.id=locals.count,.declaration=cursor};
     int result=parse_collection_syntax(&init);
+    free(init.keys.slots);
     if(result==-1) error("Optional 容器型別尚未移植");
     if(result==-2) error("未支援 Optional 容器候選集合");
     if(result==-3) error("巢狀容器型別尚未移植");
@@ -958,9 +1057,12 @@ static void collection_binding(void) {
         }
         fprintf(out,"node(%s,0,SEED_SITE);\n",dict?"DICT":"LIST");
         if(!take(dict?"}":"]")) {
+            LiteralKeys keys={0};
             do {
+                remember_literal_key(&keys,kind);
                 collection_insert(id,kind,1);
             } while(take(","));
+            free(keys.slots);
             literal_separator(dict?"}":"]");
         }
     } else {

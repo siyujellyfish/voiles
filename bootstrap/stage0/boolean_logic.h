@@ -105,7 +105,7 @@ static int run_logic(LogicFrame *frame) {
     switch(run_source_unit(voiles_boolean_logic_entry,machine,resume,2)) {
         case 0: return 0;
         case 1: if(frame->mode==LOGIC_PROBE || frame->mode==LOGIC_SCAN) return 1; abort();
-        case -1: value_failure("需要比較運算子"); break;
+        case -1: missing_comparison(); break;
         case -2: error("種子條件巢狀過深"); break;
         case -3: error("缺少比較運算子"); break;
         case -4: error("缺少條件右括號"); break;

@@ -111,12 +111,12 @@ static int read_function_entry(FunctionEntry *e) {
         case -3: error("清單參數需要原生輸出"); break;
         case -4: error("未支援的參數型別"); break;
         case -5: cursor=e->site; error("靜態錯誤: 首版入口 fn main() 必須標註 -> int"); break;
-        case -6: error("main 必須返回 int"); break;
-        case -7: error("需要整數入口"); break;
+        case -6: reject_main_result(e->site,"main 必須返回 int"); break;
+        case -7: reject_main_result(e->site,"需要整數入口"); break;
         case -8: error("結構工廠需要無參數函式"); break;
         case -9: error("語法錯誤: 首版頂層只接受 fn、const、var 宣告"); break;
         case -10: error("語法錯誤: 首版函式不得有參數"); break;
-        case -11: error("重複函式"); break;
+        case -11: reject_duplicate_function(e->n); break;
         case -12: error("重複頂層名稱"); break;
         default: abort();
     }

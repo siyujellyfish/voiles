@@ -3,7 +3,7 @@ static int uses_text;
 static Names shared_text, aliases, owners, invalid_aliases;
 static size_t *last_alias_read;
 static size_t parsed_calls;
-typedef enum { OWNER_EDIT, DIRECT_AWAIT } InvalidationReason;
+typedef enum { OWNER_EDIT, DIRECT_AWAIT, MODULE_EDIT } InvalidationReason;
 typedef struct { SourceSpan origin; InvalidationReason reason; } Invalidation;
 static Invalidation *invalidations;
 static void append_invalidation(Span alias,Invalidation cause) {
@@ -23,6 +23,7 @@ static void expire_text_alias(Span alias,InvalidationReason reason) {
 static void report_expired_alias(size_t index,const char *reason) {
     Invalidation invalid=invalidations[index];
     statement_error((DiagnosticSite){.origin=invalid.origin},
+                    invalid.reason==MODULE_EDIT ? "靜態錯誤: 模組持有者仍有有效借用" :
                     invalid.reason==DIRECT_AWAIT ? "靜態錯誤: VB15-01-A：有效借用不得跨直接 await" :
                     "靜態錯誤: 區域字串仍有有效借用");
     error(reason);
@@ -160,7 +161,7 @@ static int64_t borrow_operation(void *context,const char *op,const char *fact) {
     if(visit->mode>=TRANSFER_TEXT) return binding_operation(visit,op,fact);
     Span alias=aliases.items[visit->current];
     if(!strcmp(op,"expire_alias")) {
-        expire_text_alias(alias,OWNER_EDIT);
+        expire_text_alias(alias,visit->owner<shared_text.count ? MODULE_EDIT : OWNER_EDIT);
         return 0;
     }
     if(!strcmp(op,"borrow_step") && !strcmp(fact,"expire_await")) {
@@ -190,10 +191,10 @@ static int visit_borrows(size_t owner,enum BorrowMode mode) {
         if((mode!=AWAIT_BORROW && owners.items[i].p!=locals.items[owner].p) || !declaration_in(&locals,alias) ||
            declaration_in(&invalid_aliases,alias)) continue;
         if(mode==INVALIDATE || mode==AWAIT_BORROW)
-            expire_text_alias(alias,mode==AWAIT_BORROW ? DIRECT_AWAIT : OWNER_EDIT);
+            expire_text_alias(alias,mode==AWAIT_BORROW ? DIRECT_AWAIT : owner<shared_text.count ? MODULE_EDIT : OWNER_EDIT);
         else if(mode==MUTABLE_BORROW || declaration_in(&mutable_slots,alias)) {
             if(nesting!=1 || loop_depth || last_alias_read[i]==SIZE_MAX) return 1;
-            expire_text_alias(alias,OWNER_EDIT);
+            expire_text_alias(alias,owner<shared_text.count ? MODULE_EDIT : OWNER_EDIT);
         }
     }
 #endif

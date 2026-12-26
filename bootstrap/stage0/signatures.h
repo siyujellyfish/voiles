@@ -103,9 +103,9 @@ static int verify_signatures(void) {
     }
 #endif
     if(result < -1 || result>9) abort();
-    if(result>1 && result!=7) {
+    if(result>0 && result!=7) {
         if(!state.cursor) abort();
-        const ReturnSite *rows=state.phase==2 ? unary_sites : state.phase==4 ? nullary_sites : scalar_sites;
+        const ReturnSite *rows=state.phase==0 ? bool_sites : state.phase==2 ? unary_sites : state.phase==4 ? nullary_sites : scalar_sites;
         return signature_failure((int)result,rows,state.cursor-1);
     }
     return (int)result;
@@ -113,7 +113,7 @@ static int verify_signatures(void) {
 #else
 static int verify_signatures(void) {
     for(size_t i=0;i<seed_bool_calls.count;i++)
-        if(!contains(&seed_bool_functions,seed_bool_calls.items[i])) return 1;
+        if(!contains(&seed_bool_functions,seed_bool_calls.items[i])) return signature_failure(1,bool_sites,i);
     for(size_t i=0;i<calls.count;i++)
         if(contains(&seed_bool_functions,calls.items[i])) return signature_failure(2,scalar_sites,i);
     for(size_t i=0;i<unary_calls.count;i++) {
@@ -156,6 +156,7 @@ static int verify_program_calls(void) {
     };
     verify_calls();
     int result=verify_signatures();
+    free(bool_sites); bool_sites=NULL;
     free(scalar_sites); free(unary_sites); free(nullary_sites);
     scalar_sites=unary_sites=nullary_sites=NULL;
 #ifdef VOILES_SINGLE_EXPR

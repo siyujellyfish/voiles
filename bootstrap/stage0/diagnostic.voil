@@ -333,6 +333,21 @@ fn precision_zeros()->int{
     return state
 }
 
+# 分隔符跨段時保留括號與區塊深度。3 表示繼續，-3 表示換段。
+fn separators()->int{
+    var status:int = host.diagnostic_fact("separator_step")
+    while(status == 3){status = host.diagnostic_fact("separator_step")}
+    return status
+}
+
+# 字典鍵的來源位元組、探測槽位和擴容均使用固定上界的索引段。
+fn literal_keys()->int{
+    while(host.diagnostic_fact("key_more") != 0){
+        if(host.diagnostic_fact("key_step") != 0){return 1}
+    }
+    return 0
+}
+
 # 先採用欄位專屬診斷，再依語句用途選擇一般或控制流程訊息。
 # 0 保留原始錯誤，1 欄位，2 一般語句，3 控制流程。
 fn main()->int{
@@ -356,6 +371,8 @@ fn main()->int{
     if(mode == 19){return quoted_output(1)}
     if(mode == 20){return token_shape()}
     if(mode == 21){return public_quote()}
+    if(mode == 22){return separators()}
+    if(mode == 23){return literal_keys()}
     # 純流程查詢不需要來源。診斷以原語句位置為準，無有效來源時保留原錯誤。
     # 缺少必要符號時，只有這四種用途沿用外層值診斷。
     if(host.diagnostic_fact("query_expect") != 0){

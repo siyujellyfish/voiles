@@ -95,7 +95,7 @@ static inline void checked_call(Span target,int boolean,int awaited,int qualifie
     SeedMachine machine={.context=&frame,.host=invoke_host};
     switch(voiles_scalar_calls_entry(&machine)) {
         case 0: return;
-        case -1: error("不可直接呼叫未匯入的模組函式"); break;
+        case -1: reject_hidden_call(target); break;
         case -2: reject_condition_type(); value_failure("none 不可當作純量"); break;
         case -3: error("容器或 Optional 結果不可當作純量"); break;
         default: abort();

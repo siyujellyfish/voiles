@@ -78,6 +78,7 @@ static size_t field_index(const SeedRecord *record,Span n) {
     if(reading_imported_entry && (size_t)(record-records)<imported_records && n.n && n.p[0]=='_') value_failure("私有結構欄位");
     size_t i=first_name_index(&record->fields,n);
     if(i!=SIZE_MAX) return i;
+    if(diagnostic.role==VALUE_RETURN) value_failure("未知結構欄位");
     error("未知結構欄位"); return 0;
 }
 static SeedRecord *allocate_record(Span n) {

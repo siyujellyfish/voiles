@@ -48,7 +48,9 @@ fn declaration()->int{
     if(accepted < 0){return accepted}
     if(accepted == 0){return host.scan_step("discard")}
     if(accepted == 2){return host.scan_step("remember_text") + host.scan_step("discard")}
-    if(host.scan_step("known") != 0){return -4}
+    const known:int = host.scan_step("known")
+    if(known == 2){return host.scan_step("discard")}
+    if(known != 0){return -4}
     if(host.scan_step("text") != 0){status = status + host.scan_step("remember_text")}
     return status + host.scan_step("commit")
 }
