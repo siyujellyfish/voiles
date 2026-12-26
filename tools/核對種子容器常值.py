@@ -94,3 +94,13 @@ with TemporaryDirectory() as directory:
         verify(body + '\nreturn 42', public=True, valid=False, reason=reason)
     verify('var x:list[int]=[' + '0,' * 2048 + '1]\nx.append(42)\nreturn x.pop()',
            public=True, execute=True)
+
+    # 第 2048 個逗號之後換段，註解和換行不得讓解析器把結尾當成空常值。
+    for start, item, end, reason in [
+        ('list[int]=[', '1,', ']', '逗號之後需要元素'),
+        ('list[list[int]]=[[', '1,', ']]', '逗號之後需要元素'),
+        ('dict{int,int}={', '{}:2,', '}', '逗號之後需要鍵值'),
+    ]:
+        values = ''.join(item.format(i) for i in range(2048))
+        verify('var a:' + start + values + ' # 續讀\n' + end + '\nreturn 0',
+               public=True, valid=False, reason=':3:1: 語法錯誤: ' + reason)
